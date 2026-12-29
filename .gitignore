@@ -1,25 +1,37 @@
 # Godot 4.2+ specific ignores
 ~*.dll
-
-# Godot 4+ specific ignores
 .godot/
 .nomedia
-
-# Godot-specific ignores
 .import/
 export.cfg
 export_credentials.cfg
 *.tmp
-
-# Imported translations (automatically generated from CSV files)
 *.translation
 
-# Mono-specific ignores
+# Mono / C# (unused)
 .mono/
 data_*/
 mono_crash.*.json
 
-# Export outputs
+# Export & local builds
+builds/
+exports/
+*.apk
+*.aab
+*.ipa
 *.exe
-# Uncomment if your project does not version PCK files as runtime dependencies.
-# *.pck
+*.pck
+
+# Official MMD / Blender raw model assets & temp spike outputs (forbidden to redistribute)
+tools/blender_assets/hutao_mmd/
+tools/blender_assets/spike_out/
+*.pmx
+*.pmd
+*.blend
+*.blend1
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

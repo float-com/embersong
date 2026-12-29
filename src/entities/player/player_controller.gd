@@ -1,0 +1,813 @@
+extends CharacterBody2D
+
+const C := preload("res://src/core/combat_constants.gd")
+const Layers := preload("res://src/core/collision_layers.gd")
+const Frames := preload("res://src/core/frame_data.gd")
+const Math := preload("res://src/core/combat_math.gd")
+const Outfits := preload("res://src/core/outfit_catalog.gd")
+const State := preload("res://src/core/run_state.gd")
+const Weapons := preload("res://src/core/weapon_catalog.gd")
+const Pixel := preload("res://src/art/procedural_pixel_factory.gd")
+const Enemy := preload("res://src/entities/enemies/training_enemy.gd")
+const Ghost := preload("res://src/entities/player/ghost_companion.gd")
+const Trail := preload("res://src/entities/player/pixel_trail.gd")
+const CombatEffect := preload("res://src/art/combat_effect.gd")
+const HitFlash := preload("res://assets/shaders/hit_flash.gdshader")
+
+const _COMBO_CHAIN_TIME: float = 0.34
+const _DIVE_SPEED: float = 478.0
+const _ULT_RADIUS: float = 126.0
+const _ULT_HALF_ANGLE_COS: float = 0.36
+const _MOVEMENT_MASK: int = Layers.WORLD | Layers.ONE_WAY | Layers.ENEMY
+const _TIMER_EPSILON: float = 0.00002
+const _FRAME_EPSILON: float = 0.001
+const _STRIKE_STYLES: Array[StringName] = [&"thrust", &"sweep", &"finisher", &"dive"]
+const _IDLE_SEQUENCE: Array[int] = [0, 0, 1, 2, 2, 4, 4, 1, 5, 0, 0, 0, 1, 2, 3, 3, 4, 2, 1, 0]
+
+var state: State = State.new()
+var facing: float = 1.0
+var spawn_position: Vector2
+var _sprite: Sprite2D
+var _weapon_sprites: Array[Sprite2D] = []
+var _visual_frame: int = 0
+var _pal_material: ShaderMaterial
+var _raw_material := ShaderMaterial.new()
+var _visual_action: StringName
+var _visual_since: float = 0.0
+var _flare: PointLight2D
+var _glint: Sprite2D
+var _ghost: Ghost
+var _outfit: Outfits.Outfit
+var _spear: Weapons.Weapon = Weapons.get_weapon(Weapons.MAIN_ID)
+var _umbrella: Weapons.Weapon = Weapons.get_weapon(Weapons.OFF_ID)
+var _coyote_left: float = 0.0
+var _jump_buffer_left: float = 0.0
+var _jump_cut_available: bool = false
+var _air_jump_used: bool = false
+var _wall_lock_left: float = 0.0
+var _drop_left: float = 0.0
+var _dash_left: float = 0.0
+var _invulnerable_left: float = 0.0
+var _dash_vfx_left: float = 0.0
+var _parry_left: float = 0.0
+var _hurt_left: float = 0.0
+var _cast_left: float = 0.0
+var _cast_duration: float = 0.0
+var _cast_pose: StringName = &"idle"
+var _attack: Frames.Attack
+var _attack_frame: float = 0.0
+var _attack_stage: int = 0
+var _queued_stage: int = 1
+var _combo_left: float = 0.0
+var _attack_crit: bool = false
+var _attack_fx: bool = false
+var _dive_travel: bool = false
+var _meteor: CombatEffect
+var _strike: CombatEffect
+var _swing_hits: Dictionary[Enemy, bool] = {}
+var _dash_hits: Dictionary[Enemy, bool] = {}
+var _clock: float = 0.0
+var _wall_sliding: bool = false
+var _gliding: bool = false
+var _flash_left: float = 0.0
+var _flash_color: Color = Color.WHITE
+
+
+func _ready() -> void:
+	add_to_group(&"training_player")
+	spawn_position = global_position
+	collision_layer = Layers.PLAYER
+	collision_mask = _MOVEMENT_MASK
+	floor_snap_length = 2.0
+	z_index = 5
+	var collider := CollisionShape2D.new()
+	var body := RectangleShape2D.new()
+	body.size = Vector2(14, 28)
+	collider.shape = body
+	collider.position.y = -14.0
+	add_child(collider)
+	_sprite = Sprite2D.new()
+	_outfit = Outfits.get_outfit(state.outfit_id)
+	_pal_material = Pixel.palette_material(_outfit.palette)
+	_raw_material.shader = HitFlash
+	add_child(_sprite)
+	_flare = PointLight2D.new()
+	_flare.texture = Pixel.light_texture()
+	_flare.height = 42.0
+	_flare.texture_scale = 0.72
+	_flare.color = _outfit.palette[6]
+	_flare.energy = 0.70
+	add_child(_flare)
+	_glint = Sprite2D.new()
+	var glow := CanvasItemMaterial.new()
+	glow.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	glow.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	_glint.texture = Pixel.light_texture()
+	_glint.material = glow
+	add_child(_glint)
+	_ghost = Ghost.new()
+	_ghost.bind_player(self)
+	add_child(_ghost)
+	_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color)
+	if DisplayServer.get_name() != "headless":
+		_prepare_combat_art()
+	_update_visuals()
+
+
+func _prepare_combat_art() -> void:
+	for enhanced: bool in [false, true]:
+		var factor: float = C.SKILL_REACH_MULTIPLIER if enhanced else 1.0
+		for i: int in _spear.attacks.size():
+			CombatEffect.prepare(_STRIKE_STYLES[i], _spear.attacks[i].reach * factor, enhanced)
+		CombatEffect.prepare(&"dive", _spear.aerial.reach * factor, enhanced)
+		CombatEffect.prepare(&"meteor", _spear.aerial.reach, enhanced)
+	CombatEffect.prepare(&"spirit", _ULT_RADIUS)
+
+
+func reset_training_state() -> void:
+	state.reset()
+	global_position = spawn_position
+	velocity = Vector2.ZERO
+	facing = 1.0
+	_coyote_left = 0.0
+	_jump_buffer_left = 0.0
+	_jump_cut_available = false
+	_air_jump_used = false
+	_wall_lock_left = 0.0
+	_drop_left = 0.0
+	_dash_left = 0.0
+	_invulnerable_left = 0.0
+	_dash_vfx_left = 0.0
+	_parry_left = 0.0
+	_hurt_left = 0.0
+	_cast_left = 0.0
+	_wall_sliding = false
+	_gliding = false
+	_flash_left = 0.0
+	_visual_action = &""
+	_dash_hits.clear()
+	_clear_attack()
+	collision_mask = _MOVEMENT_MASK
+	_ghost.reset_follow()
+	_update_visuals()
+
+
+func set_outfit(id: StringName) -> void:
+	var next_outfit: Outfits.Outfit = Outfits.get_outfit(id)
+	if next_outfit.id == state.outfit_id:
+		return
+	state.outfit_id = next_outfit.id
+	_outfit = next_outfit
+	if _pal_material != null:
+		Pixel.set_palette(_pal_material, _outfit.palette)
+		_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color)
+		_flare.color = _outfit.palette[6]
+	GameEvents.outfit_changed.emit(state.outfit_id)
+
+
+func set_health_fraction(fraction: float) -> void:
+	state.hp = clampf(state.max_hp * fraction, 1.0, state.max_hp)
+	state.rally = 0.0
+	state.rally_left = 0.0
+	_hurt_left = 0.0
+
+
+func fill_ultimate() -> void:
+	state.gain_energy(C.ULTIMATE_ENERGY)
+
+
+func snap_companion() -> void:
+	_ghost.reset_follow()
+
+
+func combat_center() -> Vector2:
+	return global_position + Vector2(0.0, -14.0)
+
+
+func parry_active() -> bool:
+	var recovery_time: float = float(_umbrella.guard.recovery) / float(C.PHYSICS_HZ)
+	return _parry_left > recovery_time + _TIMER_EPSILON
+
+
+func begin_parry() -> bool:
+	if not _action_available() or state.parry_cd > 0.0 or not state.weapon_slots.has(Weapons.OFF_ID):
+		return false
+	_cast_left = 0.0
+	_parry_left = _umbrella.guard.duration()
+	state.parry_cd = C.PARRY_COOLDOWN
+	return true
+
+
+func begin_primary_attack(drop_command: bool = false) -> bool:
+	if not _action_available() or not state.weapon_slots.has(Weapons.MAIN_ID):
+		return false
+	# A successful guard may be cancelled into an immediate riposte.
+	_cast_left = 0.0
+	if drop_command and not is_on_floor():
+		_attack_stage = Frames.DIVE_STAGE
+		_attack = _spear.aerial
+		velocity.y = 12.0
+		collision_mask &= ~Layers.ENEMY
+	else:
+		_attack_stage = _queued_stage
+		_attack = _spear.attacks[_attack_stage - 1]
+	_attack_frame = 0.0
+	_attack_fx = false
+	_dive_travel = false
+	_swing_hits.clear()
+	_attack_crit = Math.is_spear_critical(_attack_stage, state.is_low_hp(), state.consume_parry_critical())
+	SfxSynth.play(&"swing")
+	return true
+
+
+func begin_dash() -> bool:
+	if not _can_dash():
+		return false
+	_clear_attack()
+	_cast_left = 0.0
+	_dash_left = C.DASH_DURATION
+	_invulnerable_left = maxf(_invulnerable_left, C.DASH_INVINCIBILITY)
+	_dash_vfx_left = 0.0
+	_dash_hits.clear()
+	state.dash_cd = C.DASH_COOLDOWN
+	collision_mask &= ~Layers.ENEMY
+	velocity = Vector2(facing * C.DASH_SPEED, 0)
+	SfxSynth.play(&"dash")
+	return true
+
+
+func begin_skill() -> bool:
+	if not _action_available() or not state.activate_skill():
+		return false
+	_begin_cast(&"skill_e", 0.22)
+	CombatEffect.new().play(get_parent(), combat_center(), &"skill", facing, _outfit.particle_color)
+	SfxSynth.play(&"skill")
+	GameEvents.combat_bubble.emit(global_position + Vector2(0.0, -46.0), "蝶火燎原！")
+	_butterfly_at(combat_center(), Vector2(-12, -30), 0.35, true)
+	_butterfly_at(combat_center() + Vector2(9, 0), Vector2(40, -21), 0.33, false)
+	return true
+
+
+func begin_ultimate() -> bool:
+	if not _action_available() or state.energy < C.ULTIMATE_ENERGY:
+		return false
+	_begin_cast(&"ult_q", 0.31)
+	_ghost.sweep(facing, _ULT_RADIUS)
+	GameEvents.combat_bubble.emit(global_position + Vector2(0.0, -46.0), "一路走好～")
+	var origin: Vector2 = combat_center()
+	var lower_hp: bool = state.is_low_hp()
+	var damage: float = Math.ultimate_damage(C.ULTIMATE_BASE_DAMAGE, lower_hp)
+	var hits: int = 0
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var target := node as Enemy
+		if target == null or not target.is_alive():
+			continue
+		var offset: Vector2 = target.combat_center() - origin
+		if offset.length_squared() > _ULT_RADIUS * _ULT_RADIUS:
+			continue
+		if offset.length_squared() > 324.0 and offset.normalized().x * facing < _ULT_HALF_ANGLE_COS:
+			continue
+		var actual: float = target.receive_player_hit(damage, Vector2(facing * 219.0, -85.0), false, self)
+		if actual > 0.0:
+			hits += 1
+	var healed: float = state.activate_ultimate(hits)
+	if healed > 0.0:
+		GameEvents.damage_number.emit(origin, healed, &"heal")
+	if hits > 0:
+		HitstopManager.impact(&"ultimate", Vector2(facing, 0.0), origin)
+	else:
+		GameEvents.shockwave_requested.emit(origin, 0.75)
+	SfxSynth.play(&"ultimate")
+	return true
+
+
+func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2) -> bool:
+	if state.hp <= 0.0 or amount <= 0.0:
+		return false
+	if parry_active():
+		_resolve_perfect_parry(source, from_position)
+		return false
+	if _invulnerable_left > 0.0:
+		return false
+	var lost: float = state.receive_damage(amount)
+	if lost <= 0.0:
+		return false
+	_clear_attack()
+	_cast_left = 0.0
+	_parry_left = 0.0
+	_hurt_left = 0.22
+	_invulnerable_left = 0.55
+	_flash_left = 0.18
+	_flash_color = Color("#fff6e8")
+	var direction: float = -1.0 if from_position.x >= global_position.x else 1.0
+	velocity = Vector2(direction * 118.0, -125.0)
+	CombatEffect.new().play(get_parent(), combat_center(), &"hurt", direction, Color("#e34450"))
+	_update_visuals()
+	GameEvents.damage_number.emit(combat_center(), lost, &"hurt")
+	if state.hp <= 0.0:
+		GameEvents.player_defeated.emit()
+	HitstopManager.impact(&"light", Vector2(direction, 0), combat_center())
+	SfxSynth.play(&"light")
+	return true
+
+
+func confirm_enemy_defeat() -> void:
+	state.on_kill()
+
+
+func credit_rally(amount: float) -> void:
+	var recovered: float = state.recover_rally(amount)
+	if recovered > 0.0:
+		GameEvents.damage_number.emit(combat_center(), recovered, &"heal")
+
+
+func blossom_damage(base: float) -> float:
+	return Math.fire_damage(base, state.skill_active(), state.is_low_hp())
+
+
+func _physics_process(delta: float) -> void:
+	if HitstopManager.frozen():
+		return
+	_clock += delta
+	state.tick(delta)
+	_tick_timers(delta)
+	var direction: Vector2 = InputRouter.axis()
+	var was_on_floor: bool = is_on_floor()
+	var wall_normal: float = _solid_wall_normal()
+	if was_on_floor:
+		_coyote_left = C.COYOTE_TIME
+		_air_jump_used = false
+	if state.hp > 0.0:
+		_sample_input(direction, was_on_floor, wall_normal)
+	var before_move: Vector2 = global_position
+	if _dash_left > 0.0:
+		velocity = Vector2(facing * C.DASH_SPEED * minf(1.0, _dash_left / delta), 0)
+	else:
+		_apply_control(direction, was_on_floor, wall_normal, delta)
+	move_and_slide()
+	if _dash_left > 0.0:
+		_tick_dash(before_move, delta)
+	if _attack != null:
+		_tick_attack(delta)
+	_update_visuals()
+
+
+func _tick_timers(delta: float) -> void:
+	_coyote_left = _down(_coyote_left, delta)
+	_jump_buffer_left = _down(_jump_buffer_left, delta)
+	_wall_lock_left = _down(_wall_lock_left, delta)
+	_drop_left = _down(_drop_left, delta)
+	_invulnerable_left = _down(_invulnerable_left, delta)
+	_parry_left = _down(_parry_left, delta)
+	_hurt_left = _down(_hurt_left, delta)
+	_cast_left = _down(_cast_left, delta)
+	_combo_left = _down(_combo_left, delta)
+	_flash_left = _down(_flash_left, delta)
+	if _attack == null and _combo_left <= 0.0:
+		_queued_stage = 1
+	collision_mask = _MOVEMENT_MASK
+	if _drop_left > 0.0:
+		collision_mask &= ~Layers.ONE_WAY
+	var dive_before_recovery: bool = (
+		_attack_stage == Frames.DIVE_STAGE and _attack != null
+		and _attack_frame + _FRAME_EPSILON < float(_attack.startup + _attack.active)
+	)
+	if _dash_left > 0.0 or dive_before_recovery:
+		collision_mask &= ~Layers.ENEMY
+
+
+func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> void:
+	if InputRouter.consume(&"jump"):
+		_jump_buffer_left = C.JUMP_BUFFER
+	if _jump_cut_available and not InputRouter.pressed(&"jump") and velocity.y < 0.0:
+		velocity.y *= C.JUMP_CUT
+		_jump_cut_available = false
+	if _jump_buffer_left > 0.0 and _dash_left <= 0.0 and _hurt_left <= 0.0 and _attack_stage != Frames.DIVE_STAGE:
+		_try_jump(direction, grounded, wall_normal)
+	if _can_dash() and InputRouter.consume(&"dash"):
+		_face_axis(direction.x)
+		begin_dash()
+		return
+	if not _action_available():
+		return
+	_face_axis(direction.x)
+	if state.parry_cd <= 0.0 and InputRouter.consume(&"parry"):
+		begin_parry()
+	elif state.energy >= C.ULTIMATE_ENERGY and InputRouter.consume(&"ultimate"):
+		begin_ultimate()
+	elif state.skill_cd <= 0.0 and not state.skill_active() and InputRouter.consume(&"skill"):
+		begin_skill()
+	elif InputRouter.consume(&"attack"):
+		begin_primary_attack(direction.y > 0.45)
+
+
+func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
+	if grounded and direction.y > 0.45 and _on_one_way_platform():
+		_drop_left = C.DROP_TIME
+		collision_mask &= ~Layers.ONE_WAY
+		_coyote_left = 0.0
+		velocity.y = 46.0
+		_jump_buffer_left = 0.0
+		_jump_cut_available = false
+		return
+	if not grounded and wall_normal != 0.0 and _wall_lock_left <= 0.0:
+		velocity = Vector2(wall_normal * C.WALL_JUMP_X, C.WALL_JUMP_Y)
+		facing = wall_normal
+		_wall_lock_left = 0.12
+	elif grounded or _coyote_left > 0.0:
+		velocity.y = C.JUMP_VELOCITY
+	elif not _air_jump_used:
+		_air_jump_used = true
+		velocity.y = C.DOUBLE_JUMP_VELOCITY
+		_butterfly_at(global_position, Vector2(-25 * facing, 14), 0.25, true)
+	else:
+		return
+	_coyote_left = 0.0
+	_jump_buffer_left = 0.0
+	_jump_cut_available = true
+
+
+func _apply_control(direction: Vector2, grounded: bool, wall_normal: float, delta: float) -> void:
+	_wall_sliding = false
+	_gliding = false
+	if _dive_travel:
+		velocity = Vector2(direction.x * 41.0, _DIVE_SPEED)
+		return
+	var stick: float = 0.0 if state.hp <= 0.0 else direction.x
+	var speed: float = C.SKILL_MOVE_SPEED if state.skill_active() else C.MOVE_SPEED
+	var target_speed: float = stick * speed
+	var acceleration: float = C.GROUND_ACCEL if grounded else C.AIR_ACCEL
+	if absf(stick) < 0.025:
+		acceleration = C.GROUND_DECEL if grounded else C.AIR_DECEL
+	if _attack != null:
+		var advance: bool = _attack_frame < float(_attack.startup + _attack.active)
+		target_speed = facing * _attack.advance if advance else stick * speed * 0.24
+		acceleration = 2300.0 if advance else 1600.0
+	elif _parry_left > 0.0 or _cast_left > 0.0:
+		target_speed *= 0.32
+	if _wall_lock_left <= 0.0 and _hurt_left <= 0.0:
+		velocity.x = move_toward(velocity.x, target_speed, acceleration * delta)
+	var gravity: float = C.UP_GRAVITY if velocity.y < 0.0 else C.DOWN_GRAVITY
+	if not grounded or _drop_left > 0.0:
+		velocity.y = minf(velocity.y + gravity * delta, C.MAX_FALL_SPEED)
+	elif velocity.y >= 0.0:
+		# Keep the contacted floor collider available for intentional platform drop-through.
+		velocity.y = C.DOWN_GRAVITY * delta
+	if velocity.y >= 0.0 and not grounded and _attack_stage != Frames.DIVE_STAGE:
+		if wall_normal != 0.0 and stick * wall_normal < -0.25:
+			velocity.y = minf(velocity.y, C.WALL_SLIDE_SPEED)
+			_wall_sliding = true
+		elif InputRouter.pressed(&"jump") and _cast_left <= 0.0 and _hurt_left <= 0.0 and state.weapon_slots.has(Weapons.OFF_ID):
+			velocity.y = minf(velocity.y, C.GLIDE_MAX_FALL_SPEED)
+			_gliding = true
+
+
+func _tick_dash(start: Vector2, delta: float) -> void:
+	_dash_left = _down(_dash_left, delta)
+	_dash_vfx_left = _down(_dash_vfx_left, delta)
+	if _dash_vfx_left <= 0.0:
+		_emit_afterimage()
+		_dash_vfx_left = 0.036
+	if not state.skill_active():
+		return
+	var first: Vector2 = start + Vector2(-facing * 4.0, -15.0)
+	var last: Vector2 = global_position + Vector2(facing * 12.0, -15.0)
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var target := node as Enemy
+		if target == null or not target.is_alive() or _dash_hits.has(target):
+			continue
+		var center: Vector2 = target.combat_center()
+		if Geometry2D.get_closest_point_to_segment(center, first, last).distance_squared_to(center) > 14.0 * 14.0:
+			continue
+		_dash_hits[target] = true
+		target.apply_blossom(self)
+		var damage: float = blossom_damage(C.SKILL_DASH_DAMAGE)
+		var dealt: float = target.receive_player_hit(damage, Vector2.ZERO, false, self, &"blossom")
+		credit_rally(dealt)
+		state.gain_energy(3.0)
+		_butterfly_at(center, Vector2(facing * 38.0, -29.0), 0.25, facing < 0.0)
+		SfxSynth.play(&"fire")
+
+
+func _tick_attack(delta: float) -> void:
+	if _dive_travel and not is_on_floor():
+		return
+	if _dive_travel:
+		_dive_travel = false
+		_stop_meteor()
+		_attack_frame = float(_attack.startup)
+		_open_attack_hitbox()
+		return
+	_attack_frame += delta * float(C.PHYSICS_HZ) * Math.attack_speed(state.is_low_hp())
+	var activation_frame: float = float(_attack.startup)
+	var recovery_frame: float = activation_frame + float(_attack.active)
+	var active: bool = _attack_frame + _FRAME_EPSILON >= activation_frame
+	if _attack_stage == Frames.DIVE_STAGE and active and not _attack_fx and not is_on_floor():
+		_dive_travel = true
+		_attack_frame = activation_frame
+		_meteor = CombatEffect.new()
+		_meteor.play(self, global_position, &"meteor", facing, _outfit.palette[6], _attack.reach, state.skill_active())
+		return
+	if active and _attack_frame + _FRAME_EPSILON < recovery_frame:
+		_open_attack_hitbox()
+	if _attack_frame + _FRAME_EPSILON >= float(_attack.total_frames()):
+		_finish_attack()
+
+
+func _open_attack_hitbox() -> void:
+	if not _attack_fx:
+		_emit_attack_fx()
+		_attack_fx = true
+	elif _attack_stage != Frames.DIVE_STAGE and is_instance_valid(_strike) and not _strike._anchored:
+		_strike.global_position = combat_center() - Vector2(0, 1)
+	_hit_attack_targets()
+
+
+func _hit_attack_targets() -> void:
+	var targets_hit: int = 0
+	var dive: bool = _attack_stage == Frames.DIVE_STAGE
+	var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0)
+	var damage: float = Math.main_damage(_spear.base_damage * _attack.multiplier, state.skill_active(), state.is_low_hp(), _attack_crit)
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var target := node as Enemy
+		if target == null or not target.is_alive() or _swing_hits.has(target):
+			continue
+		var offset: Vector2 = target.combat_center() - combat_center()
+		var forward: float = absf(offset.x) if dive else offset.x * facing
+		if forward < -8.0 or forward > reach + 7.0 or absf(offset.y) > _attack.height * 0.5 + 9.0:
+			continue
+		var push_direction: float = signf(offset.x) if dive and absf(offset.x) > 1.0 else facing
+		var push := Vector2(_attack.knockback.x * push_direction, _attack.knockback.y)
+		var actual: float = target.receive_player_hit(damage, push, _attack_crit, self)
+		if actual > 0.0:
+			_swing_hits[target] = true
+			credit_rally(actual)
+			state.gain_energy(12.0 if _attack_stage >= 3 else 7.0)
+			targets_hit += 1
+	if targets_hit > 0:
+		var heavy: bool = _attack_crit or _attack_stage >= 3
+		HitstopManager.impact(&"heavy" if heavy else &"light", Vector2(facing, 0), combat_center())
+		SfxSynth.play(&"critical" if _attack_crit else (&"heavy" if heavy else &"light"))
+		if _attack_crit:
+			_flash_color = Color("#ffa437")
+			_flash_left = 0.085
+
+
+func _finish_attack() -> void:
+	var next: int = _attack_stage + 1 if _attack_stage < 3 else 1
+	_clear_attack()
+	_queued_stage = next
+	_combo_left = _COMBO_CHAIN_TIME
+
+
+func _stop_meteor() -> void:
+	if is_instance_valid(_meteor):
+		_meteor.queue_free()
+	_meteor = null
+
+
+func _clear_attack() -> void:
+	_stop_meteor()
+	_strike = null
+	_attack = null
+	_attack_stage = 0
+	_attack_frame = 0.0
+	_dive_travel = false
+	_queued_stage = 1
+	_combo_left = 0.0
+	_swing_hits.clear()
+
+
+func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
+	_parry_left = 0.0
+	state.perfect_parry()
+	if is_instance_valid(source):
+		if source.has_method(&"parry_reflect"):
+			source.call(&"parry_reflect", self, C.PARRY_REFLECT_MULTIPLIER)
+		elif source.has_method(&"parry_stun"):
+			source.call(&"parry_stun", C.PARRY_STUN)
+	var direction: Vector2 = combat_center().direction_to(from_position)
+	if direction.is_zero_approx():
+		direction = Vector2(facing, 0)
+	_flash_color = Color("#ffc157")
+	_flash_left = 0.18
+	_ghost.show_parry()
+	_begin_cast(&"parry", 0.12)
+	_update_visuals()
+	var point := combat_center() + direction * 15.0
+	var guard := Pixel.player_clip(&"parry")
+	if guard != null and not guard.parasol_anchors.is_empty():
+		point = global_position + guard.offset_at(guard.parasol_anchors, _visual_frame, facing)
+	CombatEffect.new().play(get_parent(), point, &"parry", direction.x, Color("#97ffed"))
+	GameEvents.combat_bubble.emit(global_position + Vector2(0, -46), "还给你啦！")
+	GameEvents.damage_number.emit(combat_center(), 0.0, &"parry")
+	GameEvents.perfect_parry.emit()
+	HitstopManager.impact(&"parry", direction, point if guard != null and not guard.parasol_anchors.is_empty() else combat_center() + direction * 18.0)
+	SfxSynth.play(&"parry")
+
+
+func _begin_cast(pose: StringName, duration: float) -> void:
+	_visual_action = &""
+	_cast_left = duration
+	_cast_duration = duration
+	_cast_pose = pose
+
+
+func _can_dash() -> bool:
+	if state.hp <= 0.0 or state.dash_cd > 0.0 or _dash_left > 0.0 or _parry_left > 0.0 or _hurt_left > 0.0:
+		return false
+	if _cast_left > 0.0 and _cast_pose != &"parry":
+		return false
+	return _attack == null or (
+		not _dive_travel and _attack_frame + _FRAME_EPSILON >= float(_attack.startup + _attack.active)
+	)
+
+
+func _action_available() -> bool:
+	return (
+		state.hp > 0.0 and _dash_left <= 0.0 and _parry_left <= 0.0 and _hurt_left <= 0.0
+		and (_cast_left <= 0.0 or _cast_pose == &"parry") and _attack == null
+	)
+
+
+func _face_axis(horizontal: float) -> void:
+	if absf(horizontal) > 0.17 and _wall_lock_left <= 0.0:
+		facing = signf(horizontal)
+
+
+func _on_one_way_platform() -> bool:
+	for index: int in get_slide_collision_count():
+		var slide := get_slide_collision(index)
+		var collider := slide.get_collider() as CollisionObject2D
+		if collider != null and slide.get_normal().y < -0.6 and (collider.collision_layer & Layers.ONE_WAY) != 0:
+			return true
+	return false
+
+
+func _solid_wall_normal() -> float:
+	for index: int in get_slide_collision_count():
+		var slide := get_slide_collision(index)
+		var collider := slide.get_collider() as CollisionObject2D
+		if collider != null and (collider.collision_layer & Layers.WORLD) != 0 and absf(slide.get_normal().x) > 0.7:
+			return signf(slide.get_normal().x)
+	return 0.0
+
+
+func _update_visuals() -> void:
+	var pose: StringName = &"idle"
+	var frame: int = _IDLE_SEQUENCE[floori(_clock * 6.0) % _IDLE_SEQUENCE.size()]
+	if state.hp <= 0.0 or _hurt_left > 0.0:
+		pose = &"hurt"
+		frame = 1 if state.hp <= 0.0 else floori((0.22 - _hurt_left) * 15.0)
+	elif _dash_left > 0.0:
+		pose = &"dash"
+		frame = floori((C.DASH_DURATION - _dash_left) * 26.0)
+	elif _cast_left > 0.0:
+		pose = _cast_pose
+		frame = _progress_frame(pose, 1.0 - _cast_left / _cast_duration)
+		if pose == &"parry":
+			frame = maxi(2, frame)
+	elif _parry_left > 0.0:
+		pose = &"parry"
+		frame = _progress_frame(pose, 1.0 - _parry_left / _umbrella.guard.duration())
+	elif _attack != null:
+		pose = &"dive_slam" if _attack_stage == Frames.DIVE_STAGE else StringName("attack_%d" % _attack_stage)
+		frame = _attack_pose_frame(pose)
+	elif not is_on_floor():
+		frame = floori(_clock * 8.0)
+		if _wall_sliding:
+			pose = &"wall_slide"
+		elif _gliding:
+			pose = &"glide"
+		else:
+			pose = &"jump" if velocity.y < 0.0 else &"fall"
+			frame = _progress_frame(pose, 1.0 - velocity.y / C.JUMP_VELOCITY if velocity.y < 0 else velocity.y / C.MAX_FALL_SPEED)
+	elif absf(velocity.x) > 16.0:
+		pose = &"run"
+		frame = floori(_clock * (16.0 if state.skill_active() else 13.0))
+	# Free-running clips keep their own FPS. Authored attack keys can instead
+	# follow the existing hit window including hitstop, low HP and dive travel.
+	if pose != _visual_action:
+		_visual_action = pose
+		_visual_since = _clock
+	var clip := Pixel.player_clip(pose)
+	if clip != null and (not clip.sync_to_pose or clip.textures.size() != Pixel.FRAME_COUNTS[pose]):
+		frame = clip.index_at(_clock - _visual_since)
+	elif clip != null and pose == &"dash":
+		frame = _progress_frame(pose, (C.DASH_DURATION - _dash_left) / C.DASH_DURATION)
+	elif clip != null:
+		frame = clip.index_for(frame)
+	_visual_frame = frame
+	var encoded: bool = Pixel.apply_player_frame(_sprite, pose, frame, facing)
+	Pixel.apply_weapon_layers(_sprite, clip, frame, _weapon_sprites)
+	var active_material: ShaderMaterial = _pal_material if encoded else _raw_material
+	_sprite.material = active_material
+	# Preserve facial features during the long parry freeze. Only taking damage
+	# uses a full white flash, with gold rim light for a successful counter.
+	var flash: float = minf(_flash_left * 4.4, 0.68) if _hurt_left > 0.0 else minf(_flash_left * 1.35, 0.21)
+	active_material.set_shader_parameter("hit_flash", flash)
+	active_material.set_shader_parameter("flash_color", _flash_color)
+	_glint.visible = pose not in [&"glide", &"parry"] or (clip != null and not clip.weapon_anchors.is_empty())
+	if _glint.visible:
+		_glint.position = Pixel.weapon_position(pose, frame) * Vector2(facing, 1.0)
+		if _attack != null and clip != null and not clip.weapon_anchors.is_empty():
+			if _dive_travel and is_instance_valid(_meteor):
+				_meteor.bind_tip(_glint.global_position, global_position)
+			elif is_instance_valid(_strike) and _attack_frame < _attack.startup + _attack.active:
+				_strike.bind_tip(_glint.global_position, global_position)
+		_glint.scale = Vector2.ONE * ((0.31 if state.skill_active() else 0.15) + 0.02 * sin(_clock * 8.0))
+		_glint.self_modulate = Color(_outfit.palette[6], 0.63 if state.skill_active() else 0.35)
+	_flare.position = _glint.position if _glint.visible else Vector2(10.0 * facing, -21.0)
+	_flare.energy = (1.82 + 0.24 * sin(_clock * 22.0)) if state.skill_active() else 0.68
+	_flare.texture_scale = 1.35 if state.skill_active() else 0.73
+	_ghost.set_pose(facing, _dash_left > 0.0, clip != null and not clip.weapon_layers.is_empty())
+	if state.hp <= 0.0:
+		_sprite.modulate = Color(0.85, 0.70, 0.73)
+	else:
+		_sprite.modulate = Color.WHITE
+
+
+func _attack_pose_frame(action: StringName) -> int:
+	# Frame three is the fully extended spear. Match it to the first active
+	# physics tick so a short hitstop never freezes a wind-up or a retraction.
+	if _dive_travel:
+		return 2
+	if _attack_frame + _FRAME_EPSILON < _attack.startup:
+		return floori(3.0 * _attack_frame / _attack.startup)
+	var elapsed: float = _attack_frame - _attack.startup
+	if elapsed + _FRAME_EPSILON < _attack.active:
+		return 3 + int(elapsed >= _attack.active * 0.5)
+	var recovery: float = clampf((elapsed - _attack.active) / _attack.recovery, 0.0, 0.999)
+	return 5 + floori((Pixel.FRAME_COUNTS[action] - 5) * recovery)
+
+
+func _progress_frame(action: StringName, progress: float) -> int:
+	var count: int = Pixel.FRAME_COUNTS[action]
+	return clampi(floori(progress * float(count)), 0, maxi(0, count - 1))
+
+
+func _emit_afterimage() -> void:
+	var effect := Trail.new()
+	var progress: float = (C.DASH_DURATION - _dash_left) / C.DASH_DURATION
+	var clip := Pixel.player_clip(&"dash")
+	var frame: int = _progress_frame(&"dash", progress)
+	if clip != null and (not clip.sync_to_pose or clip.textures.size() != Pixel.FRAME_COUNTS[&"dash"]):
+		frame = clip.index_at(_clock - _visual_since if _visual_action == &"dash" else 0.0)
+	Pixel.apply_player_frame(effect, &"dash", frame, facing)
+	var layers: Array[Sprite2D] = []
+	Pixel.apply_weapon_layers(effect, clip, frame, layers)
+	effect.position += global_position
+	effect.end_scale = effect.scale
+	effect.drift = Vector2(-25.0 * facing, 0)
+	effect.tint = Color(_outfit.afterimage_color, 0.72)
+	effect.fades_as_silhouette = true
+	effect.lifetime = 0.21
+	_add_effect(effect, 4)
+	var flip: bool = floori(_clock * 33.0) % 2 == 0
+	var rise: float = -31.0 if flip else 12.0
+	_butterfly_at(combat_center(), Vector2(-65 * facing, rise), 0.25, flip)
+
+
+func _emit_attack_fx() -> void:
+	var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0)
+	var origin: Vector2 = combat_center() - Vector2(0, 1)
+	var style: StringName = _STRIKE_STYLES[_attack_stage - 1]
+	if _attack_stage == Frames.DIVE_STAGE:
+		origin = global_position
+		var dive := Pixel.player_clip(&"dive_slam")
+		if dive != null and not dive.weapon_anchors.is_empty() and dive.sync_to_pose:
+			origin += dive.offset_at(dive.weapon_anchors, _attack_pose_frame(&"dive_slam"), facing)
+		GameEvents.shockwave_requested.emit(origin, 0.74)
+	var tint: Color = _outfit.palette[6] * (1.30 if state.skill_active() else 1.0)
+	_strike = CombatEffect.new()
+	_strike.play(get_parent(), origin, style, facing, tint, reach, state.skill_active(), state.is_low_hp())
+	if state.skill_active():
+		for i: int in 3:
+			var at := origin + Vector2(facing * reach * (0.32 + i * 0.26), -3.0 * i)
+			_butterfly_at(at, Vector2(facing * (27.0 + i * 7.0), -30.0 - i * 15.0), 0.35, i == 0)
+
+
+func _butterfly_at(origin: Vector2, drift: Vector2, lifetime: float, flip: bool) -> void:
+	var effect := Trail.new()
+	effect.texture = Pixel.asset(&"fx_butterfly")
+	effect.position = origin
+	effect.scale = Vector2(0.8, 0.8)
+	effect.end_scale = Vector2(0.38, 0.38)
+	effect.drift = drift
+	effect.tint = Color(_outfit.particle_color * 1.32, 0.85)
+	effect.flip_h = flip
+	effect.turn = -1.1 if flip else 1.1
+	effect.lifetime = lifetime
+	_add_effect(effect, 7)
+
+
+func _add_effect(effect: Trail, depth: int) -> void:
+	var world_position: Vector2 = effect.position
+	effect.z_index = depth
+	effect.add_to_group(&"training_transients")
+	get_parent().add_child(effect)
+	effect.global_position = world_position
+
+
+func _down(value: float, delta: float) -> float:
+	return 0.0 if value <= delta + _TIMER_EPSILON else value - delta

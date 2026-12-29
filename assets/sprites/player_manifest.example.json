@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "frame_size": [128, 96],
+  "foot_anchor": [64, 90],
+  "world_scale": 0.5,
+  "palette_encoded": true,
+  "actions": {
+    "idle": {
+      "frames": 6,
+      "fps": 8,
+      "loop": true,
+      "pattern": "player_idle_{i}.png"
+    },
+    "run": {
+      "frames": 8,
+      "fps": 12,
+      "loop": true,
+      "pattern": "player_run_{i}.png"
+    }
+  }
+}

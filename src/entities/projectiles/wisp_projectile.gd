@@ -1,0 +1,170 @@
+extends Node2D
+
+const Pixel := preload("res://src/art/procedural_pixel_factory.gd")
+const Layers := preload("res://src/core/collision_layers.gd")
+const Trail := preload("res://src/entities/player/pixel_trail.gd")
+
+var damage: float = 13.0
+var reflected: bool = false
+var _source: Node2D
+var _player: Node2D
+var _heading: Vector2 = Vector2.RIGHT
+var _sprite: Sprite2D
+var _light: PointLight2D
+var _life: float = 5.0
+var _trail_left: float = 0.0
+var _spent: bool = false
+
+
+func _ready() -> void:
+	add_to_group(&"training_transients")
+	z_index = 5
+	_sprite = Sprite2D.new()
+	_sprite.texture = Pixel.asset(&"wisp_projectile")
+	add_child(_sprite)
+	_light = PointLight2D.new()
+	_light.texture = Pixel.light_texture()
+	_light.height = 20.0
+	_light.texture_scale = 0.45
+	_light.color = Color("#8ef9d3")
+	_light.energy = 0.95
+	add_child(_light)
+
+
+func launch(direction: Vector2, source: Node2D, player: Node2D) -> void:
+	_heading = direction.normalized() if not direction.is_zero_approx() else Vector2.RIGHT
+	_source = source
+	_player = player
+
+
+func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
+	if _spent or reflected:
+		return false
+	reflected = true
+	_player = player
+	damage *= damage_multiplier
+	_life = 3.2
+	_heading = -_heading
+	if _is_live_enemy(_source):
+		_heading = (_enemy_center(_source) - global_position).normalized()
+	if _heading.is_zero_approx():
+		_heading = Vector2.RIGHT
+	_sprite.modulate = Color(1.45, 1.04, 0.48)
+	_light.color = Color("#ffe5a5")
+	_light.energy = 1.35
+	return true
+
+
+func try_impact() -> bool:
+	if _spent or reflected or not is_instance_valid(_player):
+		return false
+	var damaged: bool = bool(_player.call(&"receive_enemy_attack", damage, self, global_position))
+	if not reflected:
+		_despawn()
+	return damaged
+
+
+func hit_enemy(target: Node2D) -> bool:
+	if _spent or not reflected or not _is_live_enemy(target):
+		return false
+	var direction: float = signf(_heading.x)
+	var applied: float = float(target.call(
+		&"receive_player_hit", damage, Vector2(direction * 168.0, -39.0),
+		true, _player, &"parry"
+	))
+	if applied > 0.0:
+		if is_instance_valid(_player) and _player.has_method(&"credit_rally"):
+			_player.call(&"credit_rally", applied)
+		HitstopManager.impact(&"heavy", _heading, global_position)
+		SfxSynth.play(&"heavy")
+	_despawn()
+	return applied > 0.0
+
+
+func _physics_process(delta: float) -> void:
+	if _spent or HitstopManager.frozen():
+		return
+	_life -= delta
+	if _life <= 0.0:
+		_despawn()
+		return
+
+	var seek_target: Node2D = _source if reflected and _is_live_enemy(_source) else _player
+	if reflected and seek_target == _player:
+		seek_target = _nearest_target()
+	if is_instance_valid(seek_target):
+		var seek_position: Vector2 = _enemy_center(seek_target) if reflected else seek_target.global_position + Vector2(0, -14)
+		var desired: Vector2 = seek_position - global_position
+		if not desired.is_zero_approx():
+			var turn_rate: float = 5.5 if reflected else 1.30
+			_heading = Vector2.from_angle(rotate_toward(_heading.angle(), desired.angle(), turn_rate * delta))
+
+	var start: Vector2 = global_position
+	var speed: float = 222.0 if reflected else 104.0
+	var end: Vector2 = start + _heading * speed * delta
+	var query := PhysicsRayQueryParameters2D.create(start, end, Layers.WORLD)
+	var collision: Dictionary = get_world_2d().direct_space_state.intersect_ray(query)
+	if not collision.is_empty():
+		_despawn()
+		return
+	global_position = end
+	_sprite.rotation = _heading.angle()
+	if reflected:
+		for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+			var target := node as Node2D
+			if _is_live_enemy(target) and _crosses(start, end, _enemy_center(target), 13.0):
+				if hit_enemy(target):
+					return
+	elif is_instance_valid(_player):
+		if _crosses(start, end, _player.global_position + Vector2(0, -14), 13.0):
+			try_impact()
+			return
+
+	_trail_left -= delta
+	if _trail_left <= 0.0:
+		_emit_trail()
+		_trail_left = 0.039
+
+
+func _nearest_target() -> Node2D:
+	var candidate: Node2D
+	var nearest: float = INF
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var target := node as Node2D
+		if _is_live_enemy(target):
+			var distance: float = global_position.distance_squared_to(_enemy_center(target))
+			if distance < nearest:
+				nearest = distance
+				candidate = target
+	return candidate
+
+
+func _emit_trail() -> void:
+	var effect := Trail.new()
+	effect.texture = Pixel.asset(&"wisp_projectile")
+	effect.scale = Vector2.ONE * 0.68
+	effect.end_scale = Vector2.ONE * 0.23
+	effect.tint = Color(1.0, 0.63, 0.30, 0.55) if reflected else Color(0.55, 1.0, 0.85, 0.43)
+	effect.lifetime = 0.16
+	effect.z_index = 4
+	effect.add_to_group(&"training_transients")
+	get_parent().add_child(effect)
+	effect.global_position = global_position
+
+
+func _despawn() -> void:
+	_spent = true
+	queue_free()
+
+
+func _is_live_enemy(target: Node2D) -> bool:
+	return is_instance_valid(target) and target.has_method(&"is_alive") and bool(target.call(&"is_alive"))
+
+
+func _enemy_center(target: Node2D) -> Vector2:
+	var center: Vector2 = target.call(&"combat_center")
+	return center
+
+
+func _crosses(start: Vector2, end: Vector2, center: Vector2, radius: float) -> bool:
+	return Geometry2D.get_closest_point_to_segment(center, start, end).distance_squared_to(center) <= radius * radius
