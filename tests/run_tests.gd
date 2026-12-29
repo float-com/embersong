@@ -29,4 +29,30 @@ func _run() -> void:
 		total - failures.size(), total, core["assertions"], gameplay["m1_count"],
 		gameplay["m15_count"], int(gameplay["assertions"]) - int(gameplay["m1_count"]) - int(gameplay["m15_count"])
 	])
+	var legacy: int = total
+	for name: String in ["dungeon", "armory", "expedition"]:
+		var script := load("res://tests/%s_checks.gd" % name) as Script
+		if script == null or not script.can_instantiate():
+			push_error("M2 suite could not load " + name)
+			quit(1)
+			return
+		var verifier := script.new() as Node
+		root.add_child(verifier)
+		var report: Variant = await verifier.call(&"run", saves)
+		verifier.free()
+		if not report is Dictionary or not report.has("assertions") or not report.has("failures"):
+			push_error("M2 suite stopped early " + name)
+			quit(1)
+			return
+		for failure: String in report.failures:
+			printerr("FAIL %s: %s" % [name, failure])
+			failures.append(failure)
+		print("M2 %s: %d/%d" % [name,int(report.assertions)-report.failures.size(),report.assertions])
+		total += int(report.assertions)
+	if legacy < 604 or total - legacy < 30:
+		push_error("Missing milestone tests")
+		quit(1)
+		return
+	print("Embersong M2: %d/%d assertions passed (%d M1-M1.6, %d M2)." % [
+		total-failures.size(), total, legacy, total-legacy])
 	quit(0 if failures.is_empty() else 1)

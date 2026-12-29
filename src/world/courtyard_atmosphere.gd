@@ -10,6 +10,8 @@ var _layers: Array[Sprite2D] = []
 var _clock: float = 0.0
 var _wisps: Array[Sprite2D] = []
 var _lit: CanvasItemMaterial
+var vertical: bool = false
+var _drift_y: float = 0.0
 
 
 func _ready() -> void:
@@ -55,7 +57,10 @@ func set_view(view: Vector2, half_view: float) -> void:
 	_panorama.scale = Vector2.ONE * scene_scale
 	var sky_x: float = -320.0 + (half_view - 256.0) * -0.50 - center.x * 0.135
 	_panorama.position = (view + Vector2(clampf(sky_x, half_view - 744.0 * scene_scale + 3.0, -half_view - 3.0), -150.0)).round()
-	var base: Vector2 = -Vector2(Scenery.OFFSET)
+	# High shafts should never reveal the cropped top edge of a bamboo plane.
+	_drift_y = minf(center.y+68.0,0.0) if vertical else 0.0
+	center.y -= _drift_y
+	var base: Vector2 = -Vector2(Scenery.OFFSET)+Vector2(0,_drift_y)
 	_layers[0].position = (base + Vector2(center.x * 0.48, center.y * 0.25)).round()
 	_layers[1].position = (base + Vector2(center.x * 0.22, center.y * 0.11)).round()
 	_layers[2].position = (base + Vector2(center.x * 0.085, 0.0)).round()
@@ -67,7 +72,7 @@ func _process(delta: float) -> void:
 		var spirit: Sprite2D = _wisps[index]
 		var sway: float = sin(_clock * 0.52 + index * 4.33)
 		var bob: float = cos(_clock * 0.94 + index * 0.67)
-		spirit.position = Vector2(index * 71.0 + 33.0 + 14.0 * sway, 210.0 - index % 3 * 27.0 + 10.0 * bob).round()
+		spirit.position = Vector2(index * 71.0 + 33.0 + 14.0 * sway, 210.0 - index % 3 * 27.0 + 10.0 * bob + _drift_y).round()
 		spirit.self_modulate.a = 0.32 + sway * 0.15
 	queue_redraw()
 
@@ -83,7 +88,7 @@ func _draw() -> void:
 		var cycle: float = _clock * (1.83 + float(i % 5) * 0.24) + i * 3.67
 		var x: float = fposmod(i * 71.2 + _clock * (9.0 + i % 6) + sin(cycle * 0.42) * 15.0, 922.0) - 42.0
 		var y: float = fposmod(i * 83.6 + _clock * (12.0 + i % 7) + cos(cycle) * 2.5, 330.0) - 82.0
-		var at: Vector2 = Vector2(x, y).round()
+		var at: Vector2 = Vector2(x, y+_drift_y).round()
 		var tint: Color = PALE_PETAL if i % 5 == 0 else RED_PETAL
 		tint.a = (0.65 + 0.30 * sin(cycle * 0.7)) * (1.0 - smoothstep(230.0, 241.0, y))
 		draw_rect(Rect2(at, Vector2(1 if sin(cycle) < 0.0 else 2, 1)), tint)

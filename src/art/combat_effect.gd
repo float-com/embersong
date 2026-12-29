@@ -6,6 +6,7 @@ const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
 const FlameArt = preload("res://src/art/flame_strike_art.gd")
 const SWEEP_DURATION: float = 0.57
 const STRIKE_FRAMES: int = 12
+const ARMORY: Array[StringName] = [&"dragon", &"butterfly", &"petal", &"harvest", &"execution"]
 const HOT: Color = Color(1.48, 1.14, 0.74)
 const HONEY: Color = Color(1.41, 0.78, 0.31)
 const PALE: Color = Color(1.15, 1.23, 1.34)
@@ -41,6 +42,11 @@ func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: 
 	var offset_x: float = 0.0
 	z_index = 8
 	match style:
+		&"dragon", &"butterfly", &"petal", &"harvest", &"execution":
+			_lifetime = 0.17 if style in [&"dragon", &"butterfly"] else (0.36 if style == &"execution" else 0.24)
+			radius = reach / 90.0
+			offset_x = reach * 0.55
+			z_index = 7
 		&"thrust", &"finisher", &"sweep":
 			_lifetime = 0.24 if style == &"thrust" else 0.32
 			radius = reach / 74.0
@@ -93,6 +99,8 @@ func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: 
 		_light.texture = Pixel.light_texture()
 		_light.height = 36.0
 		_light.color = Color("#ffb540") if _gilded else Color("#ff6224")
+		if style in ARMORY:
+			_light.color = _tint
 		_light.texture_scale = (1.21 if enhanced else 0.90) * (1.35 if style == &"dive" else 1.0)
 		add_child(_light)
 		_move_flame_light(0.0)
@@ -110,6 +118,8 @@ func bind_tip(tip: Vector2, feet: Vector2) -> void:
 		_opening_offset = tip - feet
 	var pivot: Vector2 = Vector2.ZERO
 	match _style:
+		&"dragon", &"butterfly", &"petal", &"harvest", &"execution":
+			pivot = (tip - feet + Vector2(0, 15)) * Vector2(scale.x, 1.0)
 		&"thrust", &"finisher": pivot = Vector2(32, -3)
 		&"sweep": pivot = Vector2(34, 4)
 		&"meteor": pivot = Vector2(7, 1)
@@ -179,6 +189,10 @@ static func prepare(style: StringName, reach: float, enhanced: bool = false) -> 
 			_texture(style, reach, enhanced, true, frame, steps)
 
 
+static func prepare_arc_frame(style: StringName, reach: float, enhanced: bool, frame: int) -> void:
+	_texture(style,reach,enhanced,false,frame,STRIKE_FRAMES)
+
+
 static func _texture(style: StringName, reach: float, enhanced: bool, gilded: bool, frame: int, steps: int) -> ImageTexture:
 	var key: String = "%s_%.3f_%d_%d_%d" % [style, reach, int(enhanced), int(gilded), frame]
 	if not _painted.has(key):
@@ -205,6 +219,9 @@ func _draw_fire(p: float) -> void:
 	if _style == &"sweep" and _anchored and _age - _last_contact < 0.075:
 		_draw_sweep_root(p)
 	var sparks: int = 32 if _enhanced or _style == &"spirit" else 17
+	if _style in ARMORY:
+		_weapon_sparks(p, sparks)
+		return
 	var motion: float = 1.0 - (1.0 - p) * (1.0 - p)
 	for i: int in sparks + _plums:
 		var u: float = fposmod(i * 0.618034 + 0.13, 1.0)
@@ -251,6 +268,20 @@ func _draw_fire(p: float) -> void:
 		for row: int in range(-radius, radius + 1):
 			var width: int = radius - absi(row)
 			_dot(_socket + Vector2(-width, row), HOT, width * 2 + 1)
+
+
+func _weapon_sparks(p: float, count: int) -> void:
+	for i: int in count:
+		var spin: float = i * 2.40 + p * 1.5
+		var offset: Vector2 = Vector2.from_angle(spin) * (7 + i % 6 * 3 + 19 * p)
+		var at: Vector2 = Vector2(_reach * (0.48 + p * 0.37), -7 - 8 * p) + offset
+		var color: Color = PALE if i % 4 == 0 else _tint
+		if _style == &"butterfly" and i % 4 == 1:
+			draw_texture(Pixel.asset(&"fx_butterfly"), at.round(), color * 1.28)
+		elif _style == &"petal" and i % 3 == 1:
+			_petal(at, i, p)
+		else:
+			_dot(at, color, 1 + i % 3, 1 + i % 2)
 
 
 func _draw_sweep_root(p: float) -> void:

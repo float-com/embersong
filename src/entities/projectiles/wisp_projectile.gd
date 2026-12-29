@@ -3,6 +3,8 @@ extends Node2D
 const Pixel := preload("res://src/art/procedural_pixel_factory.gd")
 const Layers := preload("res://src/core/collision_layers.gd")
 const Trail := preload("res://src/entities/player/pixel_trail.gd")
+const Snapshot := preload("res://src/core/combat_snapshot.gd")
+const Constants := preload("res://src/core/combat_constants.gd")
 
 var damage: float = 13.0
 var reflected: bool = false
@@ -37,6 +39,30 @@ func launch(direction: Vector2, source: Node2D, player: Node2D) -> void:
 	_player = player
 
 
+func snapshot(foes: Array) -> Dictionary:
+	return {"kind":"wisp","start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
+		"life":_life,"owner":foes.find(_source),"reflected":reflected}
+
+
+func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
+	user.get_parent().add_child(self)
+	global_position = Snapshot.unpack(data.start)
+	_player = user
+	_source = foes[int(data.owner)]
+	_heading = Snapshot.unpack(data.vector)
+	_life = float(data.life)
+	reflected = data.reflected
+	if reflected:
+		damage *= Constants.PARRY_REFLECT_MULTIPLIER
+		_reflected_color()
+
+
+func _reflected_color() -> void:
+	_sprite.modulate = Color(1.45, 1.04, 0.48)
+	_light.color = Color("#ffe5a5")
+	_light.energy = 1.35
+
+
 func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 	if _spent or reflected:
 		return false
@@ -47,11 +73,15 @@ func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 	_heading = -_heading
 	if _is_live_enemy(_source):
 		_heading = (_enemy_center(_source) - global_position).normalized()
+		# A three-flame volley is one telegraph. Deflecting it dispels its
+		# two flanks, so neither can hit through the successful parry.
+		if _source.get("in_dungeon") == true:
+			for node: Node in get_tree().get_nodes_in_group(&"training_transients"):
+				if node != self and node.get_script() == get_script() and node.get("_source") == _source:
+					node.call(&"_despawn")
 	if _heading.is_zero_approx():
 		_heading = Vector2.RIGHT
-	_sprite.modulate = Color(1.45, 1.04, 0.48)
-	_light.color = Color("#ffe5a5")
-	_light.energy = 1.35
+	_reflected_color()
 	return true
 
 
@@ -112,6 +142,8 @@ func _physics_process(delta: float) -> void:
 	if reflected:
 		for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
 			var target := node as Node2D
+			if _is_live_enemy(_source) and _source.get("in_dungeon") == true and target != _source:
+				continue
 			if _is_live_enemy(target) and _crosses(start, end, _enemy_center(target), 13.0):
 				if hit_enemy(target):
 					return

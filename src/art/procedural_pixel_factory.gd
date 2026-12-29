@@ -214,6 +214,14 @@ static func _player_image(action: StringName, frame: int) -> Image:
 	return _draw_player(_pose(action, frame))
 
 
+static func unarmed_frame(action: StringName, frame: int) -> CanvasTexture:
+	var index := posmod(frame, FRAME_COUNTS.get(action, 1))
+	var id := StringName("unarmed_%s_%d" % [action, index])
+	if not _textures.has(id):
+		_cache_texture(id, _draw_player(_pose(action, index), false))
+	return _textures[id]
+
+
 static func player_source(action: StringName, frame: int) -> Image:
 	return player_frame(action, frame).diffuse_texture.get_image()
 
@@ -641,7 +649,7 @@ static func _attack_pose(pose: Pose, action: StringName, frame: int) -> void:
 		pose.weapon_tail = Vector2i(7 + push, 40 if frame < 2 else 28)
 
 
-static func _draw_player(pose: Pose) -> Image:
+static func _draw_player(pose: Pose, with_spear: bool = true) -> Image:
 	var image: Image = _new_image(PLAYER_DRAW_SIZE)
 	var body: Vector2i = pose.body
 	var hip := Vector2i(23, 32) + body
@@ -671,7 +679,7 @@ static func _draw_player(pose: Pose) -> Image:
 	)
 	if weapon_over_hair:
 		_draw_face(image, head, pose)
-	if not pose.umbrella:
+	if with_spear and not pose.umbrella:
 		var grip: Vector2i = pose.hand
 		if pose.action == &"wall_slide":
 			grip = body + Vector2i(15, 24)

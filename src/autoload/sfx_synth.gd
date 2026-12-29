@@ -9,21 +9,28 @@ const DURATIONS: PackedFloat32Array = [
 	0.19, 0.15, 0.23, 0.34, 0.53, 0.33, 0.23, 0.79, 0.43, 0.61, 0.48, 0.28
 ]
 
+const DUNGEON_CUES: Dictionary[StringName, float] = {
+	&"sting": 0.13, &"twin": 0.14, &"flutter": 0.26, &"reap": 0.41,
+	&"needle": 0.17, &"slice": 0.15, &"petal_hit": 0.20, &"cleave": 0.38,
+	&"bomb": 0.37, &"seal": 0.38, &"loot": 0.44, &"gate": 0.53
+}
 var _voices: Dictionary[StringName, AudioStreamPlayer] = {}
 
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	for index: int in CUES.size():
-		var cue: StringName = CUES[index]
+	var cues: Array[StringName] = CUES + DUNGEON_CUES.keys()
+	for index: int in cues.size():
+		var cue: StringName = cues[index]
 		var voice: AudioStreamPlayer = AudioStreamPlayer.new()
 		voice.name = String(cue).capitalize()
 		voice.max_polyphony = 4
 		voice.volume_db = -7.0
 		voice.stream = _external(cue)
 		if voice.stream == null:
-			voice.stream = _synthesize(cue, DURATIONS[index], index)
+			var duration: float = DURATIONS[index] if index < CUES.size() else DUNGEON_CUES[cue]
+			voice.stream = _synthesize(cue, duration, index)
 		add_child(voice)
 		_voices[cue] = voice
 	GameEvents.achievement_unlocked.connect(_on_achievement)
@@ -77,6 +84,31 @@ func _synthesize(cue: StringName, duration: float, seed_offset: int) -> AudioStr
 
 func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> float:
 	match cue:
+		&"sting":
+			return (soft * 0.74 + noise * 0.32 + sin(t * TAU * (580.0 - 320.0 * x)) * 0.09) * sin(PI * x)
+		&"twin":
+			var cuts: float = pow(sin(2.0 * PI * x), 4.0)
+			return noise * cuts * 0.51 + _bell(t, 1850.0, 0.046) * 0.24
+		&"flutter":
+			return noise * 0.38 * sin(PI * x) * pow(sin(PI * 4 * x), 2) + _bell(t, 1190.0, 0.08) * 0.27
+		&"reap":
+			return (soft * 0.87 + sin(t * TAU * (152.0 - x * 52.0)) * 0.21) * sin(PI * x) + _bell(t, 384, 0.13) * 0.27
+		&"needle":
+			return noise * 0.5 * exp(-45 * t) + _sweep(t, 191, 380, 0.038) * 0.65
+		&"slice":
+			return _tone(t, 148, 0.037) * 0.51 + _bell(t, 1391, 0.058) * 0.29 + noise * exp(-29 * t) * 0.66
+		&"petal_hit":
+			return _bell(t, 989, 0.089) * 0.40 + soft * exp(-18 * t) * 0.63
+		&"cleave":
+			return _sweep(t, 53, 184, 0.13) * 0.80 + noise * exp(-23 * t) * 0.63 + _bell(t, 485, 0.21) * 0.46
+		&"bomb":
+			return _sweep(t, 48, 170, 0.12) + soft * exp(-9.0 * t) * 1.1
+		&"seal":
+			return _sweep(t, 98, 450, 0.14) * 0.81 + _bell(t, 698, 0.23) * 0.46 + noise * exp(-19.0 * t) * 0.54
+		&"loot":
+			return _bell(t, 1010, 0.19) * 0.48 + _bell(t - 0.043, 1534, 0.15) * 0.36
+		&"gate":
+			return _sweep(t, 72, 92, 0.20) * 0.6 + soft * sin(PI * x) * 0.7 + _bell(t - 0.12, 565, 0.14) * 0.34
 		&"swing":
 			return (noise * 0.40 + soft * 0.56 + _tone(t, 145.0, 0.04) * 0.12) * sin(PI * x)
 		&"light":

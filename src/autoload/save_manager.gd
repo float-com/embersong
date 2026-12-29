@@ -2,6 +2,7 @@ extends Node
 
 const WeaponCatalog = preload("res://src/core/weapon_catalog.gd")
 const OutfitCatalog = preload("res://src/core/outfit_catalog.gd")
+const Expedition = preload("res://src/core/dungeon_run.gd")
 
 const DEFAULT_DIRECTORY: String = "user://saves"
 const SCHEMA_VERSION: int = 1
@@ -85,6 +86,52 @@ func save_run(slot: int, data: Dictionary) -> Error:
 
 func has_run(slot: int) -> bool:
 	return not load_run(slot).is_empty()
+
+
+func has_newer_save(slot: int) -> bool:
+	# A valid older backup can be inspected without being able to write
+	# either layer. Avoid starting a game that can never be settled.
+	for layer: StringName in [META,RUN]:
+		var path := _layer_path(slot,layer)
+		if _future_schema(_read_json(path)) or _future_schema(_read_json(path + ".bak")):
+			return true
+	return false
+
+
+func settle(slot: int, run: Expedition, cleared: bool) -> Error:
+	# Write the award and its receipt together, *then* remove the checkpoint.
+	# If deletion is interrupted, retrying never pays out the run twice.
+	var checkpoint: Dictionary = load_run(slot)
+	var meta: Dictionary = load_meta(slot)
+	var paid: bool = meta.get("settled_run", "") == run.run_id and not run.run_id.is_empty()
+	if checkpoint.is_empty() and paid:
+		return OK
+	if checkpoint.get("run_id") != run.run_id or run.run_id.is_empty():
+		return ERR_ALREADY_IN_USE
+	if not paid:
+		var stats: Dictionary = meta.lifetime_stats
+		stats.runs = int(stats.runs) + 1
+		stats.kills = int(stats.kills) + run.kills
+		stats.perfect_parries = int(stats.perfect_parries) + run.parries
+		if cleared:
+			stats.clears = int(stats.clears) + 1
+			if stats.best_clear_seconds == 0 or run.elapsed < stats.best_clear_seconds:
+				stats.best_clear_seconds = run.elapsed
+		meta.soul_crystals = int(meta.soul_crystals) + run.state.crystals
+		meta["settled_run"] = run.run_id
+		var result: Error = save_meta(slot, meta)
+		if result != OK:
+			return result
+	return clear_run(slot)
+
+
+func playable_run(slot: int) -> Dictionary:
+	var data: Dictionary = load_run(slot)
+	if data.get("mode") == Expedition.MODE and data.get("run_id") == load_meta(slot).get("settled_run"):
+		# A previous terminal write succeeded but shutdown preceded deletion.
+		clear_run(slot)
+		return {}
+	return data
 
 
 func clear_run(slot: int) -> Error:
@@ -180,6 +227,9 @@ func _read_json(path: String) -> Dictionary:
 
 func _future_schema(data: Dictionary) -> bool:
 	var version: Variant = data.get("schema_version")
+	var expedition: Variant = data.get("expedition_version")
+	if _nonnegative_number(expedition) and float(expedition) > Expedition.VERSION:
+		return true
 	return _nonnegative_number(version) and float(version) > float(SCHEMA_VERSION)
 
 
@@ -195,6 +245,8 @@ func _valid_schema(data: Dictionary, layer: StringName) -> bool:
 			and _string_array(data.get("discovered_lore")) and _counter(data.get("highest_heat"))
 			and float(data["highest_heat"]) <= 2.0 and _valid_stats(data.get("lifetime_stats"))
 		)
+	if data.has("mode") or data.has("expedition_version") or data.has("run_id"):
+		return Expedition.valid_data(data)
 	var seed: Variant = data.get("seed")
 	return (
 		seed is String and String(seed).is_valid_int()

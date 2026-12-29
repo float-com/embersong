@@ -6,6 +6,8 @@ const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Ui = preload("res://src/ui/ui_type.gd")
 const HeroPreview = preload("res://tests/hero_preview.gd")
 const NormalPreview = preload("res://tests/normal_preview.gd")
+const Armory = preload("res://src/art/armory_art.gd")
+const Weapons = preload("res://src/core/weapon_catalog.gd")
 
 const ACTIONS: Array[StringName] = [
 	&"idle", &"run", &"jump", &"fall", &"wall_slide", &"glide", &"dash", &"parry",
@@ -32,6 +34,14 @@ func _capture() -> void:
 		printerr("Use the graphical renderer for this optional palette check.")
 		quit(2)
 		return
+	var path: String = OS.get_environment("EMBERSONG_PREVIEW_OUT")
+	if path.is_empty():
+		path = OS.get_temp_dir().path_join("Embersong")
+	DirAccess.make_dir_recursive_absolute(path)
+	if "--m2-only" in OS.get_cmdline_user_args():
+		_layout.free()
+		quit(0 if await _expedition(path) else 1)
+		return
 	root.add_child(_layout)
 	var normal: Outfits.Outfit = Outfits.get_outfit(Outfits.DEFAULT_ID)
 	var snow: Outfits.Outfit = Outfits.get_outfit(Outfits.TRIAL_ID)
@@ -54,10 +64,6 @@ func _capture() -> void:
 			_sprite(Pixel.ghost_frame(2), first, Vector2(x + 70, y + 74), 5.0)
 		_label(name, Rect2(x, y + 133, 140, 34), 18, PAPER)
 	var result: Image = await _read_frame()
-	var path: String = OS.get_environment("EMBERSONG_PREVIEW_OUT")
-	if path.is_empty():
-		path = OS.get_temp_dir().path_join("Embersong")
-	DirAccess.make_dir_recursive_absolute(path)
 	var written: Error = result.save_png(path.path_join("courtyard-48-sheet.png"))
 	var correct: bool = _verify(result, normal, snow)
 	if correct:
@@ -96,7 +102,61 @@ func _capture() -> void:
 		await process_frame
 		if correct:
 			correct = await _combat_sheet(path, focus) and await _layer_sheet(path, focus)
+	if correct:
+		correct = await _expedition(path)
 	quit(0 if written == OK and correct else 1)
+
+
+func _expedition(path: String) -> bool:
+	var script := load("res://tests/dungeon_preview.gd") as Script
+	if script == null or not script.can_instantiate():
+		return false
+	var preview := script.new() as Node
+	root.add_child(preview)
+	var ok: bool = await preview.call(&"capture",path)
+	var focus: Dictionary[String,Vector2i] = preview.get(&"focus")
+	preview.queue_free()
+	await process_frame
+	return ok and await _armory_sheet(path,focus)
+
+
+func _armory_sheet(path: String, focus: Dictionary[String,Vector2i]) -> bool:
+	var stage := _new_board(Vector2i(1792,1012))
+	_label("烬火长歌  ·  无妄夜行",Rect2(31,2,860,77),38,PAPER,HORIZONTAL_ALIGNMENT_LEFT)
+	_label("M2      /      五把主武器与往生纸伞      /      实机局部  1∶1",Rect2(868,4,894,77),23,MIST,HORIZONTAL_ALIGNMENT_RIGHT)
+	var keys: Array[String] = ["homa","bane","blades","fan","scythe","guard"]
+	var ids: Array[StringName] = Weapons.MAINS.duplicate()
+	ids.append(Weapons.OFF_ID)
+	var rules: Array[String] = ["半血贯刺或落枪","血梅香目标","背后突袭","贴身全中或折返","眩晕或生命 ≤ 40%","精准弹反破韧"]
+	var hues: Array[Color] = [Color("#ff8963"),GOLD,Color("#82efdd"),Color("#ff9fc5"),Color("#ceaeff"),Color("#8bdeff")]
+	for i: int in keys.size():
+		var key: String = keys[i]
+		var shot := Image.load_from_file(path.path_join("wuwang-" + key + ".png"))
+		if shot == null or not focus.has(key):
+			stage.queue_free()
+			return false
+		var corner := Vector2(32 + i%3 * 582, 85 + i/3 * 457)
+		var extent := Vector2i(564,358)
+		var source: Vector2i = focus[key] + Vector2i([74,60,40,77,67,67][i] - extent.x/2, 31-extent.y)
+		source = source.clamp(Vector2i.ZERO,shot.get_size()-extent)
+		_box(Rect2(corner-Vector2.ONE,Vector2(566,440)),Color(hues[i],0.46))
+		_blit(shot.get_region(Rect2i(source,extent)),corner)
+		_box(Rect2(corner+Vector2(0,358),Vector2(564,80)),Color("#1b2438"))
+		_box(Rect2(corner+Vector2(0,358),Vector2(4,80)),hues[i])
+		var icon := Armory.icon(ids[i]).diffuse_texture.get_image()
+		icon.resize(48,48,Image.INTERPOLATE_NEAREST)
+		_blit(icon,corner+Vector2(16,374))
+		var weapon := Weapons.get_weapon(ids[i])
+		var durations := PackedStringArray()
+		for attack: Weapons.FrameData.Attack in weapon.attacks:
+			durations.append(str(attack.total_frames()))
+		var timing := "  /  ".join(durations) + "  帧"
+		if weapon.guard != null:
+			timing = "招架窗口  %d  帧" % weapon.guard.active
+		_label(weapon.display_name,Rect2(corner+Vector2(81,363),Vector2(230,40)),27,PAPER,HORIZONTAL_ALIGNMENT_LEFT)
+		_label(timing,Rect2(corner+Vector2(82,402),Vector2(267,28)),16,MIST,HORIZONTAL_ALIGNMENT_LEFT)
+		_label(rules[i],Rect2(corner+Vector2(239,358),Vector2(305,80)),22,hues[i],HORIZONTAL_ALIGNMENT_RIGHT)
+	return await _save_board(stage,path.path_join("wuwang-armory.png"))
 
 
 func _new_board(size: Vector2i) -> SubViewport:

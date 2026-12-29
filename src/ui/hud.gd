@@ -1,5 +1,7 @@
 extends Control
 
+signal back_requested
+
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
 const OutfitCatalog = preload("res://src/core/outfit_catalog.gd")
@@ -137,7 +139,8 @@ func _draw() -> void:
 	_draw_abilities(Vector2(safe.get_center().x, safe.end.y - 24))
 	if _outfit_preview > 0.0 and _portrait.material == null:
 		_draw_outfit_preview(safe)
-	_draw_dummy(safe)
+	if dummy != null:
+		_draw_dummy(safe)
 	for floater: Floater in _floaters:
 		_draw_floater(floater, safe)
 	if _notice_left > 0.0:
@@ -145,7 +148,7 @@ func _draw() -> void:
 		var width: float = _measure(_notice_text, 17) + 44.0
 		_panel(Rect2(at.x - width * 0.5, at.y, width, 37), GOLD)
 		_label(_notice_text, Vector2(at.x, at.y + 24), 17, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
-	if player.state.hp <= 0.0:
+	if player.state.hp <= 0.0 and not player.in_dungeon:
 		var at: Vector2 = safe.get_center()
 		_panel(Rect2(at.x - 155, at.y - 44, 310, 89), GOLD)
 		_label("暂且歇息", at - Vector2(0, 4), 25, TEXT, HORIZONTAL_ALIGNMENT_CENTER, _display)
@@ -236,8 +239,33 @@ func _draw_ultimate(center: Vector2) -> void:
 	_diamond(center + Vector2(0, 37), 3.0, GOLD if full else BORDER)
 
 
+func _back_box() -> Rect2:
+	var safe := UiType.safe_rect(get_viewport())
+	return Rect2(safe.end.x - 357, safe.position.y + 19, 96, 45)
+
+
+func _input(event: InputEvent) -> void:
+	if back_requested.get_connections().is_empty():
+		return
+	var at: Vector2
+	if event is InputEventScreenTouch and event.pressed:
+		at = (event as InputEventScreenTouch).position
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		at = (event as InputEventMouseButton).position
+	else:
+		return
+	if _back_box().has_point(at):
+		get_viewport().set_input_as_handled()
+		back_requested.emit()
+
+
 func _draw_title(at: Vector2) -> void:
 	var touch: bool = _touch_shown and InputRouter.active_device != &"gamepad"
+	if not back_requested.get_connections().is_empty():
+		var back: Rect2 = _back_box()
+		var legend: String = "返回" if touch else ("Back  返回" if InputRouter.active_device == &"gamepad" else "Esc  返回")
+		_panel(back, GOLD)
+		_label(legend, back.get_center() + Vector2(0,5), 15, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	var title: String = "无妄坡 · 练功庭院"
 	var end: Vector2 = at - Vector2(6, 0)
 	var b: Vector2 = end + Vector2(-304, 0)
@@ -305,7 +333,7 @@ func _draw_abilities(at: Vector2) -> void:
 	_label(keys, Vector2(at.x, start.y - 13), 14, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-func _ability(at: Vector2, icon: StringName, label: String, action: StringName, cooldown: float, duration: float) -> void:
+func _ability(at: Vector2, icon: StringName, label: String, action: StringName, cooldown: float, duration: float, custom: CanvasTexture = null) -> void:
 	var compact: bool = _touch_shown and InputRouter.active_device != &"gamepad"
 	var center: Vector2 = at + Vector2(27 if compact else 30, 30)
 	var radius: float = 17.0 if compact else 21.0
@@ -314,7 +342,7 @@ func _ability(at: Vector2, icon: StringName, label: String, action: StringName, 
 	if cooldown > 0.0:
 		draw_arc(center, radius, -PI / 2.0, -PI / 2.0 + TAU * (1.0 - cooldown / duration), 48, GOLD, 2.0, true)
 	var side: float = radius * 1.88
-	draw_texture_rect(Art.asset(icon), Rect2(center - Vector2.ONE * side * 0.5, Vector2.ONE * side), false, Color(1, 1, 1, 0.40 if cooldown > 0.0 else 1.0))
+	draw_texture_rect(custom if custom != null else Art.asset(icon), Rect2(center - Vector2.ONE * side * 0.5, Vector2.ONE * side), false, Color(1, 1, 1, 0.40 if cooldown > 0.0 else 1.0))
 	var pos: Vector2 = center + Vector2(radius + 8, -2)
 	_label(label, pos, 14 if compact else 16, TEXT, HORIZONTAL_ALIGNMENT_LEFT, _display)
 	var state_label: String = "%.1fs" % cooldown if cooldown > 0.0 else _input_label(action)
@@ -504,8 +532,16 @@ func _input_label(action: StringName) -> String:
 	if InputRouter.active_device == &"touch":
 		return "触控"
 	if InputRouter.active_device == &"gamepad":
+		if action in [&"gadget_1", &"gadget_2"]:
+			var left: bool = action == &"gadget_1"
+			match InputRouter.gamepad_family():
+				&"playstation": return "L2" if left else "R2"
+				&"nintendo": return "ZL" if left else "ZR"
+				_: return "LT" if left else "RT"
 		return _gamepad(action)
 	match action:
+		&"gadget_1": return "1"
+		&"gadget_2": return "2"
 		&"attack": return "左键 / J"
 		&"parry": return "右键 / K"
 		&"dash": return "Shift / L"
@@ -526,7 +562,7 @@ func _gamepad(action: StringName) -> String:
 		&"outfit":
 			return "R3" if family != &"xbox" else "RS"
 		&"jump":
-			return "×" if family == &"playstation" else ("B" if family == &"nintendo" else "A")
+			return InputRouter.confirm_button()
 		&"ultimate":
 			return "△" if family == &"playstation" else ("X" if family == &"nintendo" else "Y")
 		&"record":

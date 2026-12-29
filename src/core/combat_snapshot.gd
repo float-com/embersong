@@ -1,0 +1,114 @@
+extends RefCounted
+## Only the current room can have live projectiles. Target references are
+## indices in the immutable spawn order, including already defeated foes.
+
+const Weapons = preload("res://src/core/weapon_catalog.gd")
+const Frame = preload("res://src/core/frame_data.gd")
+const TIMERS: Array[String] = ["clock", "dash_left", "parry_left", "hurt_left",
+	"cast_left", "cast_duration", "attack_frame", "combo_left", "wall_lock_left",
+	"drop_left", "coyote_left", "dash_vfx_left", "jump_buffer_left"]
+
+
+static func pack(point: Vector2) -> Array[float]:
+	return [point.x,point.y]
+
+
+static func unpack(pair: Array) -> Vector2:
+	return Vector2(pair[0],pair[1])
+
+
+static func valid(record: Variant, equipped: StringName, count: int) -> bool:
+	if not record is Dictionary:
+		return false
+	# A new room deliberately has no in-progress attack.
+	if record.is_empty():
+		return true
+	var hero: Variant = record.get("hero")
+	if not hero is Dictionary or not record.get("shots") is Array or record.shots.size() > 64:
+		return false
+	for key: String in TIMERS:
+		if not _range(hero.get(key),0.0,1.0e9):
+			return false
+	for key: String in ["dive","falling","opened","critical","cut"]:
+		if not hero.get(key) is bool:
+			return false
+	if hero.get("cast") not in ["idle","skill_e","ult_q","parry"] or hero.cast_left > hero.cast_duration:
+		return false
+	if not _targets(hero.get("swings"),count) or not _targets(hero.get("passes"),count):
+		return false
+	var weapon := Weapons.get_weapon(equipped)
+	if weapon == null or weapon.attack_count == 0 or not _whole(hero.get("next"),1,weapon.attack_count):
+		return false
+	if hero.dive:
+		if weapon.aerial == null or hero.get("stage") != Frame.DIVE_STAGE or hero.attack_frame > weapon.aerial.total_frames():
+			return false
+	elif not _whole(hero.get("stage"),0,weapon.attack_count) or hero.falling:
+		return false
+	elif hero.stage == 0 and (hero.opened or hero.critical or hero.attack_frame != 0 or not hero.swings.is_empty()):
+		return false
+	elif hero.stage > 0 and hero.attack_frame > weapon.attacks[int(hero.stage)-1].total_frames():
+		return false
+	for shot: Variant in record.shots:
+		if not shot is Dictionary or not _valid_shot(shot,count):
+			return false
+	return true
+
+
+static func _valid_shot(shot: Dictionary, count: int) -> bool:
+	if not _pair(shot.get("start")) or not _pair(shot.get("vector")):
+		return false
+	match shot.get("kind"):
+		"wisp":
+			return _whole(shot.get("owner"),0,count-1) and _range(shot.get("life"),0,5.0) and shot.get("reflected") is bool
+		"bomb", "lamp":
+			if not _whole(shot.get("target"),-1,count-1) or not _range(shot.get("age"),0,3.5):
+				return false
+			return _whole(shot.get("bounces"),0,1) and (shot.kind == "bomb") == (shot.target < 0)
+		"fan":
+			return (_range(shot.get("duration"),0.01,1.0) and _range(shot.get("age"),0,shot.duration)
+				and _whole(shot.get("stage"),1,3) and shot.get("returning") is bool and shot.get("forced") is bool
+				and shot.get("side") in [-1.0,1.0] and _targets(shot.get("hits"),count))
+	return false
+
+
+static func _targets(ids: Variant, count: int) -> bool:
+	if not ids is Array or ids.size() > count:
+		return false
+	for value: Variant in ids:
+		if not _whole(value,0,count-1) or ids.count(value) != 1:
+			return false
+	return true
+
+
+static func _range(value: Variant, lo: float, hi: float) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and value >= lo and value <= hi
+
+
+static func _whole(value: Variant, first: int, last: int) -> bool:
+	return _range(value,first,last) and value == floorf(value)
+
+
+static func _pair(pair: Variant) -> bool:
+	return pair is Array and pair.size() == 2 and _range(pair[0],-1e5,1e5) and _range(pair[1],-1e5,1e5)
+
+
+static func restore(record: Dictionary) -> Dictionary:
+	var result := record.duplicate(true)
+	if result.is_empty():
+		return result
+	result.hero.stage = int(result.hero.stage)
+	result.hero.next = int(result.hero.next)
+	for ids: Array in [result.hero.swings,result.hero.passes]:
+		_restore_indices(ids)
+	for shot: Dictionary in result.shots:
+		for field: String in ["owner","target","stage","bounces"]:
+			if shot.has(field):
+				shot[field] = int(shot[field])
+		if shot.has("hits"):
+			_restore_indices(shot.hits)
+	return result
+
+
+static func _restore_indices(ids: Array) -> void:
+	for i: int in ids.size():
+		ids[i] = int(ids[i])

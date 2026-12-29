@@ -8,16 +8,25 @@ const Projectile := preload("res://src/entities/projectiles/wisp_projectile.gd")
 const Trail := preload("res://src/entities/player/pixel_trail.gd")
 const HitFlash := preload("res://assets/shaders/hit_flash.gdshader")
 const CombatEffect := preload("res://src/art/combat_effect.gd")
+const GolemArt := preload("res://src/art/golem_art.gd")
+const Dungeon := preload("res://src/core/dungeon_generator.gd")
 
 const DUMMY: int = 0
-const GUARD: int = 1
-const LANTERN: int = 2
+const GUARD: int = Dungeon.GUARD
+const LANTERN: int = Dungeon.WISP
+const GOLEM: int = Dungeon.GOLEM
+const MAX_POISE: float = 100.0
+signal defeated
 const _DPS_WINDOW: float = 4.0
 const _COMBO_WINDOW: float = 2.20
 const _GUARD_WINDUP: float = 0.46
 const _LANTERN_WINDUP: float = 0.52
 
-@export_enum("Practice dummy", "Night guard", "Nether lantern") var kind: int = DUMMY
+@export_enum("Practice dummy", "Night guard", "Nether lantern", "Red golem") var kind: int = DUMMY
+var in_dungeon: bool = false
+var poise: float = MAX_POISE
+var smash: bool = true
+var _turn_delay: float = 0.0
 
 var maximum_hp: float = 320.0
 var health: float = 320.0
@@ -50,6 +59,10 @@ var _wall_ready: bool = false
 func _ready() -> void:
 	spawn_position = global_position
 	maximum_hp = 9999.0 if kind == DUMMY else (122.0 if kind == GUARD else 84.0)
+	if in_dungeon:
+		maximum_hp = 79.0 if kind == GUARD else 32.5
+	if kind == GOLEM:
+		maximum_hp = 360.0
 	add_to_group(&"training_enemies")
 	collision_layer = Layers.ENEMY
 	collision_mask = Layers.WORLD | Layers.ONE_WAY
@@ -65,12 +78,16 @@ func _build_body() -> void:
 	var collider := CollisionShape2D.new()
 	var rect := RectangleShape2D.new()
 	rect.size = Vector2(18, 17) if kind == LANTERN else Vector2(16, 24)
+	if kind == GOLEM:
+		rect.size = Vector2(32, 49)
 	collider.shape = rect
 	collider.position.y = _body_center_height()
 	add_child(collider)
 
 	_sprite = Sprite2D.new()
 	_sprite.position.y = 0.0 if kind == LANTERN else (-15.0 if kind == DUMMY else -19.0)
+	if kind == GOLEM:
+		_sprite.position.y = -39.0
 	_flash_material = ShaderMaterial.new()
 	_flash_material.shader = HitFlash
 	_sprite.material = _flash_material
@@ -88,6 +105,11 @@ func _build_body() -> void:
 	_light.color = Color("#91eccc")
 	_light.energy = 0.60
 	_light.enabled = kind == LANTERN
+	if kind == GOLEM:
+		_light.enabled = true
+		_light.height = 44
+		_light.texture_scale = 1.04
+		_light.color = Color("#ff6d43")
 	add_child(_light)
 	z_index = 2
 
@@ -98,6 +120,9 @@ func reset_training_state() -> void:
 	collision_layer = Layers.ENEMY
 	visible = true
 	health = maximum_hp
+	poise = MAX_POISE
+	smash = true
+	_turn_delay = 0.0
 	blossom = Math.Blossom.new()
 	combo_hits = 0
 	last_damage = 0.0
@@ -126,6 +151,8 @@ func enemy_id() -> StringName:
 			return &"practice_dummy"
 		GUARD:
 			return &"night_guard"
+		GOLEM:
+			return &"red_golem"
 		_:
 			return &"nether_lantern"
 
@@ -147,10 +174,18 @@ func damage_per_second() -> float:
 
 
 func receive_player_hit(
-	amount: float, knockback: Vector2, critical: bool, owner: Node2D, damage_kind: StringName = &"normal"
+	amount: float, knockback: Vector2, critical: bool, owner: Node2D, damage_kind: StringName = &"normal",
+	poise_damage: float = 18.0
 ) -> float:
 	if amount <= 0.0 or not is_alive():
 		return 0.0
+	if kind == GOLEM and poise > 0.0:
+		poise = maxf(0.0, poise - poise_damage)
+		if poise == 0.0:
+			parry_stun(1.65)
+			GameEvents.combat_bubble.emit(combat_center(), "破绽！")
+		else:
+			knockback = Vector2.ZERO
 	if not knockback.is_zero_approx():
 		velocity = knockback
 		_knockback_left = 0.30
@@ -169,7 +204,7 @@ func receive_player_hit(
 
 func apply_blossom(owner: Node2D) -> void:
 	if is_alive():
-		blossom.apply()
+		blossom.apply(int(owner.call(&"blossom_limit")) if is_instance_valid(owner) and owner.has_method(&"blossom_limit") else C.BLOSSOM_STACK_CAP)
 		_blossom_owner = owner
 
 
@@ -177,6 +212,12 @@ func parry_stun(duration: float) -> void:
 	if not is_alive():
 		return
 	stun_left = maxf(stun_left, duration)
+	if kind == GOLEM:
+		poise = 0.0
+		# Interrupting a gold sweep cancels its recovery timer. Advance to
+		# the red attack now so a successful guard cannot loop gold forever.
+		if not smash and (_lunge_left > 0.0 or _windup_left > 0.0):
+			smash = true
 	_windup_left = 0.0
 	_lunge_left = 0.0
 	velocity.x = 0.0
@@ -186,7 +227,7 @@ func parry_stun(duration: float) -> void:
 	_update_visuals()
 
 
-func launch_wisp() -> Node2D:
+func launch_wisp(angle: float = 0.0) -> Node2D:
 	var player := _get_player()
 	if player == null or not is_alive():
 		return null
@@ -195,7 +236,7 @@ func launch_wisp() -> Node2D:
 	var shot := Projectile.new()
 	get_parent().add_child(shot)
 	shot.global_position = start
-	shot.launch(direction, self, player)
+	shot.launch(direction.rotated(angle), self, player)
 	return shot
 
 
@@ -206,6 +247,9 @@ func _physics_process(delta: float) -> void:
 	_flash_left = maxf(0.0, _flash_left - delta)
 	_combo_left = maxf(0.0, _combo_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
+	_turn_delay = maxf(0.0, _turn_delay - delta)
+	if kind == GOLEM and poise <= 0.0 and stun_left <= 0.0:
+		poise = MAX_POISE
 	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
 	_knockback_left = maxf(0.0, _knockback_left - delta)
 	while not _recent_damage.is_empty() and _recent_damage[0].x < _clock - _DPS_WINDOW:
@@ -233,6 +277,8 @@ func _physics_process(delta: float) -> void:
 				_tick_guard(delta, _get_player())
 			LANTERN:
 				_tick_lantern(delta, _get_player())
+			GOLEM:
+				_tick_golem(delta, _get_player())
 
 	if kind != LANTERN:
 		velocity.y = minf(C.MAX_FALL_SPEED, velocity.y + C.DOWN_GRAVITY * delta)
@@ -259,13 +305,17 @@ func _tick_guard(delta: float, player: Node2D) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, delta * 800.0)
 		if _windup_left <= 0.0:
 			_lunge_left = 0.21
+			_turn_delay = 0.48
 			_has_swung = false
 			_attack_cooldown = 1.30
 			SfxSynth.play(&"swing")
 		return
 	if player != null:
 		var difference: Vector2 = player.global_position - global_position
-		if absf(difference.x) < 108.0 and absf(difference.y) < 32.0:
+		if absf(difference.x) < (225.0 if in_dungeon else 108.0) and absf(difference.y) < 32.0:
+			if in_dungeon and not _turn_to(difference.x):
+				velocity.x = 0.0
+				return
 			facing = 1.0 if difference.x >= 0.0 else -1.0
 			if absf(difference.x) < 56.0 and _attack_cooldown <= 0.0:
 				_windup_left = _GUARD_WINDUP
@@ -277,6 +327,51 @@ func _tick_guard(delta: float, player: Node2D) -> void:
 		_home_heading = -signf(home_distance)
 	facing = _home_heading
 	velocity.x = 23.0 * _home_heading
+
+
+func _turn_to(dx: float) -> bool:
+	if dx * facing < 0.0 and _turn_delay > 0.0:
+		return false
+	facing = 1.0 if dx >= 0 else -1.0
+	# Commit to a direction long enough for a dodge through the body.
+	_turn_delay = 0.43 if kind == GOLEM else 0.33
+	return true
+
+
+func _tick_golem(delta: float, player: Node2D) -> void:
+	if player == null:
+		return
+	var distance: Vector2 = player.global_position - global_position
+	if _lunge_left > 0.0:
+		_lunge_left = maxf(0.0, _lunge_left - delta)
+		if _lunge_left == 0.0:
+			smash = not smash
+		return
+	if _windup_left > 0.0:
+		_windup_left = maxf(0.0, _windup_left - delta)
+		if _windup_left > 0.0:
+			return
+		var point := global_position + Vector2(facing * 32, -2)
+		_lunge_left = 0.29
+		_attack_cooldown = 1.12
+		_turn_delay = 0.66
+		if smash:
+			CombatEffect.new().play(get_parent(), point, &"dive", facing, Color("#ff3c29"), 31)
+			GameEvents.screen_shake.emit(Vector2.DOWN, 4.0)
+			SfxSynth.play(&"cleave")
+		else:
+			CombatEffect.new().play(get_parent(), combat_center(), &"dragon", facing, Color("#ffd683"), 49)
+			SfxSynth.play(&"reap")
+		if distance.x * facing >= -5 and distance.x * facing <= (70.0 if smash else 63.0) and absf(distance.y) < 39:
+			player.call(&"receive_enemy_attack", 34.0 if smash else 21.0, self, combat_center(), not smash)
+		return
+	velocity.x = 0.0
+	if not _turn_to(distance.x):
+		return
+	if absf(distance.x) > 52:
+		velocity.x = facing * 41.0
+	elif absf(distance.y) < 42 and _attack_cooldown <= 0.0:
+		_windup_left = 0.84 if smash else 0.56
 
 
 func _tick_lantern(delta: float, player: Node2D) -> void:
@@ -292,6 +387,9 @@ func _tick_lantern(delta: float, player: Node2D) -> void:
 		_windup_left = maxf(0.0, _windup_left - delta)
 		if _windup_left <= 0.0:
 			launch_wisp()
+			if in_dungeon:
+				launch_wisp(-0.6)
+				launch_wisp(0.6)
 			_attack_cooldown = 2.45
 	elif _attack_cooldown <= 0.0 and absf(difference.x) < 228.0 and absf(difference.y) < 145.0:
 		_windup_left = _LANTERN_WINDUP
@@ -299,6 +397,8 @@ func _tick_lantern(delta: float, player: Node2D) -> void:
 
 func _try_wall_slam(speed: float) -> void:
 	var bonus: float = Math.wall_slam_damage(_wall_base_damage, absf(speed))
+	if is_instance_valid(_last_owner) and _last_owner.has_method(&"wall_bonus"):
+		bonus *= float(_last_owner.call(&"wall_bonus"))
 	if bonus <= 0.0:
 		return
 	_wall_ready = false
@@ -332,10 +432,13 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 		if is_instance_valid(owner) and owner.has_method(&"confirm_enemy_defeat"):
 			owner.call(&"confirm_enemy_defeat")
 		GameEvents.enemy_defeated.emit(enemy_id())
+		defeated.emit()
 	return last_damage
 
 
 func _body_center_height() -> float:
+	if kind == GOLEM:
+		return -24.5
 	return 0.0 if kind == LANTERN else -12.0
 
 
@@ -356,18 +459,42 @@ func _update_visuals() -> void:
 			identifier = StringName(String(identifier) + "_telegraph")
 		elif floori(_clock * 5.0) % 2 == 1:
 			identifier = StringName(String(identifier) + "_idle_1")
-	_sprite.texture = Pixel.asset(identifier)
+	if kind == GOLEM:
+		var pose: int = floori(_clock * 3.2) % 2
+		if _windup_left > 0.0:
+			pose = 2 if smash else 3
+		elif _lunge_left > 0.0:
+			pose = 4
+		elif stun_left > 0.0:
+			pose = 5
+		_sprite.texture = GolemArt.frame(pose)
+		_light.color = Color("#ff3618") if smash else Color("#ffe080")
+	else:
+		_sprite.texture = Pixel.asset(identifier)
 	_sprite.flip_h = facing < 0.0
 	_flash_material.set_shader_parameter("hit_flash", clampf(_flash_left * 4.8, 0.0, 0.63))
 	_mark_sprite.visible = blossom.stacks > 0
 	_mark_sprite.position = Vector2(-12, _body_center_height() - 19 + 2 * sin(_clock * 5.0))
 	_light.energy = 0.65 + 0.10 * sin(_clock * 5.0) + (0.45 if _windup_left > 0.0 else 0.0)
+	if kind == GOLEM and _windup_left > 0.0:
+		_light.energy += 1.15
 	queue_redraw()
 
 
 func _draw() -> void:
 	var crown: float = -38.0 if kind == GUARD else -16.0
-	if kind != DUMMY and is_alive() and health < maximum_hp:
+	if kind == GOLEM:
+		crown = -76.0
+		draw_rect(Rect2(-27, crown - 6, 54, 8), Color("#120e1b"))
+		draw_rect(Rect2(-26, crown - 5, 52 * health / maximum_hp, 3), Color("#ff5c47"))
+		draw_rect(Rect2(-26, crown - 1, 52 * poise / MAX_POISE, 2), Color("#ffd675"))
+		if _windup_left > 0.0:
+			var tint := Color(1.8,0.13,0.09) if smash else Color(1.5,1.13,0.41)
+			var span: float = 70 if smash else 63
+			draw_rect(Rect2(-5 if facing > 0 else -span, -3, span + 5, 2), tint)
+			for i: int in 7:
+				draw_rect(Rect2((9 * i + 6) * facing, -7, 2, 2), tint)
+	elif kind != DUMMY and is_alive() and health < maximum_hp:
 		var hp_bar := Rect2(-12, crown - 5, 24, 3)
 		draw_rect(hp_bar, Color("#220f1e"))
 		draw_rect(Rect2(hp_bar.position + Vector2(1, 1), Vector2(ceilf(22 * health / maximum_hp), 1)), Color("#ff7360"))
@@ -378,6 +505,8 @@ func _draw() -> void:
 		var top: float = crown - 18.0
 		var pulse: float = 1.18 + 0.21 * sin(_clock * 30.0)
 		var gold := Color(pulse, pulse * 0.78, pulse * 0.35)
+		if kind == GOLEM and smash:
+			gold = Color(1.8, 0.14, 0.07)
 		draw_rect(Rect2(-2, top - 1, 4, 11), Color("#291b27"))
 		draw_rect(Rect2(-1, top, 2, 6), gold)
 		draw_rect(Rect2(-1, top + 8, 2, 2), gold)
@@ -386,6 +515,45 @@ func _draw() -> void:
 			var phase: float = _clock * 8.0 + index * TAU / 3.0
 			var point := Vector2(cos(phase) * 9, (crown - 9 if kind != DUMMY else -35.0) + sin(phase) * 2.0)
 			draw_rect(Rect2(point.round(), Vector2(2, 2)), Color(1.25, 0.95, 0.45))
+
+
+func snapshot() -> Dictionary:
+	return {
+		"position": [position.x, position.y], "velocity": [velocity.x, velocity.y], "facing": facing,
+		"patrol": _home_heading,
+		"hp": health, "stun": stun_left, "marks": blossom.stacks, "burn": blossom.time_left,
+		"pulse": blossom.until_tick, "poise": poise, "smash": smash, "cooldown": _attack_cooldown,
+		"windup": _windup_left, "lunge": _lunge_left, "swung": _has_swung, "turn_delay": _turn_delay,
+		"push": _knockback_left, "wall_damage": _wall_base_damage if _wall_ready else 0.0, "clock": _clock
+	}
+
+
+func restore(data: Dictionary, hero: Node2D) -> void:
+	position = Vector2(data.position[0], data.position[1])
+	velocity = Vector2(data.velocity[0], data.velocity[1])
+	facing = float(data.facing)
+	_home_heading = float(data.get("patrol",-1.0))
+	health = float(data.hp)
+	stun_left = float(data.stun)
+	blossom.stacks = int(data.marks)
+	blossom.time_left = float(data.burn)
+	blossom.until_tick = float(data.pulse)
+	_blossom_owner = hero
+	poise = float(data.poise)
+	smash = data.smash
+	_attack_cooldown = float(data.cooldown)
+	_windup_left = float(data.windup)
+	_lunge_left = float(data.lunge)
+	_has_swung = data.swung
+	_turn_delay = float(data.turn_delay)
+	_knockback_left = float(data.push)
+	_wall_base_damage = float(data.wall_damage)
+	_wall_ready = _wall_base_damage > 0.0
+	_last_owner = hero
+	_clock = float(data.clock)
+	visible = is_alive()
+	collision_layer = Layers.ENEMY if is_alive() else 0
+	_update_visuals()
 
 
 func _emit_slash() -> void:

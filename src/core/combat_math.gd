@@ -10,10 +10,10 @@ class Blossom extends RefCounted:
 	var time_left: float = 0.0
 	var until_tick: float = 0.0
 
-	func apply() -> void:
+	func apply(limit: int = Constants.BLOSSOM_STACK_CAP) -> void:
 		if stacks == 0:
 			until_tick = Constants.BLOSSOM_INTERVAL
-		stacks = mini(stacks + 1, Constants.BLOSSOM_STACK_CAP)
+		stacks = mini(stacks + 1, limit)
 		time_left = Constants.BLOSSOM_DURATION
 
 	func clear() -> void:

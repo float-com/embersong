@@ -3,6 +3,11 @@ extends "res://src/art/pixel_brush.gd"
 ## to the player's source canvas, zoom, collision shape, or playback fps.
 
 const BOUNDS: Dictionary[StringName, Rect2i] = {
+	&"dragon": Rect2i(-20, -47, 119, 80),
+	&"butterfly": Rect2i(-32, -64, 112, 104),
+	&"petal": Rect2i(-28, -70, 125, 111),
+	&"harvest": Rect2i(-44, -84, 162, 125),
+	&"execution": Rect2i(-64, -117, 206, 155),
 	&"thrust": Rect2i(-8, -39, 104, 70),
 	&"sweep": Rect2i(-53, -108, 150, 132),
 	&"finisher": Rect2i(-8, -52, 132, 96),
@@ -38,11 +43,101 @@ func paint(style: StringName, progress: float, length: float, enhanced: bool, lo
 	power = 1.34 if enhanced else 1.0
 	gilded = low_hp and style == &"finisher"
 	match style:
+		&"dragon": _dragon()
+		&"butterfly": _wings()
+		&"petal": _petals()
+		&"harvest", &"execution": _hook(style == &"execution")
 		&"thrust", &"finisher": _pierce(style == &"finisher")
 		&"sweep": _crescent()
 		&"meteor": _meteor()
 		&"dive": _fissure()
 		&"spirit": _wake()
+
+
+func _dragon() -> void:
+	var stride: float = reach + 17.0
+	for side: int in [-1, 1]:
+		var tip := Vector2(stride, -4 + side * (4 + p * 5))
+		var tail := Vector2(-4 + 37 * p, -6 + side * 12 * power)
+		var a := Vector2(stride * 0.42, -4 - side * 9 * power)
+		var b := Vector2(stride * 0.76, -4 + side * 16 * power)
+		ribbon(tail, a, b, tip, 9 * power, RED, 0.17)
+		ribbon(tail, a, b, tip, 5 * power, GOLD)
+		ribbon(tail - Vector2(0,1), a, b, tip + Vector2(6,0), 2 * power, WHITE)
+		for i: int in 4:
+			var at := Vector2((0.24 + i * 0.17 + p * 0.14) * stride, -3 + side * (15 - 2 * i))
+			fill(PackedVector2Array([at, at + Vector2(-6,side*5), at + Vector2(-4,0), at + Vector2(-9,-side*4)]), FIRE)
+	var spark := Vector2(stride + 6, -4)
+	ribbon(Vector2(4,0), Vector2(9,3), Vector2(stride, -7), spark, 6 * power, GOLD)
+	ribbon(Vector2(5,0), Vector2(9,2), Vector2(stride, -7), spark + Vector2(6,0), 2 * power, WHITE)
+	glint(spark, 5, WHITE)
+
+
+func _wings() -> void:
+	# Mirror the two swipes around their crossing, like butterfly wings.
+	for side: int in [-1, 1]:
+		var mint: bool = side > 0
+		var tint: Color = Color("#4cf2ca") if mint else Color("#d7a1ff")
+		var center := Vector2(reach * 0.63, -9)
+		var tail: Vector2 = center + Vector2(-37 + p * 28, side * 29 * power)
+		var tip: Vector2 = center + Vector2(24 + 8 * p, -side * 31 * power)
+		var a: Vector2 = center + Vector2(4, side * 24)
+		var b: Vector2 = center + Vector2(18 + p * 14, -side * 9)
+		var width: float = power * (1.0 - 0.6 * p)
+		ribbon(tail, a, b, tip, 13 * width, Color("#247882") if mint else Color("#7944b7"))
+		ribbon(tail, a + Vector2(2, 0), b, tip, 8 * width, tint)
+		ribbon(tail, a + Vector2(6, 0), b + Vector2(4, 0), tip, 3 * width, ICE if mint else WHITE)
+		ribbon(tail + Vector2(4,0), a - Vector2(14,0), b - Vector2(6,0), tip, 1.6 * width, tint)
+		for i: int in 3:
+			var wing := center + Vector2(i*10 + p*16, (12 + 4*i)*side)
+			oval(wing, Vector2(1.5,3), tint, -side * 0.7)
+	glint(Vector2(reach * 0.85, -9), 5, WHITE)
+
+
+func _petals() -> void:
+	var rose := Color("#ff65a0")
+	for i: int in 3:
+		var y: float = (i - 1) * 25 * power
+		var root := Vector2(4, 2)
+		var tip := Vector2(54 + p * 22 - absf(y * 0.32), y - 6)
+		var a := Vector2(21, 3 + y * 0.6)
+		var b := Vector2(37, y - 18)
+		ribbon(root, a, b, tip, 10 * power, WINE)
+		ribbon(root, a, b, tip, 6 * power, rose)
+		ribbon(root, a, b - Vector2(0,2), tip, 2.4 * power, WHITE)
+		for petal: int in 5:
+			var at := tip + Vector2.from_angle(petal * TAU / 5.0 + p * 4) * 4
+			oval(at, Vector2(2, 2), rose)
+		glint(tip, 3, LIGHT)
+
+
+func _hook(chop: bool) -> void:
+	var violet := Color("#aa64ff")
+	var edge := Color("#ffe3ff")
+	_arc_center = Vector2(4, -22) if chop else Vector2(6, -9)
+	_arc_radius = Vector2(reach + 8, 69 * power if chop else 32 * power)
+	_arc_from = -2.20 + p * 1.72 if chop else -1.74 + p * 0.8
+	_arc_to = 0.51 + p * 0.15 if chop else 1.48 + p * 0.44
+	_arc_width = (26.0 if chop else 16.0) * power * (1.0 - p * 0.65)
+	_arc_band(0.0, 1.0, -0.14, 1.0, Color("#462360"))
+	_arc_band(0.0, 1.0, -0.09, 0.73, Color("#953e95"))
+	_arc_band(0.0, 1.0, -0.04, 0.57, violet)
+	_arc_band(0.15, 1.0, -0.03, 0.19, edge)
+	_arc_band(0.08, 0.92, -0.36, -0.28, RED)
+	_arc_band(0.24, 0.84, 0.81, 0.99, FIRE)
+	_arc_band(0.41, 0.91, 0.84, 0.90, GOLD)
+	for i: int in 7:
+		var u: float = 0.22 + 0.102 * i
+		ribbon(_arc(u,0.10), _arc(u,1.11), _arc(u-0.06,1.20), _arc(u-0.11,1.28), 8*power, violet)
+		ribbon(_arc(u,0.13), _arc(u,0.74), _arc(u-0.05,0.82), _arc(u-0.11,1.28), 2*power, edge)
+		glint(_arc(u, -0.42), i % 4 + 1, edge)
+	if chop:
+		var root := Vector2(reach * 0.82, 13)
+		for i: int in 6:
+			var at := root + Vector2((i - 3) * 12, -18 - sin(i * 4.3) * 16.0 - p * 17.0)
+			ribbon(root, root + Vector2.UP * 6, at, at + Vector2.UP * 6, 7, RED, 0.42)
+			ribbon(root, root + Vector2.UP * 6, at, at + Vector2.UP * 6, 3, GOLD, 0.47)
+		glint(root, 9, WHITE)
 
 
 func _pierce(heavy: bool) -> void:

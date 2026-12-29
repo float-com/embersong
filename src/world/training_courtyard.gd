@@ -1,16 +1,9 @@
-extends Node2D
+extends "res://src/world/night_stage.gd"
 
-const Art = preload("res://src/art/procedural_pixel_factory.gd")
-const Props = preload("res://src/art/courtyard_props.gd")
 const CombatEffect = preload("res://src/art/combat_effect.gd")
-const Layers = preload("res://src/core/collision_layers.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
-const Player = preload("res://src/entities/player/player_controller.gd")
 const Enemy = preload("res://src/entities/enemies/training_enemy.gd")
-const Atmosphere = preload("res://src/world/courtyard_atmosphere.gd")
-const Hud = preload("res://src/ui/hud.gd")
-const Touch = preload("res://src/ui/touch_controls.gd")
 
 const ROOM: String = "training_courtyard"
 const COURT_WIDTH: float = 832.0
@@ -22,26 +15,13 @@ const PLATFORM_RECTS: Array[Rect2i] = [
 
 @export_range(1, 3, 1) var save_slot: int = 1
 
-var player: Player
 var dummy: Enemy
 var sentinel: Enemy
 var wisp: Enemy
-var camera: Camera2D
-var hud: Hud
-var touch: Touch
-var _sky: Atmosphere
-var _terrain: Node2D
+
 var _checkpoint: Dictionary
 var _meta: Dictionary
 var _elapsed: float = 0.0
-var _clock: float = 0.0
-var _refresh_left: float = 1.0
-var _shake_left: float = 0.0
-var _shake_strength: float = 0.0
-var _shake_direction: Vector2 = Vector2.RIGHT
-var _lanterns: Array[Node2D] = []
-var _shadows: Array[Sprite2D] = []
-var _shadow_targets: Array[Node2D] = []
 
 
 func _ready() -> void:
@@ -56,13 +36,7 @@ func _ready() -> void:
 					get_tree().quit(2)
 					return
 				save_slot = number.to_int()
-	_sky = Atmosphere.new()
-	_sky.name = "BambooParallax"
-	add_child(_sky)
-	_terrain = Node2D.new()
-	_terrain.name = "CourtyardMasonry"
-	_terrain.z_index = -10
-	add_child(_terrain)
+	_build_stage()
 	_build_courtyard()
 	player = Player.new()
 	player.name = "HuTao"
@@ -71,7 +45,7 @@ func _ready() -> void:
 	dummy = _spawn_enemy("PracticeDummy", Enemy.DUMMY, Vector2(232, 239))
 	sentinel = _spawn_enemy("NightSentinel", Enemy.GUARD, Vector2(370, 239))
 	wisp = _spawn_enemy("HollowLantern", Enemy.LANTERN, Vector2(452, 186))
-	_setup_shadows()
+	_setup_shadows([player, dummy, sentinel, wisp])
 	camera = Camera2D.new()
 	camera.name = "CourtyardCamera"
 	camera.zoom = Vector2(2.5, 2.5)
@@ -106,39 +80,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_clock += delta
+	super._process(delta)
 	_elapsed += delta
-	if OS.has_feature("editor") and DisplayServer.get_name() != "headless":
-		_refresh_left -= delta
-		if _refresh_left <= 0.0:
-			Art.refresh_external_sprites()
-			_refresh_left = 1.0
-	_update_camera(delta)
-	for index: int in _lanterns.size():
-		var lantern: Node2D = _lanterns[index]
-		lantern.rotation = sin(_clock * 1.26 + index * 1.4) * 0.095
-		var lamp: PointLight2D = lantern.get_node("Flame") as PointLight2D
-		lamp.energy = 1.58 + sin(_clock * 4.0 + index * 1.7) * 0.15 + sin(_clock * 7.7 - index) * 0.08
-
-
-func _update_camera(delta: float, instant: bool = false) -> void:
-	var viewport_size: Vector2 = get_viewport_rect().size
-	var zoom_factor: float = viewport_size.y / 288.0
-	camera.zoom = Vector2(zoom_factor, zoom_factor)
-	var half_view: float = viewport_size.x / (zoom_factor * 2.0)
-	var target_x: float = clampf(player.position.x + player.facing * 45.0, half_view + 4.0, maxf(half_view + 4.0, COURT_WIDTH - half_view - 4.0))
-	var target_y: float = clampf(155.0 + (player.position.y - 216.0) * 0.36, 98.0, 155.0)
-	camera.position = camera.position.lerp(Vector2(target_x, target_y), 1.0 if instant else 1.0 - exp(-delta * 7.0))
-	_sky.set_view(camera.position, half_view)
-	if _shake_left > 0.0:
-		# Use wall-clock velocity for screen feedback even during brief slow motion.
-		_shake_left = maxf(0.0, _shake_left - delta / maxf(Engine.time_scale, 0.001))
-		var decay: float = _shake_left / 0.20
-		var slide: Vector2 = _shake_direction * sin(decay * TAU * 3.4)
-		var cross: Vector2 = _shake_direction.orthogonal() * cos(decay * TAU * 4.3) * 0.26
-		camera.offset = ((slide + cross) * _shake_strength * decay).round()
-	else:
-		camera.offset = Vector2.ZERO
 
 
 func _physics_process(_delta: float) -> void:
@@ -255,13 +198,6 @@ func _record_kill(_id: StringName) -> void:
 		hud.notice("击杀记录写入失败")
 
 
-func _shake(direction: Vector2, strength: float) -> void:
-	if strength >= _shake_strength or _shake_left <= 0.06:
-		_shake_direction = direction if not direction.is_zero_approx() else Vector2.RIGHT
-		_shake_strength = strength
-	_shake_left = 0.20
-
-
 func _spawn_enemy(enemy_name: String, kind: int, at: Vector2) -> Enemy:
 	var enemy: Enemy = Enemy.new()
 	enemy.name = enemy_name
@@ -314,110 +250,3 @@ func _build_courtyard() -> void:
 	_tile(_terrain, &"paper_sign", Vector2(680, 215), true)
 	_add_light(_terrain, Vector2(162, 200), Color("#c0cafe"), 0.58, 190)
 	_add_light(_terrain, Vector2(535, 207), Color("#68cbbb"), 0.43, 165)
-
-
-func _solid(rect: Rect2i, tile_id: StringName, layer: int, one_way: bool = false) -> void:
-	var body: StaticBody2D = StaticBody2D.new()
-	body.position = Vector2(rect.position)
-	body.collision_layer = layer
-	body.collision_mask = 0
-	var shape: RectangleShape2D = RectangleShape2D.new()
-	shape.size = Vector2(rect.size.x, 8 if one_way else rect.size.y)
-	var collider: CollisionShape2D = CollisionShape2D.new()
-	collider.position = shape.size * 0.5
-	collider.shape = shape
-	collider.one_way_collision = one_way
-	collider.one_way_collision_margin = 2.0
-	body.add_child(collider)
-	_terrain.add_child(body)
-	if tile_id.is_empty():
-		return
-	for row: int in rect.size.y / 16:
-		for column: int in rect.size.x / 16:
-			var art_id: StringName = tile_id
-			if tile_id == &"stone_edge":
-				if column % 7 in [1, 5] or column % 13 == 3:
-					art_id = &"stone_edge_moss"
-				elif column % 5 == 2:
-					art_id = &"stone_edge_crack"
-			var flip: bool = rect.position.x == 0 if tile_id == &"wall" else (row + column) % 3 == 1
-			_tile(body, art_id, Vector2(column * 16, row * 16), flip)
-
-
-func _tile(parent: Node2D, id: StringName, at: Vector2, flip: bool = false) -> Sprite2D:
-	return _picture(parent, Art.asset(id), at, flip)
-
-
-func _picture(parent: Node2D, texture: CanvasTexture, at: Vector2, flip: bool = false) -> Sprite2D:
-	var picture := Sprite2D.new()
-	picture.texture = texture
-	picture.centered = false
-	picture.position = at
-	picture.flip_h = flip
-	parent.add_child(picture)
-	return picture
-
-
-func _hang_lantern(at: Vector2, length: int) -> void:
-	var pivot := Node2D.new()
-	pivot.position = at
-	_terrain.add_child(pivot)
-	var cord := Line2D.new()
-	cord.width = 1.0
-	cord.default_color = Color("#b47046")
-	cord.points = PackedVector2Array([Vector2.ZERO, Vector2(0, length + 2)])
-	pivot.add_child(cord)
-	var aura := Sprite2D.new()
-	var glow := CanvasItemMaterial.new()
-	glow.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
-	glow.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	aura.material = glow
-	aura.texture = Art.light_texture()
-	aura.scale = Vector2.ONE * 0.52
-	aura.position = Vector2(0, length + 8)
-	aura.modulate = Color("#ff5527", 0.51)
-	pivot.add_child(aura)
-	_picture(pivot, Props.tassel(), Vector2(-2, length + 15))
-	_tile(pivot, &"lantern", Vector2(-8, length))
-	var flame: PointLight2D = _add_light(pivot, aura.position, Color("#ff8b54"), 1.6, 152)
-	flame.name = "Flame"
-	_lanterns.append(pivot)
-
-
-func _setup_shadows() -> void:
-	_shadow_targets = [player, dummy, sentinel, wisp]
-	for actor: Node2D in _shadow_targets:
-		var shadow := Sprite2D.new()
-		shadow.texture = Art.light_texture()
-		shadow.self_modulate = Color("#0b0b1a")
-		_terrain.add_child(shadow)
-		_shadows.append(shadow)
-
-
-func _place_shadows() -> void:
-	var world: PhysicsDirectSpaceState2D = get_world_2d().direct_space_state
-	for i: int in _shadow_targets.size():
-		var actor: Node2D = _shadow_targets[i]
-		var from: Vector2 = actor.global_position - Vector2(0, 2)
-		var query: PhysicsRayQueryParameters2D = PhysicsRayQueryParameters2D.create(from, from + Vector2(0, 125), Layers.WORLD | Layers.ONEWAY)
-		var intersection: Dictionary = world.intersect_ray(query)
-		var shadow: Sprite2D = _shadows[i]
-		shadow.visible = actor.visible and not intersection.is_empty()
-		if shadow.visible:
-			var contact: Vector2 = intersection["position"]
-			var lift: float = smoothstep(1.0, 120.0, contact.y - from.y)
-			shadow.global_position = contact + Vector2(0, 1)
-			shadow.scale = Vector2((0.43 if i == 0 else 0.34) - lift * 0.16, 0.061)
-			shadow.self_modulate.a = 0.98 - lift * 0.75
-
-
-func _add_light(parent: Node2D, at: Vector2, tint: Color, energy: float, diameter: float) -> PointLight2D:
-	var light: PointLight2D = PointLight2D.new()
-	light.position = at
-	light.color = tint
-	light.energy = energy
-	light.texture = Art.light_texture()
-	light.texture_scale = diameter / light.texture.get_width()
-	light.height = diameter * 0.35
-	parent.add_child(light)
-	return light

@@ -12,10 +12,12 @@ class Attack extends RefCounted:
 	var height: float
 	var knockback: Vector2
 	var advance: float
+	var poise_damage: float
 
 	func _init(
 		startup_frames: int, active_frames: int, recovery_frames: int, damage_multiplier: float,
-		attack_reach: float, attack_height: float, push: Vector2, forward_speed: float
+		attack_reach: float, attack_height: float, push: Vector2, forward_speed: float,
+		break_power: float = 18.0
 	) -> void:
 		startup = startup_frames
 		active = active_frames
@@ -25,6 +27,7 @@ class Attack extends RefCounted:
 		height = attack_height
 		knockback = push
 		advance = forward_speed
+		poise_damage = break_power
 
 	func total_frames() -> int:
 		return startup + active + recovery
@@ -40,12 +43,12 @@ static func get_attack(stage: int) -> Attack:
 		2:
 			return Attack.new(6, 4, 12, 1.15, 46.0, 33.0, Vector2(160.0, -172.0), 102.0)
 		3:
-			return Attack.new(9, 4, 17, 1.7, 62.0, 29.0, Vector2(335.0, -24.0), 185.0)
+			return Attack.new(9, 4, 17, 1.7, 62.0, 29.0, Vector2(335.0, -24.0), 185.0, 36.0)
 	return null
 
 
 static func get_dive() -> Attack:
-	return Attack.new(5, 6, 15, 1.85, 51.0, 32.0, Vector2(305.0, -118.0), 0.0)
+	return Attack.new(5, 6, 15, 1.85, 51.0, 32.0, Vector2(305.0, -118.0), 0.0, 43.0)
 
 
 static func get_parry() -> Attack:

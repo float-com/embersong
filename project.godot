@@ -3,7 +3,7 @@ config_version=5
 [application]
 
 config/name="《烬火长歌》 Embersong"
-run/main_scene="res://src/world/training_courtyard.tscn"
+run/main_scene="res://src/world/embersong.tscn"
 config/features=PackedStringArray("4.8", "Mobile")
 
 [autoload]
@@ -70,7 +70,27 @@ interact={
 }
 swap_weapons={
 "deadzone": 0.28,
-"events": [Object(InputEventKey,"physical_keycode":4194306), Object(InputEventJoypadButton,"device":-1,"button_index":4)]
+"events": [Object(InputEventKey,"physical_keycode":88), Object(InputEventJoypadButton,"device":-1,"button_index":8)]
+}
+map={
+"deadzone": 0.28,
+"events": [Object(InputEventKey,"physical_keycode":4194306), Object(InputEventKey,"physical_keycode":77), Object(InputEventJoypadButton,"device":-1,"button_index":4)]
+}
+pause={
+"deadzone": 0.28,
+"events": [Object(InputEventKey,"physical_keycode":4194305), Object(InputEventJoypadButton,"device":-1,"button_index":6)]
+}
+use_flask={
+"deadzone": 0.28,
+"events": [Object(InputEventKey,"physical_keycode":82), Object(InputEventJoypadButton,"device":-1,"button_index":11)]
+}
+gadget_1={
+"deadzone": 0.28,
+"events": [Object(InputEventKey,"physical_keycode":49), Object(InputEventJoypadMotion,"device":-1,"axis":4,"axis_value":1.0)]
+}
+gadget_2={
+"deadzone": 0.28,
+"events": [Object(InputEventKey,"physical_keycode":50), Object(InputEventJoypadMotion,"device":-1,"axis":5,"axis_value":1.0)]
 }
 tactical_one={
 "deadzone": 0.28,

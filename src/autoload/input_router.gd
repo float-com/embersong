@@ -7,7 +7,7 @@ const BUFFER_USEC: int = int(Combat.ACTION_BUFFER * 1_000_000.0)
 const JUMP_BUFFER_USEC: int = int(Combat.JUMP_BUFFER * 1_000_000.0)
 const ACTIONS: Array[StringName] = [
 	&"jump", &"attack", &"parry", &"dash", &"skill", &"ultimate", &"interact",
-	&"swap_weapons", &"tactical_one", &"tactical_two", &"reset_training",
+	&"swap_weapons", &"gadget_1", &"gadget_2", &"reset_training", &"use_flask", &"map", &"pause",
 	&"low_hp_training", &"charge_training", &"cycle_outfit", &"toggle_touch", &"toggle_bubbles"
 ]
 
@@ -17,6 +17,7 @@ var _buffered: Dictionary[StringName, int] = {}
 var _released: Dictionary[StringName, int] = {}
 var _touch_buttons: Dictionary[StringName, bool] = {}
 var _touch_axis: Vector2 = Vector2.ZERO
+var _trigger_held: Dictionary[StringName, bool] = {}
 
 
 func _ready() -> void:
@@ -28,6 +29,13 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	if event.is_echo():
 		return
+	observe_device(event)
+	_buffer_event(event)
+
+
+# Menus consume input before it reaches the router. Preserve the physical
+# controller for UI hints without queuing the confirmation as an attack.
+func observe_device(event: InputEvent) -> void:
 	if event is InputEventJoypadMotion:
 		var motion: InputEventJoypadMotion = event as InputEventJoypadMotion
 		if absf(motion.axis_value) >= 0.30:
@@ -40,7 +48,17 @@ func _input(event: InputEvent) -> void:
 		_set_device(&"touch")
 	elif event is InputEventKey or event is InputEventMouseButton:
 		_set_device(&"keyboard")
+
+
+func _buffer_event(event: InputEvent) -> void:
 	for action: StringName in ACTIONS:
+		# Hardware triggers emit repeated analogue motion while held.
+		if event is InputEventJoypadMotion and action in [&"gadget_1", &"gadget_2"] and event.is_action(action):
+			var held: bool = event.is_action_pressed(action)
+			if held and not _trigger_held.get(action, false):
+				buffer_action(action)
+			_trigger_held[action] = held
+			continue
 		if event.is_action_pressed(action):
 			buffer_action(action)
 		elif event.is_action_released(action) and (not event is InputEventJoypadMotion or event.is_action(action)):
@@ -93,6 +111,7 @@ func touch_move(direction: Vector2) -> void:
 
 
 func clear() -> void:
+	_trigger_held.clear()
 	_buffered.clear()
 	_released.clear()
 	_touch_buttons.clear()
@@ -101,7 +120,7 @@ func clear() -> void:
 
 func discard_combat_inputs() -> void:
 	# A reset cancels old buffered actions without detaching an active joystick.
-	for action: StringName in [&"jump", &"attack", &"parry", &"dash", &"skill", &"ultimate"]:
+	for action: StringName in [&"jump", &"attack", &"parry", &"dash", &"skill", &"ultimate", &"gadget_1", &"gadget_2", &"use_flask", &"swap_weapons"]:
 		_buffered.erase(action)
 		_released.erase(action)
 
@@ -113,6 +132,13 @@ func gamepad_family() -> StringName:
 	if "nintendo" in label or "switch" in label or "joy-con" in label:
 		return &"nintendo"
 	return &"xbox"
+
+
+func confirm_button() -> String:
+	match gamepad_family():
+		&"playstation": return "×"
+		&"nintendo": return "B"
+	return "A"
 
 
 func _set_device(device: StringName) -> void:

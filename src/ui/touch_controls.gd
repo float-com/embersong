@@ -4,6 +4,9 @@ const UiType = preload("res://src/ui/ui_type.gd")
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
 const Player = preload("res://src/entities/player/player_controller.gd")
 const Combat = preload("res://src/core/combat_constants.gd")
+const Armory = preload("res://src/art/armory_art.gd")
+const Weapons = preload("res://src/core/weapon_catalog.gd")
+const Gadgets = preload("res://src/core/gadget_catalog.gd")
 
 const MOUSE_FINGER: int = -10
 const NO_FINGER: int = -100
@@ -109,14 +112,14 @@ func _draw() -> void:
 	for index: int in ACTIONS.size():
 		var center: Vector2 = _button_center(index, safe, k)
 		var radius: float = _radius(index) * k
-		var held: bool = _fingers.values().has(ACTIONS[index])
+		var held: bool = _fingers.values().has(_action(index))
 		var opacity: float = control_opacity
 		if not held:
 			opacity *= lerpf(0.25, 1.0, smoothstep(radius, radius + 67.0 * k, center.distance_to(hero)))
 		var base: Color = Color(0.08, 0.10, 0.16, 0.87) if not held else Color(0.42, 0.29, 0.29, 0.96)
 		base.a *= opacity
 		var trim: Color = ACCENT if index == 0 or index == 4 or index == 5 else JADE
-		trim.a = opacity * (0.98 if held else (0.37 if index == 6 or index == 7 else 0.71))
+		trim.a = opacity * (0.98 if held else (0.37 if index in [6,7] and not player.in_dungeon else 0.71))
 		draw_circle(center, radius, base, true, -1.0, true)
 		draw_arc(center, radius, 0.0, TAU, 44, trim, 2.0 if index < 6 else 1.0, true)
 		draw_arc(center, maxf(radius - 5.0, 4.0), -2.4, -1.6, 9, trim, 1.0, true)
@@ -125,22 +128,59 @@ func _draw() -> void:
 			draw_circle(center, radius - 3.0, Color("#d44739", 0.67 * opacity), true, -1, true)
 		elif remaining > 0.0 and remaining < 1.0:
 			draw_arc(center, radius - 2.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - remaining), 44, Color(ACCENT, opacity), 3.0, true)
-		var icon_shown: bool = index < ICONS.size() and not ICONS[index].is_empty()
+		var icon: CanvasTexture = _icon(index)
 		var font_size: int = roundi((23.0 if index == 1 else 15.0) * k)
 		var baseline: float = 0.0
-		if icon_shown:
+		if icon != null:
 			var half_side: float = radius * 0.56
 			var origin: Vector2 = center - Vector2(half_side, half_side + 7.5 * k)
-			draw_texture_rect(Art.asset(ICONS[index]), Rect2(origin, Vector2.ONE * half_side * 2.0), false, Color(Color.WHITE, opacity * (0.4 if remaining > 0 else 1.0)))
+			draw_texture_rect(icon, Rect2(origin, Vector2.ONE * half_side * 2.0), false, Color(Color.WHITE, opacity * (0.4 if remaining > 0 else 1.0)))
 			baseline = radius * 0.48
 			font_size = roundi((14.0 if index == 0 else 12.0) * k)
-		var width: float = _font.get_string_size(LABELS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var label: String = _caption(index)
+		var width: float = _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		var label_color: Color = BUTTON_TEXT
-		label_color.a = opacity * (0.54 if index == 6 or index == 7 else 1.0)
-		draw_string(_font, center + Vector2(-width * 0.5, baseline + font_size * 0.35), LABELS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, label_color)
+		label_color.a = opacity * (0.54 if index in [6,7] and not player.in_dungeon else 1.0)
+		draw_string(_font, center + Vector2(-width * 0.5, baseline + font_size * 0.35), label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, label_color)
+
+
+func _action(index: int) -> StringName:
+	if player.in_dungeon:
+		match index:
+			6: return &"gadget_1"
+			7: return &"gadget_2"
+			9: return &"use_flask"
+			10: return &"swap_weapons"
+	return ACTIONS[index]
+
+
+func _caption(index: int) -> String:
+	if player.in_dungeon:
+		match index:
+			0, 3:
+				return "弹反" if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else "攻击"
+			6, 7: return Gadgets.SHORT[player.state.gadget_slots[index-6]]
+			8: return "互动"
+			9: return "饮药"
+			10: return "换手"
+	return LABELS[index]
+
+
+func _icon(index: int) -> CanvasTexture:
+	if player.in_dungeon:
+		if index in [0,3]:
+			return Armory.icon(player.state.weapon_slots[0 if index == 0 else 1])
+		if index in [6,7]:
+			return Armory.icon(player.state.gadget_slots[index - 6])
+	return Art.asset(ICONS[index]) if index < ICONS.size() and not ICONS[index].is_empty() else null
 
 
 func _remaining(index: int) -> float:
+	if player.in_dungeon:
+		if index in [0,3]:
+			return player.state.parry_cd / Combat.PARRY_COOLDOWN if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else 0.0
+		if index in [6,7]:
+			return minf(1.0, player.state.gadget_cds[index - 6] / player.state.cooldown(index - 6))
 	match ACTIONS[index]:
 		&"dash": return player.state.dash_cd / Combat.DASH_COOLDOWN
 		&"parry": return player.state.parry_cd / Combat.PARRY_COOLDOWN
@@ -154,7 +194,7 @@ func _press(finger: int, at: Vector2) -> bool:
 	var k: float = _layout_scale(safe)
 	for index: int in ACTIONS.size():
 		if at.distance_to(_button_center(index, safe, k)) <= _radius(index) * k + 4.0:
-			var action: StringName = ACTIONS[index]
+			var action: StringName = _action(index)
 			_fingers[finger] = action
 			InputRouter.touch_action(action, true)
 			queue_redraw()
@@ -214,6 +254,8 @@ func _layout_scale(safe: Rect2) -> float:
 func _button_center(index: int, safe: Rect2, k: float) -> Vector2:
 	var offset: Vector2 = OFFSETS[index] * k
 	if index >= 9:
+		if player.in_dungeon:
+			return Vector2(safe.end.x + offset.x, safe.position.y + 179.0 + 15.0 * k)
 		return Vector2(safe.end.x + offset.x, safe.position.y + 99.0 + 24.0 * k)
 	return safe.end + offset
 
