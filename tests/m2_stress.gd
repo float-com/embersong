@@ -96,13 +96,27 @@ func _grip_ok(clip: Manifest.Clip, action: StringName, frame: int, id: StringNam
 func _check_maps() -> bool:
 	var generator := Gen.new()
 	var sizes: Dictionary[int, int] = {}
+	var min_population: int = 999
+	var max_population: int = 0
+	var waves: Dictionary[int, int] = {}
 	for value: int in range(-RADIUS, RADIUS):
 		generator.generate(value)
 		if not generator.valid():
 			printerr("Invalid map at seed ", value, ": ", generator.serialize())
 			return false
+		var population: int = 0
+		for area: Gen.Room in generator.rooms.values():
+			population += area.spawns.size()
+			if area.kind == Gen.AMBUSH:
+				var count: int = area.waves.size()
+				waves[count] = waves.get(count, 0) + 1
+		min_population = mini(min_population, population)
+		max_population = maxi(max_population, population)
 		var size: int = generator.rooms.size()
 		sizes[size] = sizes.get(size, 0) + 1
+	print("M3A population %d-%d, ambush wave counts %s" % [min_population, max_population, str(waves)])
+	if min_population < 45 or max_population > 65 or sizes.size() != 5 or waves.size() != 2:
+		return false
 	print("Graph and jump checks passed for %d seeds [%d, %d], rooms %s" % [
 		RADIUS * 2, -RADIUS, RADIUS - 1, str(sizes)])
 	return true

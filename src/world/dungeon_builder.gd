@@ -38,6 +38,8 @@ var last_save: Error = OK
 var _mode: StringName
 var _selected: Stage.Point
 var _offer: StringName
+var _rank: int = 0
+var _affix: StringName = &""
 var _stock: Array[StringName] = []
 var _cost: int
 var _transitioning: bool = false
@@ -68,6 +70,9 @@ func _enter() -> void:
 	level.run = run
 	add_child(level)
 	level.reward_received.connect(_reward)
+	level.enemy_fallen.connect(_enemy_fallen)
+	level.wave_changed.connect(_wave)
+	level.pickups_settled.connect(_after_pickup)
 	level.passage_opened.connect(_passage)
 	var layer := CanvasLayer.new()
 	layer.layer = 5
@@ -89,9 +94,15 @@ func _enter() -> void:
 		Gen.ELITE:
 			if level.enemies_left() > 0:
 				hud.notice("赤面石魁    红砸化蝶穿背    金扫开伞破韧")
-		Gen.SHAFT:
+		Gen.SHAFT, Gen.PAGODA_TOWER:
 			hud.notice("跳上悬灯木栈，从高处的门离开")
 		Gen.SECRET: hud.notice("发现海灯密室")
+		Gen.BAMBOO_HALL:
+			if run.map.rooms[run.current].spawns.size() > 0:
+				hud.notice("跳过地刺    ·    化蝶穿盾    ·    先斩术士")
+		Gen.BOSS_GATE:
+			if run.map.layout == Gen.CURRENT:
+				hud.notice("金门应约而开，穿过朱门结算本局")
 		Gen.START: hud.notice("靠近宝匣和石门，按互动键查看")
 	_transitioning = false
 
@@ -121,14 +132,14 @@ func _physics_process(delta: float) -> void:
 
 func _prepare(mode: StringName) -> void:
 	_mode = mode
-	level.touch.set_overlay(false)
+	level.touch.set_modal(true)
 
 
 func _resume() -> void:
 	_mode = &""
 	_selected = null
 	menu.dismiss()
-	_show_touch(touch_enabled)
+	level.touch.set_modal(false)
 
 
 func checkpoint() -> Error:
@@ -157,6 +168,19 @@ func _parry() -> void:
 
 func _reward(coins: int, crystals: int, elite: bool) -> void:
 	hud.loot(coins, crystals, elite)
+
+
+func _after_pickup() -> void:
+	checkpoint.call_deferred()
+
+
+func _wave(number: int) -> void:
+	hud.notice("伏魂阵    第 %d / %d 波" % [number,level.room.waves.size()])
+
+
+func _enemy_fallen(elite: bool) -> void:
+	if elite:
+		hud.notice("赤面石魁倒下了，石魁宝匣已掉落")
 	if level.room.kind == Gen.AMBUSH and not level.locked():
 		hud.notice("封印已解，石门开启")
 		SfxSynth.play(&"gate")
@@ -173,15 +197,17 @@ func interact() -> bool:
 		return false
 	if point.type == &"arch":
 		if level.locked():
-			hud.notice("伏魂阵尚有 %d 名守卫" % level.enemies_left())
+			hud.notice("下一波即将降临" if run.visit().wave_left > 0 else "伏魂阵尚有 %d 名守卫" % level.enemies_left())
 			return false
 		_transitioning = true
 		_cross.call_deferred(point.dest)
 		return true
 	_selected = point
 	match point.type:
-		&"weapon", &"spoils", &"gadget":
-			_offer_item(point.item, 0)
+		&"weapon", &"spoils", &"gadget", &"cache", &"cursed_cache":
+			_offer_item(point.item, 0, point.rank, point.affix)
+		&"vault_speed", &"vault_chain":
+			return _vault(point)
 		&"shop": _shop()
 		&"altar": _altar()
 		&"curse":
@@ -206,6 +232,29 @@ func interact() -> bool:
 	return true
 
 
+func _vault(point: Stage.Point) -> bool:
+	var swift: bool = point.type == &"vault_speed"
+	if (swift and not run.speed_open()) or (not swift and not run.chain_open()):
+		hud.notice("疾行门已封，需在 5 分钟内首次抵达" if swift else "赤蝶门尚缺 %d 连杀无伤" % (25-run.state.best_streak))
+		return false
+	if String(point.type) not in run.visit().taken:
+		if not swift:
+			_altar(true)
+			return true
+		if not run.grant_vault(point.type):
+			return false
+		_vault_received(15)
+	_offer_item(point.item,0,point.rank,point.affix)
+	return true
+
+
+func _vault_received(amount: int) -> void:
+	hud.loot(0,amount,false)
+	level.refresh_points()
+	SfxSynth.play(&"streak")
+	checkpoint()
+
+
 func _cross(destination: String) -> void:
 	level.capture()
 	if ended or not run.travel(destination):
@@ -225,7 +274,7 @@ func pause_run() -> void:
 	for id: StringName in run.state.relics:
 		relics.append("%s · %s" % [Relics.NAMES[id], Relics.DETAILS[id]])
 	if not relics.is_empty():
-		summary += "\n" + "    ".join(relics)
+		summary += "\n" + "\n".join(relics)
 	menu.present("夜行小憩", "无妄坡    /    存档 %d" % save_slot, summary, [
 		Menu.Option.new("继续闯关","返回 " + Gen.NAMES[run.room().kind]),
 		Menu.Option.new("查看舆图","已探 %d 间" % run.visits.size()),
@@ -259,22 +308,29 @@ func _weapon_stats(id: StringName) -> String:
 	return "%d 段   %.2f 秒   射程 %d" % [weapon.attack_count,weapon.combo_seconds(),roundi(weapon.max_reach())]
 
 
-func _offer_item(id: StringName, cost: int) -> void:
+func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &"") -> void:
 	_prepare(&"offer")
 	_offer = id
+	_rank = rank
+	_affix = affix
 	_cost = cost
 	var weapon := Weapons.get_weapon(id)
 	var is_gear: bool = weapon != null
 	var slots: Array[StringName] = run.state.weapon_slots if is_gear else run.state.gadget_slots
 	var rows: Array[Menu.Option] = []
-	var available: bool = not slots.has(id) and run.state.coins >= cost
+	var any_available: bool = false
 	for i: int in 2:
+		var available: bool = run.state.coins >= cost and (run.state.can_equip(i,id,rank,affix) if is_gear else not slots.has(id))
+		any_available = any_available or available
 		var old: StringName = slots[i]
 		var name: String = Weapons.get_weapon(old).display_name if is_gear else Gadgets.NAMES[old]
 		var first: String = _weapon_stats(old) if is_gear else "冷却 %.1f 秒" % run.state.cooldown(i)
+		if is_gear and run.state.weapon_ranks[i] > 0:
+			name += "  +%d" % run.state.weapon_ranks[i]
+			first += "\n" + Weapons.MOD_NAMES[run.state.weapon_mods[i]] + "   ·   " + Weapons.MOD_RULES[run.state.weapon_mods[i]]
 		var action: String = "装入槽 %d" % (i+1)
 		if not available:
-			action = "已经携带" if slots.has(id) else "魂币不足"
+			action = "同名兵器只能在原槽升级" if is_gear and rank > 0 else ("已经携带" if slots.has(id) else "魂币不足")
 		elif old == Weapons.OFF_ID:
 			action += "   ·   失去招架与滑翔"
 		rows.append(Menu.Option.new(name,first+"\n"+action,Gear.icon(old),Gear.COLORS[old],available))
@@ -285,10 +341,17 @@ func _offer_item(id: StringName, cost: int) -> void:
 		title = weapon.display_name
 		detail = weapon.description + "\n" + weapon.critical_rule
 		context = "兵器    /    " + _weapon_stats(id)
+		if rank > 0:
+			title += "   " + Weapons.QUALITY[rank]
+			context = "攻击 +%d%%    /    %s    /    %s" % [
+				roundi((Weapons.POWER[rank]-1)*100),Weapons.MOD_NAMES[affix],Weapons.MOD_RULES[affix]]
+			if _selected and _selected.type in [&"vault_speed",&"vault_chain"]:
+				detail = ("疾行宝库    ·    满血补给与 15 魂晶已领取" if _selected.type == &"vault_speed"
+					else "无伤赤蝶    ·    遗物与 20 魂晶已领取") + "\n" + weapon.critical_rule
 	if cost > 0:
 		context += "    /    %d 魂币" % cost
 	menu.present(title, context, detail, rows, true, true, Gear.icon(id))
-	if available and is_gear and not weapon.effect.is_empty() and DisplayServer.get_name() != "headless":
+	if any_available and is_gear and not weapon.effect.is_empty() and DisplayServer.get_name() != "headless":
 		_warm_offer(weapon)
 
 
@@ -306,13 +369,17 @@ func _warm_offer(weapon: Weapons.Weapon) -> void:
 				Effect.prepare_arc_frame(Gear.arc_style(weapon,i+1),length,enhanced,frame)
 
 
-func _altar() -> void:
-	_prepare(&"altar")
+func _altar(bonus: bool = false) -> void:
+	_prepare(&"bonus" if bonus else &"altar")
 	var rows: Array[Menu.Option] = []
 	for id: StringName in level.room.offerings:
-		var school: int = Relics.IDS.find(id)/3
+		var school: int = Relics.school_of(id)
 		var color: Color = [Menu.RED,Menu.JADE,Menu.GOLD][school]
 		rows.append(Menu.Option.new(Relics.NAMES[id], Relics.SCHOOLS[school] + "系\n" + Relics.DETAILS[id],Charms.icon(id),color))
+	if bonus:
+		menu.present("无伤赤蝶门", "无妄关    /    连杀无伤 %d" % run.state.best_streak,
+			"选一件遗物，领取 20 魂晶与绝品兵器匣。",rows,true)
+		return
 	menu.present("三生祭坛", "无妄坡    /    遗物", "取一件随行，余下两件归还山灵。", rows,true)
 
 
@@ -322,6 +389,9 @@ func _poem(id: StringName) -> void:
 	if not String(id) in meta.discovered_lore:
 		meta.discovered_lore.append(String(id))
 		message = "碑文已收录" if SaveManager.save_meta(save_slot, meta) == OK else "写入失败，请重读"
+	if String(id) not in run.poems:
+		run.poems.append(String(id))
+		checkpoint()
 	_prepare(&"poem")
 	menu.present(POEM_TITLES[id], "堂主打油诗    /    %s" % message, POEMS[id],[
 		Menu.Option.new("合上碑帖","碑文 %d / 3" % meta.discovered_lore.size())])
@@ -364,12 +434,16 @@ func _choice(index: int) -> void:
 		&"offer":
 			if run.state.coins < _cost:
 				return
-			var success: bool = run.state.equip_gadget(index,_offer) if _offer in Gadgets.ALL else run.state.equip_weapon(index,_offer)
+			var success: bool = run.state.equip_gadget(index,_offer) if _offer in Gadgets.ALL else run.state.equip_weapon(index,_offer,_rank,_affix)
 			if success:
 				run.state.coins -= _cost
 				if _offer not in Gadgets.ALL:
 					level.player.refresh_equipment()
 				_claim("sold_" + String(_offer) if _cost > 0 else _selected.key)
+		&"bonus":
+			if index < level.room.offerings.size() and run.grant_vault(&"vault_chain",level.room.offerings[index]):
+				_vault_received(20)
+				_offer_item(_selected.item,0,_selected.rank,_selected.affix)
 		&"altar":
 			var id: StringName = level.room.offerings[index]
 			if run.state.take_relic(id):
@@ -409,6 +483,12 @@ func _settle(won: bool) -> void:
 	var note: String = "一盏灯送一程，今夜的山路走完啦。" if won else "夜路还长。歇一歇，下次再来！"
 	if not won and run.state.curse > 0:
 		note = "诅咒未解，一击断魂。"
+	if run.map.layout == Gen.CURRENT:
+		var lore := PackedStringArray()
+		for id: String in run.poems:
+			lore.append("《" + POEM_TITLES[StringName(id)] + "》")
+		menu.show_report(run,won,note,"  ".join(lore) if not lore.is_empty() else "未拾碑文")
+		return
 	var report: String = "已探 %d 间    击杀 %d    魂币 %d    用时 %02d:%02d" % [
 		run.visits.size(),run.kills,run.state.coins,int(run.elapsed)/60,int(run.elapsed)%60]
 	menu.present("无妄关已至" if won else "灯火暂歇","无妄坡    /    结算",note+"\n"+report,[

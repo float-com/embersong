@@ -1,11 +1,14 @@
 extends Node2D
 
+const Bestiary := preload("res://src/art/night_bestiary.gd")
 const Pixel := preload("res://src/art/procedural_pixel_factory.gd")
 const Layers := preload("res://src/core/collision_layers.gd")
 const Trail := preload("res://src/entities/player/pixel_trail.gd")
 const Snapshot := preload("res://src/core/combat_snapshot.gd")
 const Constants := preload("res://src/core/combat_constants.gd")
 
+var arrow: bool = false
+var passed: bool = false
 var damage: float = 13.0
 var reflected: bool = false
 var _source: Node2D
@@ -33,14 +36,26 @@ func _ready() -> void:
 	add_child(_light)
 
 
-func launch(direction: Vector2, source: Node2D, player: Node2D) -> void:
+func launch(direction: Vector2, source: Node2D, player: Node2D, piercing: bool = false) -> void:
 	_heading = direction.normalized() if not direction.is_zero_approx() else Vector2.RIGHT
 	_source = source
 	_player = player
+	if piercing:
+		_arm_arrow()
+
+
+func _arm_arrow() -> void:
+	arrow = true
+	damage = Constants.ARROW_DAMAGE
+	_sprite.texture = Bestiary.arrow()
+	_sprite.rotation = _heading.angle()
+	_sprite.offset.x = -13
+	_sprite.modulate = Color(1.6,0.85,0.75)
+	_light.color = Color("#ff2b38")
 
 
 func snapshot(foes: Array) -> Dictionary:
-	return {"kind":"wisp","start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
+	return {"kind":"arrow" if arrow else "wisp","passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
 		"life":_life,"owner":foes.find(_source),"reflected":reflected}
 
 
@@ -51,6 +66,9 @@ func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
 	_source = foes[int(data.owner)]
 	_heading = Snapshot.unpack(data.vector)
 	_life = float(data.life)
+	passed = data.get("passed",false)
+	if data.kind == "arrow":
+		_arm_arrow()
 	reflected = data.reflected
 	if reflected:
 		damage *= Constants.PARRY_REFLECT_MULTIPLIER
@@ -75,7 +93,7 @@ func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 		_heading = (_enemy_center(_source) - global_position).normalized()
 		# A three-flame volley is one telegraph. Deflecting it dispels its
 		# two flanks, so neither can hit through the successful parry.
-		if _source.get("in_dungeon") == true:
+		if not arrow and _source.get("in_dungeon") == true:
 			for node: Node in get_tree().get_nodes_in_group(&"training_transients"):
 				if node != self and node.get_script() == get_script() and node.get("_source") == _source:
 					node.call(&"_despawn")
@@ -86,10 +104,14 @@ func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 
 
 func try_impact() -> bool:
-	if _spent or reflected or not is_instance_valid(_player):
+	if _spent or reflected or passed or not is_instance_valid(_player):
 		return false
 	var damaged: bool = bool(_player.call(&"receive_enemy_attack", damage, self, global_position))
-	if not reflected:
+	if arrow:
+		# A straight shot crosses the entire room, including the one-way
+		# ledges. A successful dodge cannot be hit again from behind.
+		passed = true
+	elif not reflected:
 		_despawn()
 	return damaged
 
@@ -122,7 +144,7 @@ func _physics_process(delta: float) -> void:
 	var seek_target: Node2D = _source if reflected and _is_live_enemy(_source) else _player
 	if reflected and seek_target == _player:
 		seek_target = _nearest_target()
-	if is_instance_valid(seek_target):
+	if is_instance_valid(seek_target) and (not arrow or reflected):
 		var seek_position: Vector2 = _enemy_center(seek_target) if reflected else seek_target.global_position + Vector2(0, -14)
 		var desired: Vector2 = seek_position - global_position
 		if not desired.is_zero_approx():
@@ -131,6 +153,8 @@ func _physics_process(delta: float) -> void:
 
 	var start: Vector2 = global_position
 	var speed: float = 222.0 if reflected else 104.0
+	if arrow:
+		speed = Constants.ARROW_SPEED * (1.25 if reflected else 1.0)
 	var end: Vector2 = start + _heading * speed * delta
 	var query := PhysicsRayQueryParameters2D.create(start, end, Layers.WORLD)
 	var collision: Dictionary = get_world_2d().direct_space_state.intersect_ray(query)
@@ -147,15 +171,15 @@ func _physics_process(delta: float) -> void:
 			if _is_live_enemy(target) and _crosses(start, end, _enemy_center(target), 13.0):
 				if hit_enemy(target):
 					return
-	elif is_instance_valid(_player):
-		if _crosses(start, end, _player.global_position + Vector2(0, -14), 13.0):
+	elif is_instance_valid(_player) and not passed:
+		if _crosses(start, end, _player.global_position + Vector2(0, -14), 11.0 if arrow else 13.0):
 			try_impact()
 			return
 
 	_trail_left -= delta
 	if _trail_left <= 0.0:
 		_emit_trail()
-		_trail_left = 0.039
+		_trail_left = 0.020 if arrow else 0.039
 
 
 func _nearest_target() -> Node2D:
@@ -178,6 +202,13 @@ func _emit_trail() -> void:
 	effect.end_scale = Vector2.ONE * 0.23
 	effect.tint = Color(1.0, 0.63, 0.30, 0.55) if reflected else Color(0.55, 1.0, 0.85, 0.43)
 	effect.lifetime = 0.16
+	if arrow:
+		effect.texture = Bestiary.arrow()
+		effect.tint = Color(1.7, 1.2, 0.4, 0.72) if reflected else Color(1.6,0.18,0.05,0.6)
+		effect.rotation = _heading.angle()
+		effect.scale = Vector2(1,0.45)
+		effect.end_scale = Vector2(0.5,0.12)
+		effect.lifetime = 0.10
 	effect.z_index = 4
 	effect.add_to_group(&"training_transients")
 	get_parent().add_child(effect)

@@ -30,10 +30,12 @@ func _run() -> void:
 		gameplay["m15_count"], int(gameplay["assertions"]) - int(gameplay["m1_count"]) - int(gameplay["m15_count"])
 	])
 	var legacy: int = total
-	for name: String in ["dungeon", "armory", "expedition"]:
+	var original: int = 0
+	for name: String in ["dungeon", "armory", "expedition", "m3a_core", "m3a_combat", "m3a_field"]:
+		var scope: String = "M3A" if name.begins_with("m3a_") else "M2"
 		var script := load("res://tests/%s_checks.gd" % name) as Script
 		if script == null or not script.can_instantiate():
-			push_error("M2 suite could not load " + name)
+			push_error(scope+" suite could not load " + name)
 			quit(1)
 			return
 		var verifier := script.new() as Node
@@ -41,18 +43,22 @@ func _run() -> void:
 		var report: Variant = await verifier.call(&"run", saves)
 		verifier.free()
 		if not report is Dictionary or not report.has("assertions") or not report.has("failures"):
-			push_error("M2 suite stopped early " + name)
+			push_error(scope+" suite stopped early " + name)
 			quit(1)
 			return
 		for failure: String in report.failures:
 			printerr("FAIL %s: %s" % [name, failure])
 			failures.append(failure)
-		print("M2 %s: %d/%d" % [name,int(report.assertions)-report.failures.size(),report.assertions])
+		print("%s %s: %d/%d" % [scope,name.trim_prefix("m3a_"),int(report.assertions)-report.failures.size(),report.assertions])
 		total += int(report.assertions)
-	if legacy < 604 or total - legacy < 30:
+		if name == "expedition":
+			original = total
+			print("Embersong M2: %d/%d assertions passed (%d M1-M1.6, %d M2)." % [
+				original-failures.size(),original,legacy,original-legacy])
+	if legacy < 604 or original-legacy < 435 or total-original < 150:
 		push_error("Missing milestone tests")
 		quit(1)
 		return
-	print("Embersong M2: %d/%d assertions passed (%d M1-M1.6, %d M2)." % [
-		total-failures.size(), total, legacy, total-legacy])
+	print("Embersong M3A: %d/%d assertions passed (%d M1-M2, %d M3A)." % [
+		total-failures.size(),total,original,total-original])
 	quit(0 if failures.is_empty() else 1)

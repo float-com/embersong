@@ -1,5 +1,7 @@
 extends "res://src/ui/hud.gd"
 
+const Vault = preload("res://src/art/vault_art.gd")
+const StageConstants = preload("res://src/core/combat_constants.gd")
 const Atlas = preload("res://src/ui/dungeon_map.gd")
 const Level = preload("res://src/world/dungeon_room.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
@@ -13,17 +15,37 @@ const Decor = preload("res://src/art/dungeon_art.gd")
 
 var level: Level
 var run: Run
+var _pulse_left: float = 0.0
+var _last_streak: int = -1
+var _coins: int = 0
+var _crystals: int = 0
 var _reward: String
 var _reward_left: float = 0.0
 
 
 func _process(delta: float) -> void:
 	super._process(delta)
+	if _last_streak != run.state.streak:
+		if _last_streak >= 0:
+			for step: int in [10,20,StageConstants.CHAIN_TARGET]:
+				if _last_streak < step and run.state.streak >= step:
+					_pulse_left = 1
+		if run.state.streak == 0:
+			_pulse_left = 0
+		_last_streak = run.state.streak
+	_pulse_left = maxf(0,_pulse_left-delta)
 	_reward_left = maxf(0.0, _reward_left - delta)
 
 
 func loot(coins: int, crystals: int, elite: bool) -> void:
-	_reward = "+%d 魂币     +%d 魂晶" % [coins, crystals]
+	if _reward_left < 0.55:
+		_coins = 0
+		_crystals = 0
+	_coins += coins
+	_crystals += crystals
+	_reward = "+%d 魂币" % _coins if _coins > 0 else ""
+	if _crystals > 0:
+		_reward += "    +%d 魂晶" % _crystals
 	_reward_left = 1.6
 	if elite:
 		notice("赤面石魁倒下了，石魁宝匣已掉落")
@@ -62,12 +84,17 @@ func _draw_title(_at: Vector2) -> void:
 	_label("无妄坡·" + Gen.NAMES[level.room.kind],pos+Vector2(14,26),18,TEXT,HORIZONTAL_ALIGNMENT_LEFT,_display)
 	_label("舆图" if touch else ("View" if pad else "M"),pos+Vector2(box.size.x-14,25),14,JADE,HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_line(pos+Vector2(12,36),pos+Vector2(box.size.x-12,36),Color("#7c5043"))
-	Atlas.paint(self,run,Rect2(pos+Vector2(7,39),Vector2(box.size.x-14,box.size.y-45)),false)
+	Atlas.paint(self,run,Rect2(pos+Vector2(7,39),Vector2(box.size.x-14,box.size.y-45)),false,
+		int(level.foes.size() == level.room.spawns.size() and level.enemies_left() == 0))
+	if run.map.layout == Gen.CURRENT:
+		_badge(box)
 	var pause := pause_box()
 	_panel(pause,BORDER)
 	for x: int in [-5,4]:
 		draw_rect(Rect2(pause.get_center()+Vector2(x-1,-7),Vector2(3,14)),GOLD)
 	var ribbon := safe.position + Vector2(36,128)
+	if run.map.layout == Gen.CURRENT:
+		draw_rect(Rect2(ribbon-Vector2(10,22),Vector2(283 if _reward_left <= 0 else 435,28)),Color("#111827b0"))
 	var flask: String = "饮药" if touch else ("↑" if pad else "R")
 	_label("%s  血瓶 %d/%d" % [flask,run.state.flasks_remaining,run.state.flask_limit], ribbon,16,JADE)
 	draw_texture_rect(Decor.prop(&"coin"),Rect2(ribbon+Vector2(122,-18),Vector2(21,21)),false)
@@ -80,14 +107,114 @@ func _draw_title(_at: Vector2) -> void:
 	if run.state.curse > 0:
 		_label("诅咒  ·  受击即死    还需击杀 %d 名敌人" % run.state.curse,status,17,Atlas.THREAT)
 		status.y += 24
-	elif level.locked():
-		_label("封门伏击    余敌 %d" % level.enemies_left(),status,16,Atlas.THREAT)
+	if level.locked():
+		var threat := "封门伏击    余敌 %d" % level.enemies_left()
+		if not level.room.waves.is_empty():
+			threat = "伏魂阵    %d / %d 波    " % [run.visit().wave+1, level.room.waves.size()]
+			threat += ("鬼火将落  %.1f" % run.visit().wave_left if run.visit().wave_left > 0.0 else "余敌 %d" % level.enemies_left())
+		if level.room.layout==Gen.CURRENT:
+			_wave_edges(safe)
+		_label(threat,status,16,Atlas.THREAT)
 		status.y += 24
 	for id: StringName in run.state.relics:
 		draw_texture_rect(Charms.icon(id),Rect2(status-Vector2(2,19),Vector2(23,23)),false)
 		_label(Relics.NAMES[id],status+Vector2(25,0),15,GOLD)
-		status.x += 95
+		status.x += 42+_measure(Relics.NAMES[id],15)
 	_draw_points(safe)
+
+
+# A wave can span two and a half screens. Point to off-screen opponents
+# even during the warning so players never have to hunt a hidden last bat.
+func ambush_sides(safe: Rect2) -> Vector2i:
+	var counts := Vector2i.ZERO
+	if not level.locked() or level.room.waves.is_empty():
+		return counts
+	var view := player.get_canvas_transform()
+	if run.visit().wave_left>0:
+		var first: int = level.room.wave_end(run.visit().wave-1)
+		for i: int in range(first,level.room.wave_end(run.visit().wave)):
+			var p := level.room.spawns[i]
+			var x: float = (view * Vector2(p.x,p.y)).x
+			counts.x += int(x < safe.position.x)
+			counts.y += int(x > safe.end.x)
+	else:
+		for enemy: Level.Enemy in level.foes:
+			if enemy.is_alive():
+				var x: float = (view * enemy.combat_center()).x
+				counts.x += int(x < safe.position.x)
+				counts.y += int(x > safe.end.x)
+	return counts
+
+
+func _wave_edges(safe: Rect2) -> void:
+	var counts := ambush_sides(safe)
+	var tint: Color = JADE if run.visit().wave_left>0 else Atlas.THREAT
+	for side: int in [-1,1]:
+		var count: int = counts.x if side<0 else counts.y
+		if count==0:
+			continue
+		var x: float = safe.position.x+35 if side<0 else safe.end.x-35
+		var at := Vector2(x,safe.position.y+safe.size.y*0.42).round()
+		_panel(Rect2(at-Vector2(26,16),Vector2(52,32)),tint)
+		var arrow := at+Vector2(side*14,0)
+		draw_polyline(PackedVector2Array([arrow-Vector2(side*6,6),arrow,arrow-Vector2(side*6,-6)]),tint,3)
+		_label(str(count),at+Vector2(-7*side,6),17,TEXT,HORIZONTAL_ALIGNMENT_CENTER,_numbers)
+
+
+func _badge(box: Rect2) -> void:
+	var count: int = run.state.streak
+	var target: int = StageConstants.CHAIN_TARGET
+	var gold: bool = count >= target or _pulse_left > 0
+	var ink: Color = GOLD if gold else JADE
+	var pulse: float = _pulse_left * (0.5+0.5*cos(_pulse_left*19))
+	var tag := Rect2(box.position+Vector2(0,box.size.y+9),Vector2(box.size.x,43))
+	if pulse > 0:
+		draw_rect(tag.grow(pulse*6),Color(GOLD,pulse*0.32))
+	_panel(tag,ink)
+	var start := tag.position
+	_label(str(count),start+Vector2(38,27),22+roundi(pulse*5),ink,HORIZONTAL_ALIGNMENT_RIGHT,_numbers)
+	_label("连杀无伤",start+Vector2(45,25),15,TEXT)
+	var clock: int = int(run.elapsed)
+	_label("%02d:%02d" % [clock/60,clock%60],start+Vector2(211,26),16,GOLD if run.speed_open() or run.elapsed<=StageConstants.SPEED_TARGET else MUTED,HORIZONTAL_ALIGNMENT_RIGHT,_numbers)
+	for i: int in target:
+		var mark: Color = ink if i < count else Color("#604248")
+		var h: int = 5 if i in [9,19,24] else 3
+		draw_rect(Rect2(start+Vector2(15+i*7.96,37-h),Vector2(6,h)),mark)
+
+
+func vault_progress(speed: bool) -> String:
+	if not speed:
+		return "%d / %d  连杀无伤" % [run.state.best_streak, StageConstants.CHAIN_TARGET]
+	# Retain the first arrival, even after backtracking. Keep a fractional
+	# near-miss distinguishable from an exact 05:00.00 qualification.
+	var target := int(StageConstants.SPEED_TARGET)
+	var centis := roundi(maxf(0.0, run.arrival) * 100.0)
+	if run.arrival > StageConstants.SPEED_TARGET:
+		centis = maxi(centis, target * 100 + 1)
+	return "%02d:%02d.%02d / %02d:%02d" % [centis / 6000, centis / 100 % 60, centis % 100, target / 60, target % 60]
+
+
+func _vault_label(p: Level.Point, at: Vector2, selected: bool, key: String, safe: Rect2) -> void:
+	var speed: bool = p.type == &"vault_speed"
+	var lit: bool = run.speed_open() if speed else run.chain_open()
+	var name: String = p.name
+	var progress := vault_progress(speed)
+	var taken: bool = String(p.type) in run.visit().taken
+	var status: String = "已领取" if p.used else ("兵器待取" if taken else ("已开启" if lit else "已封印"))
+	var box := Rect2(Vector2(clampf(at.x-113,safe.position.x+12,safe.end.x-238),maxf(at.y-74,safe.position.y+163)),Vector2(226,68))
+	var tint: Color = GOLD if lit and not p.used else MUTED
+	_panel(box,tint)
+	var start := box.position
+	draw_texture_rect(Vault.icon(not speed),Rect2(start+Vector2(11,13),Vector2(41,41)),false)
+	_label(name,start+Vector2(56,26),18,tint,HORIZONTAL_ALIGNMENT_LEFT,_display)
+	_label(status,start+Vector2(214,26),13,JADE if lit else Atlas.THREAT,HORIZONTAL_ALIGNMENT_RIGHT)
+	_label(progress,start+Vector2(56,49),14,TEXT)
+	if selected and lit and not p.used:
+		var label: String = key + ("   选择 +2 兵器" if taken else ("   补满生命  ·  +15 魂晶  ·  +2 兵器" if speed else "   选遗物  ·  +20 魂晶  ·  +2 兵器"))
+		var width: float = _measure(label,16)+38
+		var pos := Vector2(clampf(at.x,safe.position.x+width*0.5+10,safe.end.x-width*0.5-10),at.y+90)
+		_panel(Rect2(pos-Vector2(width*0.5,22),Vector2(width,33)),GOLD)
+		_label(label,pos,16,GOLD,HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_points(safe: Rect2) -> void:
@@ -100,10 +227,14 @@ func _draw_points(safe: Rect2) -> void:
 	elif _touch_shown:
 		axis = "互动"
 	for point: Level.Point in level.points:
-		if not point.image.visible or point.used:
+		var vault: bool = point.type in [&"vault_speed",&"vault_chain"]
+		if not point.image.visible or (point.used and not vault):
 			continue
 		var door: bool = point.type == &"arch"
 		var at: Vector2 = player.get_canvas_transform() * (point.at - Vector2(0, point.image.texture.get_height()+7))
+		if vault:
+			_vault_label(point,at,point==near,axis,safe)
+			continue
 		if point == near:
 			at.y = minf(at.y,above_hat)
 		if at.x < safe.position.x-8 or at.x > safe.end.x+8 or at.y < safe.position.y+26 or at.y > safe.end.y-100:
@@ -120,8 +251,10 @@ func _draw_points(safe: Rect2) -> void:
 		if point == near:
 			if door:
 				label = "前往 " + label if not level.locked() else "先消灭伏兵"
-			elif point.type in [&"weapon",&"spoils"]:
+			elif point.type in [&"weapon",&"spoils",&"cache",&"cursed_cache"]:
 				label = "查看 " + Weapons.get_weapon(point.item).display_name
+				if point.rank > 0:
+					label += "  +%d  %s" % [point.rank,Weapons.MOD_NAMES[point.affix]]
 			elif point.type == &"gadget":
 				label = "查看 " + Gadgets.NAMES[point.item]
 			label = axis + "   " + label
@@ -135,7 +268,7 @@ func _draw_points(safe: Rect2) -> void:
 				at.x = clampf(at.x,safe.position.x+47,safe.end.x-47)
 				_label(label,at-Vector2(0,6),16,tint,HORIZONTAL_ALIGNMENT_CENTER,_display)
 				_diamond(at,2.6,tint)
-	if not level.room.hidden_exit.is_empty() and not run.visit().broken() and absf(player.position.x - Gen.WALL_X) < 48.0 and player.position.y > 165.0:
+	if not level.room.hidden_exit.is_empty() and not run.visit().broken() and absf(player.position.x - level.room.wall_x()) < 48.0 and player.position.y > 165.0:
 		_label("敲击裂纹", Vector2(clampf(hero.x,safe.position.x+60,safe.end.x-60),above_hat-3),17,JADE,HORIZONTAL_ALIGNMENT_CENTER)
 
 
@@ -153,6 +286,13 @@ func _draw_abilities(at: Vector2) -> void:
 			var id: StringName = run.state.weapon_slots[i]
 			var cd: float = run.state.parry_cd if id == Weapons.OFF_ID else 0.0
 			_ability(pos,&"",Weapons.get_weapon(id).display_name,&"attack" if i == 0 else &"parry",cd,Constants.PARRY_COOLDOWN,Gear.icon(id))
+			var rank: int = run.state.weapon_ranks[i]
+			if rank > 0:
+				var accent := GOLD if rank == 2 else JADE
+				var badge := pos+Vector2(10,9)
+				draw_rect(Rect2(badge-Vector2(4,5),Vector2(25,17)),Color("#3d1822"))
+				_label("+%d" % rank,badge+Vector2(0,8),14,accent)
+				_label(Weapons.MOD_NAMES[run.state.weapon_mods[i]],pos+Vector2(cell-5,46),12,accent,HORIZONTAL_ALIGNMENT_RIGHT)
 			if id == run.state.drawn_weapon():
 				draw_line(pos+Vector2(9,59),pos+Vector2(cell-9,59),GOLD,2)
 		elif i < 4:
@@ -168,4 +308,4 @@ func _draw_abilities(at: Vector2) -> void:
 		var keys: String = "F  互动      X  换手      空格  跳跃      Tab  舆图      Esc  暂停      F9  触控"
 		if InputRouter.active_device == &"gamepad":
 			keys = "左摇杆按下  互动     右摇杆按下  换手     View  舆图     Menu  暂停"
-		_label(keys, Vector2(at.x,start.y-12),14,TEXT,HORIZONTAL_ALIGNMENT_CENTER)
+		_label(keys, Vector2(at.x,start.y+79 if run.map.layout == Gen.CURRENT else start.y-12),14,TEXT,HORIZONTAL_ALIGNMENT_CENTER)

@@ -3,6 +3,10 @@ extends Control
 ## The overlay alone continues to receive input while the world is paused.
 
 const Type = preload("res://src/ui/ui_type.gd")
+const Gen = preload("res://src/core/dungeon_generator.gd")
+const Decor = preload("res://src/art/dungeon_art.gd")
+const Bestiary = preload("res://src/art/night_bestiary.gd")
+const Golem = preload("res://src/art/golem_art.gd")
 const Atlas = preload("res://src/ui/dungeon_map.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
 const PAPER := Color("#fff0d1")
@@ -35,6 +39,9 @@ var description: String
 var cards: bool = false
 var choice: int = 0
 var run_map: Run
+var report: Run
+var victory: bool
+var lore_line: String
 var allow_back: bool
 var emblem: Texture2D
 var _stick: bool = false
@@ -59,6 +66,7 @@ func present(heading: String, section: String, message: String, actions: Array[O
 	allow_back = back
 	emblem = icon
 	run_map = null
+	report = null
 	_pad = InputRouter.active_device == &"gamepad"
 	choice = 0
 	for i: int in options.size():
@@ -71,6 +79,61 @@ func present(heading: String, section: String, message: String, actions: Array[O
 	queue_redraw()
 
 
+func show_report(run: Run, won: bool, note: String, lore: String) -> void:
+	present("无妄关已至" if won else "灯火暂歇","无妄坡    /    夜行结算",note,[
+		Option.new("返回标题","已入账   +%d 幽冥魂晶" % run.state.crystals,Decor.prop(&"crystal"),JADE)
+	],false,false)
+	report = run
+	lore_line = lore
+	victory = won
+
+
+func _score(plate: Rect2) -> void:
+	var x: float = plate.get_center().x
+	var y: float = plate.position.y
+	var left: float = plate.position.x+64
+	var right: float = plate.end.x-64
+	var tint: Color = GOLD if victory else RED
+	var badge := Vector2(left+64,y+166)
+	_gem(badge,61,Color(tint,0.12))
+	_gem(badge,56,tint)
+	_gem(badge,54,Color("#392636"))
+	_gem(badge,47,Color("#201c2a"))
+	_center(report.rating() if victory else "B",badge+Vector2(0,18),54,tint,true)
+	for s: int in [-1,1]:
+		_gem(badge+Vector2(s*45,0),5,tint)
+	var values: Array[String] = [
+		"%02d:%02d" % [int(report.elapsed)/60,int(report.elapsed)%60],
+		"%d / %d" % [report.visits.size(),report.map.rooms.size()],
+		str(report.state.best_streak),str(report.kills)]
+	var captions: Array[String] = ["用时","探索房间","最高连杀无伤","击败敌人"]
+	for i: int in values.size():
+		var pos := Vector2(lerpf(left+150,right,(i+0.5)/4),y+162)
+		_center(values[i],pos,30,PAPER,true)
+		_center(captions[i],pos+Vector2(0,28),16,SMOKE)
+	draw_line(Vector2(left,y+231),Vector2(right,y+231),Color("#654448"))
+	for i: int in report.defeated.size():
+		var p := Vector2(lerpf(left,right,(i+0.5)/7),y+300)
+		var texture: Texture2D
+		match i+1:
+			Gen.GUARD: texture = Decor.asset(&"guard")
+			Gen.WISP: texture = Decor.asset(&"lantern_wisp")
+			Gen.GOLEM: texture = Golem.frame(0)
+			_: texture = Bestiary.frame(i+1,0)
+		var extent := texture.get_size()
+		if i+1 == Gen.GOLEM:
+			extent *= 0.76
+		draw_texture_rect(texture,Rect2((p-Vector2(extent.x*0.5,extent.y*0.55)-Vector2(0,18)).round(),extent.round()),false)
+		_center(Gen.MONSTERS[i],p+Vector2(0,32),15,SMOKE)
+		_center("× %d" % report.defeated[i],p+Vector2(0,60),20,JADE if report.defeated[i] else SMOKE)
+	draw_line(Vector2(left,y+382),Vector2(right,y+382),Color("#654448"))
+	_center("碑文    " + lore_line,Vector2(x,y+416),17,PAPER)
+	var shards: String = "幽冥魂晶   %d       基础  %d    +    精英  %d    +    宝库  %d" % [
+		report.state.crystals,report.base_crystals(),report.elite_crystals,report.bonus_crystals]
+	_center(shards,Vector2(x,y+452),20,JADE)
+	_center(description,Vector2(x,y+489),16,tint)
+
+
 func atlas(expedition: Run) -> void:
 	present("无妄坡", "舆  图     /     已探 %d 间" % expedition.visits.size(), "", [])
 	run_map = expedition
@@ -81,6 +144,7 @@ func dismiss() -> void:
 	get_tree().paused = false
 	InputRouter.clear()
 	run_map = null
+	report = null
 
 
 func _panel() -> Rect2:
@@ -89,6 +153,9 @@ func _panel() -> Rect2:
 	var height: float = 576 if run_map != null else (493 if cards else 240 + options.size() * 58)
 	if not cards and description.count("\n") > 1:
 		height += 25 * (description.count("\n") - 1)
+	if report != null:
+		width = 966
+		height = 624
 	var extent := Vector2(minf(width, safe.size.x-58), minf(height, safe.size.y-38))
 	return Rect2((safe.get_center() - extent * 0.5).round(), extent)
 
@@ -210,11 +277,14 @@ func _draw() -> void:
 	if run_map != null:
 		var view := Rect2(plate.position+Vector2(48,129),Vector2(plate.size.x-96,plate.size.y-217))
 		Atlas.paint(self, run_map, view, true)
-		_center("金框为当前房间    ·    ？为尚未探索的岔路    ·    轻触或按地图键收起",Vector2(mid.x,plate.end.y-48),16,SMOKE)
+		_center("金框  所在地      碧勾  已清      红点  余敌      ？  未探索      ·      轻触或按地图键收起",Vector2(mid.x,plate.end.y-48),16,SMOKE)
 		return
-	var lines: PackedStringArray = description.split("\n")
-	for i: int in lines.size():
-		_center(lines[i], mid+Vector2(0,137 + i*25),18,SMOKE)
+	if report:
+		_score(plate)
+	else:
+		var lines: PackedStringArray = description.split("\n")
+		for i: int in lines.size():
+			_center(lines[i],mid+Vector2(0,137+i*25),18,SMOKE)
 	for i: int in options.size():
 		_option(i)
 	var hint: String = "方向键选择     1 – %d  或  F 确认" % options.size()
@@ -251,7 +321,9 @@ func _option(index: int) -> void:
 		_rule(top+Vector2(0,139),box.size.x*0.33,tint)
 		var detail: PackedStringArray = option.detail.split("\n")
 		for i: int in detail.size():
-			_center(detail[i],top+Vector2(0,169+25*i),16,PAPER if option.enabled else SMOKE)
+			var ideal: float = Type.font().get_string_size(detail[i],HORIZONTAL_ALIGNMENT_LEFT,-1,16).x
+			var pixels: int = clampi(floori(16*(box.size.x-20)/maxf(ideal,1)),12,16)
+			_center(detail[i],top+Vector2(0,169+25*i),pixels,PAPER if option.enabled else SMOKE)
 		if selected:
 			_gem(Vector2(center.x,box.end.y),6,tint)
 		return

@@ -30,6 +30,9 @@ const OFFSETS: Array[Vector2] = [
 @export_range(0.72, 1.35, 0.01) var control_scale: float = 1.0
 @export_range(0.20, 1.0, 0.01) var control_opacity: float = 0.80
 
+var _wanted: bool = false
+var _modal: bool = false
+var _fade: Tween
 var _joystick_id: int = NO_FINGER
 var _joystick_origin: Vector2 = Vector2.ZERO
 var _joystick_start: Vector2 = Vector2.ZERO
@@ -49,14 +52,41 @@ func _ready() -> void:
 
 
 func set_overlay(enabled: bool) -> void:
-	visible = enabled
-	if not enabled:
+	_wanted = enabled
+	if _fade:
+		_fade.kill()
+	visible = enabled and not _modal
+	modulate.a = float(visible)
+	set_process_input(visible)
+	if not visible:
 		_cancel_all()
 	queue_redraw()
 
 
+func set_modal(open: bool) -> void:
+	if _modal == open:
+		return
+	_modal = open
+	var active: bool = _wanted and not open
+	# Stop steering before the menu gets the event, even during the fade.
+	set_process_input(active)
+	if open:
+		_cancel_all()
+	if _fade:
+		_fade.kill()
+	if not _wanted:
+		hide()
+		return
+	show()
+	_fade = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_fade.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_fade.tween_property(self,"modulate:a",float(active),0.15)
+	if open:
+		_fade.tween_callback(hide)
+
+
 func overlay_visible() -> bool:
-	return visible
+	return visible and not _modal
 
 
 func _process(_delta: float) -> void:
@@ -65,7 +95,7 @@ func _process(_delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible:
+	if not overlay_visible():
 		return
 	var handled: bool = false
 	if event is InputEventScreenTouch:
@@ -190,6 +220,8 @@ func _remaining(index: int) -> float:
 
 
 func _press(finger: int, at: Vector2) -> bool:
+	if _modal:
+		return false
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
 	var k: float = _layout_scale(safe)
 	for index: int in ACTIONS.size():
@@ -255,7 +287,7 @@ func _button_center(index: int, safe: Rect2, k: float) -> Vector2:
 	var offset: Vector2 = OFFSETS[index] * k
 	if index >= 9:
 		if player.in_dungeon:
-			return Vector2(safe.end.x + offset.x, safe.position.y + 179.0 + 15.0 * k)
+			return Vector2(safe.end.x + offset.x, safe.position.y + 224.0 + 15.0 * k)
 		return Vector2(safe.end.x + offset.x, safe.position.y + 99.0 + 24.0 * k)
 	return safe.end + offset
 

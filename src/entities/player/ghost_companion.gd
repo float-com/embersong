@@ -84,19 +84,20 @@ func show_parry() -> void:
 		_sprite.texture = Pixel.ghost_frame(0, &"parry")
 
 
-func sweep(direction: float, reach: float) -> void:
+func sweep(direction: float, reach: float, age: float = 0.0, origin: Vector2 = Vector2.INF) -> void:
 	_end_sweep()
-	_ult_origin = _player.global_position + Vector2(-14.0 * direction, -38.0)
+	_ult_origin = _player.global_position + Vector2(-14.0 * direction, -38.0) if origin == Vector2.INF else origin
 	_ult_reach = reach
 	_facing = direction
 	_ult_direction = direction
-	_ult_age = 0.0
+	_ult_age = age
 	_trail_left = 0.0
 	_light.color = Color("#ff8042")
 	_light.height = 40.0
-	_sweep_pose(0.0)
+	_sweep_pose(age / CombatEffect.SWEEP_DURATION)
 	_wake = CombatEffect.new()
 	_wake.play(self, global_position, &"spirit", direction, Color("#ff5422"), reach)
+	_wake._age = age
 
 
 func _sweep_pose(progress: float) -> void:

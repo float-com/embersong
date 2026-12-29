@@ -1,5 +1,7 @@
 extends Node
 
+const PlayClock = preload("res://src/core/play_clock.gd")
+
 signal device_changed(device: StringName)
 
 const Combat = preload("res://src/core/combat_constants.gd")
@@ -62,7 +64,7 @@ func _buffer_event(event: InputEvent) -> void:
 		if event.is_action_pressed(action):
 			buffer_action(action)
 		elif event.is_action_released(action) and (not event is InputEventJoypadMotion or event.is_action(action)):
-			_released[action] = Time.get_ticks_usec() + BUFFER_USEC
+			_released[action] = PlayClock.usec() + BUFFER_USEC
 
 
 func axis() -> Vector2:
@@ -79,18 +81,18 @@ func pressed(action: StringName) -> bool:
 func just_released(action: StringName) -> bool:
 	var expiry: int = _released.get(action, 0)
 	_released.erase(action)
-	return expiry > Time.get_ticks_usec() and not pressed(action)
+	return expiry > PlayClock.usec() and not pressed(action)
 
 
 func consume(action: StringName) -> bool:
 	var expiry: int = _buffered.get(action, 0)
 	_buffered.erase(action)
-	return expiry > Time.get_ticks_usec()
+	return expiry > PlayClock.usec()
 
 
 func buffer_action(action: StringName) -> void:
 	var duration: int = JUMP_BUFFER_USEC if action == &"jump" else BUFFER_USEC
-	_buffered[action] = Time.get_ticks_usec() + duration
+	_buffered[action] = PlayClock.usec() + duration
 
 
 func touch_action(action: StringName, held: bool) -> void:
@@ -101,7 +103,7 @@ func touch_action(action: StringName, held: bool) -> void:
 		_touch_buttons[action] = true
 	else:
 		_touch_buttons.erase(action)
-		_released[action] = Time.get_ticks_usec() + BUFFER_USEC
+		_released[action] = PlayClock.usec() + BUFFER_USEC
 
 
 func touch_move(direction: Vector2) -> void:

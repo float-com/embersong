@@ -31,7 +31,7 @@ func _arrange(weapon: StringName, kind: String = Gen.BAMBOO) -> void:
 	if is_instance_valid(level):
 		level.free()
 	var trip := Run.new()
-	trip.start(7726, {})
+	trip.start(7726, {}, Gen.LEGACY)
 	trip.current = _find(trip,kind)
 	trip.visits[trip.current] = Run.Visit.new()
 	trip.position = Vector2(166,239)
@@ -48,7 +48,7 @@ func _arrange(weapon: StringName, kind: String = Gen.BAMBOO) -> void:
 
 func _chains() -> void:
 	var icons: Array[Texture2D] = []
-	for id: StringName in Relics.IDS:
+	for id: StringName in Relics.LEGACY_IDS:
 		var item := Charms.icon(id)
 		_check(item.normal_texture != null and item.get_size() == Vector2(32,32) and not icons.has(item), "unique relic and normal " + String(id))
 		icons.append(item)

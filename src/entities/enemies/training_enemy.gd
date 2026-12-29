@@ -11,6 +11,14 @@ const CombatEffect := preload("res://src/art/combat_effect.gd")
 const GolemArt := preload("res://src/art/golem_art.gd")
 const Dungeon := preload("res://src/core/dungeon_generator.gd")
 
+const Bestiary := preload("res://src/art/night_bestiary.gd")
+const Spirit := preload("res://src/art/spirit_effect.gd")
+const Weapons := preload("res://src/core/weapon_catalog.gd")
+const ARCHER: int = Dungeon.ARCHER
+const BAT: int = Dungeon.BAT
+const SHIELD: int = Dungeon.SHIELD
+const MAGE: int = Dungeon.MAGE
+const WARD_RANGE: float = 207.0
 const DUMMY: int = 0
 const GUARD: int = Dungeon.GUARD
 const LANTERN: int = Dungeon.WISP
@@ -22,12 +30,25 @@ const _COMBO_WINDOW: float = 2.20
 const _GUARD_WINDUP: float = 0.46
 const _LANTERN_WINDUP: float = 0.52
 
-@export_enum("Practice dummy", "Night guard", "Nether lantern", "Red golem") var kind: int = DUMMY
+@export_enum("Practice dummy", "Night guard", "Nether lantern", "Red golem", "Tomb archer", "Scarlet bat", "Bronze sentinel", "Nether mage") var kind: int = DUMMY
 var in_dungeon: bool = false
 var poise: float = MAX_POISE
 var smash: bool = true
 var _turn_delay: float = 0.0
 
+var aim: Vector2 = Vector2.ZERO
+var _dive_vector: Vector2 = Vector2.DOWN
+var _ward_caster: Node2D
+var _ward_ally: Node2D
+var _saved_ward: int = -1
+var exposed_left: float = 0.0
+var trap_left: float = 0.0
+var trail_left: float = 0.0
+var block_left: float = 0.0
+var squash_left: float = 0.0
+var _sprite_height: float
+var reaper_kill: bool = false
+var _reaper_push: bool = false
 var maximum_hp: float = 320.0
 var health: float = 320.0
 var blossom: Math.Blossom = Math.Blossom.new()
@@ -63,11 +84,16 @@ func _ready() -> void:
 		maximum_hp = 79.0 if kind == GUARD else 32.5
 	if kind == GOLEM:
 		maximum_hp = 360.0
+	match kind:
+		ARCHER: maximum_hp = 45.0
+		BAT: maximum_hp = 27.0
+		SHIELD: maximum_hp = 122.0
+		MAGE: maximum_hp = 67.0
 	add_to_group(&"training_enemies")
 	collision_layer = Layers.ENEMY
 	collision_mask = Layers.WORLD | Layers.ONE_WAY
 	floor_snap_length = 2.0
-	if kind == LANTERN:
+	if kind in [LANTERN,BAT]:
 		motion_mode = MOTION_MODE_FLOATING
 		collision_mask = Layers.WORLD
 	_build_body()
@@ -77,9 +103,11 @@ func _ready() -> void:
 func _build_body() -> void:
 	var collider := CollisionShape2D.new()
 	var rect := RectangleShape2D.new()
-	rect.size = Vector2(18, 17) if kind == LANTERN else Vector2(16, 24)
+	rect.size = Vector2(18, 17) if kind in [LANTERN,BAT] else Vector2(16, 24)
 	if kind == GOLEM:
 		rect.size = Vector2(32, 49)
+	elif kind in [ARCHER, SHIELD, MAGE]:
+		rect.size = Vector2(16, 32)
 	collider.shape = rect
 	collider.position.y = _body_center_height()
 	add_child(collider)
@@ -88,6 +116,12 @@ func _build_body() -> void:
 	_sprite.position.y = 0.0 if kind == LANTERN else (-15.0 if kind == DUMMY else -19.0)
 	if kind == GOLEM:
 		_sprite.position.y = -39.0
+	match kind:
+		ARCHER: _sprite.position.y = -25
+		BAT: _sprite.position.y = 0
+		SHIELD: _sprite.position.y = -29
+		MAGE: _sprite.position.y = -31
+	_sprite_height = _sprite.position.y
 	_flash_material = ShaderMaterial.new()
 	_flash_material.shader = HitFlash
 	_sprite.material = _flash_material
@@ -110,6 +144,10 @@ func _build_body() -> void:
 		_light.height = 44
 		_light.texture_scale = 1.04
 		_light.color = Color("#ff6d43")
+	if kind >= ARCHER:
+		_light.enabled = true
+		_light.texture_scale = 0.49
+		_light.color = [Color("#ff766c"),Color("#ed454a"),Color("#f9b677"),Color("#9dbbff")][kind-ARCHER]
 	add_child(_light)
 	z_index = 2
 
@@ -119,6 +157,18 @@ func reset_training_state() -> void:
 	velocity = Vector2.ZERO
 	collision_layer = Layers.ENEMY
 	visible = true
+	aim = Vector2.ZERO
+	_dive_vector = Vector2.DOWN
+	_ward_caster = null
+	_ward_ally = null
+	_saved_ward = -1
+	exposed_left = 0
+	trap_left = 0
+	trail_left = 0
+	block_left = 0
+	squash_left = 0
+	reaper_kill = false
+	_reaper_push = false
 	health = maximum_hp
 	poise = MAX_POISE
 	smash = true
@@ -133,7 +183,7 @@ func reset_training_state() -> void:
 	_recent_damage.clear()
 	_last_owner = null
 	_blossom_owner = null
-	_attack_cooldown = 0.90
+	_attack_cooldown = 0.90 + (fposmod(spawn_position.x*0.013,0.64) if kind == BAT else 0.0)
 	_windup_left = 0.0
 	_lunge_left = 0.0
 	_has_swung = false
@@ -153,8 +203,11 @@ func enemy_id() -> StringName:
 			return &"night_guard"
 		GOLEM:
 			return &"red_golem"
-		_:
-			return &"nether_lantern"
+		ARCHER: return &"tomb_archer"
+		BAT: return &"scarlet_bat"
+		SHIELD: return &"bronze_sentinel"
+		MAGE: return &"nether_mage"
+		_: return &"nether_lantern"
 
 
 func is_alive() -> bool:
@@ -175,10 +228,28 @@ func damage_per_second() -> float:
 
 func receive_player_hit(
 	amount: float, knockback: Vector2, critical: bool, owner: Node2D, damage_kind: StringName = &"normal",
-	poise_damage: float = 18.0
+	poise_damage: float = 18.0, weight: StringName = &"light", affix: StringName = &"", side: float = 0.0
 ) -> float:
 	if amount <= 0.0 or not is_alive():
 		return 0.0
+	if kind == SHIELD and stun_left <= 0:
+		var direction: float = side
+		if direction == 0:
+			direction = owner.global_position.x - global_position.x if is_instance_valid(owner) else -knockback.x
+		if weight == &"dive":
+			parry_stun(C.PARRY_STUN)
+			Spirit.new().play(get_parent(),combat_center(),&"poise")
+			SfxSynth.play(&"rupture")
+		elif weight == &"light" and damage_kind == &"normal" and facing*direction >= 0:
+			block_left = 0.17
+			var point := combat_center()+Vector2(facing*15,-4)
+			Spirit.new().play(get_parent(),point,&"block",facing)
+			HitstopManager.impact(&"block",Vector2(facing,-0.2),point)
+			SfxSynth.play(&"clang")
+			_update_visuals()
+			return 0.0
+	if affix == Weapons.SUNDER:
+		poise_damage *= 1.5
 	if kind == GOLEM and poise > 0.0:
 		poise = maxf(0.0, poise - poise_damage)
 		if poise == 0.0:
@@ -191,15 +262,24 @@ func receive_player_hit(
 		_knockback_left = 0.30
 		_wall_ready = absf(knockback.x) >= C.WALL_SLAM_SPEED
 		_wall_base_damage = amount
+		_reaper_push = affix == Weapons.REAPER
 		_last_owner = owner
 		_windup_left = 0.0
 		_lunge_left = 0.0
 		_attack_cooldown = maxf(0.35, _attack_cooldown)
-	var applied: float = _record_damage(amount, owner, damage_kind, critical)
+	var applied: float = _record_damage(amount, owner, damage_kind, critical, affix == Weapons.REAPER)
 	if kind == DUMMY and (damage_kind == &"normal" or damage_kind == &"critical" or damage_kind == &"parry"):
 		combo_hits += 1
 		_combo_left = _COMBO_WINDOW
 	return applied
+
+
+func knock_away(direction: float) -> void:
+	if is_alive():
+		parry_stun(0.35)
+		velocity = Vector2(direction*243,-106)
+		_knockback_left = 0.31
+		_wall_ready = false
 
 
 func apply_blossom(owner: Node2D) -> void:
@@ -245,6 +325,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_clock += delta
 	_flash_left = maxf(0.0, _flash_left - delta)
+	squash_left = maxf(0.0,squash_left-delta)
+	block_left = maxf(0.0,block_left-delta)
+	exposed_left = maxf(0.0,exposed_left-delta)
+	trap_left = maxf(0.0,trap_left-delta)
+	trail_left = maxf(0.0,trail_left-delta)
 	_combo_left = maxf(0.0, _combo_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
 	_turn_delay = maxf(0.0, _turn_delay - delta)
@@ -256,11 +341,12 @@ func _physics_process(delta: float) -> void:
 		_recent_damage.pop_front()
 	if _combo_left <= 0.0:
 		combo_hits = 0
+	var marked: bool = blossom.stacks > 0
 	var tick_damage: float = blossom.tick(delta)
 	if tick_damage > 0.0:
 		if is_instance_valid(_blossom_owner) and _blossom_owner.has_method(&"blossom_damage"):
 			tick_damage = float(_blossom_owner.call(&"blossom_damage", tick_damage))
-		_record_damage(tick_damage, _blossom_owner, &"blossom", false)
+		_record_damage(tick_damage, _blossom_owner, &"blossom", false, false, marked)
 		if not is_alive():
 			return
 
@@ -280,13 +366,181 @@ func _physics_process(delta: float) -> void:
 			GOLEM:
 				_tick_golem(delta, _get_player())
 
-	if kind != LANTERN:
+			ARCHER: _tick_archer(delta,_get_player())
+			BAT: _tick_bat(delta,_get_player())
+			SHIELD: _tick_shield(delta,_get_player())
+			MAGE: _tick_mage(delta,_get_player())
+
+	if kind not in [LANTERN,BAT]:
 		velocity.y = minf(C.MAX_FALL_SPEED, velocity.y + C.DOWN_GRAVITY * delta)
 	var impact_speed: float = velocity.x
 	move_and_slide()
 	if _wall_ready and is_on_wall():
 		_try_wall_slam(impact_speed)
 	_update_visuals()
+
+
+func _tick_archer(delta: float, hero: Node2D) -> void:
+	velocity.x = 0.0
+	if hero == null:
+		return
+	var target := hero.global_position + Vector2(0,-14)
+	if _windup_left > 0:
+		if _windup_left > C.AIM_LOCK + 0.00001:
+			aim = target
+			facing = 1 if aim.x >= global_position.x else -1
+		_windup_left = maxf(0.0,_windup_left-delta)
+		if _windup_left <= 0.00001:
+			_windup_left = 0.0
+			var shot := Projectile.new()
+			get_parent().add_child(shot)
+			shot.global_position = _bow_tip()
+			shot.launch(shot.global_position.direction_to(aim),self,hero,true)
+			_lunge_left = 0.18
+			_attack_cooldown = 2.19
+			SfxSynth.play(&"arrow")
+		return
+	_lunge_left = maxf(0.0,_lunge_left-delta)
+	if target.distance_to(global_position) <= 376:
+		_turn_to(target.x-global_position.x)
+		if _attack_cooldown <= 0.0:
+			aim = target
+			_windup_left = C.ARROW_AIM
+			SfxSynth.play(&"draw_bow")
+
+
+func _bow_tip() -> Vector2:
+	var origin := global_position + Vector2(facing*10,-23)
+	return origin + origin.direction_to(aim)*minf(13,origin.distance_to(aim)*0.35)
+
+
+func _tick_bat(delta: float, hero: Node2D) -> void:
+	var orbit: float = _clock*2.33 + spawn_position.x*0.079
+	if _lunge_left > 0.0:
+		_lunge_left = maxf(0.0,_lunge_left-delta)
+		velocity = _dive_vector * 289.0
+		if hero and not _has_swung:
+			var p := hero.global_position + Vector2(0,-14)
+			if Geometry2D.get_closest_point_to_segment(p,global_position,global_position+velocity*delta).distance_to(p) < 17.0:
+				_has_swung = true
+				hero.call(&"receive_enemy_attack",12.0,self,combat_center())
+		return
+	if _windup_left > 0.0:
+		velocity = Vector2(-facing*27,-21)
+		_windup_left = maxf(0.0,_windup_left-delta)
+		if _windup_left <= 0:
+			_dive_vector = global_position.direction_to(aim)
+			_lunge_left = clampf(global_position.distance_to(aim)/289+0.08,0.26,0.83)
+			_attack_cooldown = _lunge_left+1.68
+			_has_swung = false
+		return
+	var perch := spawn_position + Vector2(cos(orbit)*26,sin(orbit*1.4)*12)
+	if hero and hero.global_position.distance_to(global_position) < 268:
+		var p := hero.global_position + Vector2(0,-14)
+		var flank: float = -1.0 if int(spawn_position.x)%3 == 0 else 1.0
+		# Return upwards after a miss before choosing the next approach.
+		if _attack_cooldown < 1.13:
+			perch = p+Vector2(flank*75+cos(orbit)*34,-80+sin(orbit)*25)
+		facing = signf(p.x-global_position.x) if absf(p.x-global_position.x)>1 else facing
+		if _attack_cooldown <= 0.0 and absf(p.y-global_position.y)<166:
+			aim = p
+			_windup_left = 0.38
+			SfxSynth.play(&"screech")
+	velocity = ((perch-global_position)*4.15).limit_length(141.0)
+
+
+func _tick_shield(delta: float, hero: Node2D) -> void:
+	velocity.x = 0
+	if not hero:
+		return
+	var dist := hero.global_position-global_position
+	if _lunge_left > 0.0:
+		_lunge_left = maxf(0,_lunge_left-delta)
+		velocity.x = facing*151.0
+		if not _has_swung and absf(dist.y) < 29 and dist.x*facing > -6 and dist.x*facing < 36:
+			_has_swung = true
+			_emit_slash()
+			hero.call(&"receive_enemy_attack",22.0,self,combat_center())
+		return
+	if _windup_left > 0.0:
+		_windup_left = maxf(0,_windup_left-delta)
+		if _windup_left == 0:
+			_lunge_left = 0.22
+			_attack_cooldown = 1.65
+			_turn_delay = 0.76
+			_has_swung = false
+			SfxSynth.play(&"reap")
+		return
+	if dist.length() < 262 and absf(dist.y) < 44 and _turn_to(dist.x):
+		_turn_delay = 0.56
+		if absf(dist.x) < 59 and _attack_cooldown <= 0:
+			_windup_left = 0.52
+		elif absf(dist.x) > 31:
+			velocity.x = facing*32
+
+
+func warded() -> bool:
+	return is_instance_valid(_ward_caster) and bool(_ward_caster.call(&"maintains_ward",self))
+
+
+func maintains_ward(ally: Node2D) -> bool:
+	return is_alive() and kind == MAGE and stun_left <= 0 and ally == _ward_ally and global_position.distance_to(ally.global_position) <= WARD_RANGE
+
+
+func set_ward(source: Node2D) -> void:
+	_ward_caster = source
+
+
+func restore_ward(foes: Array) -> void:
+	if kind == MAGE and _saved_ward >= 0 and _saved_ward < foes.size() and foes[_saved_ward] != self:
+		_ward_ally = foes[_saved_ward]
+		_ward_ally.call(&"set_ward",self)
+
+
+func _protect_ally() -> void:
+	if is_instance_valid(_ward_ally) and bool(_ward_ally.call(&"is_alive")) and maintains_ward(_ward_ally) and bool(_ward_ally.call(&"warded")):
+		return
+	_ward_ally = null
+	var nearest: float = WARD_RANGE
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var foe := node as Node2D
+		if not foe or foe == self or foe.get_parent() != get_parent() or not bool(foe.call(&"is_alive")) or bool(foe.call(&"warded")):
+			continue
+		var distance: float = foe.global_position.distance_to(global_position)
+		if distance < nearest:
+			nearest = distance
+			_ward_ally = foe
+	if _ward_ally:
+		_ward_ally.call(&"set_ward",self)
+
+
+func _tick_mage(delta: float, hero: Node2D) -> void:
+	velocity.x = 0.0
+	_protect_ally()
+	if not hero:
+		return
+	_lunge_left = maxf(0,_lunge_left-delta)
+	if _windup_left > 0:
+		_windup_left = maxf(0,_windup_left-delta)
+		if _windup_left <= 0.00001:
+			_windup_left = 0.0
+			_lunge_left = 0.28
+			_attack_cooldown = 2.72
+			Spirit.new().play(get_parent(),aim,&"pillar",1,C.MAGE_RADIUS)
+			SfxSynth.play(&"eruption")
+			var dist := aim-hero.global_position
+			if absf(dist.x) <= C.MAGE_RADIUS and dist.y >= -5 and dist.y <= 67:
+				hero.call(&"receive_enemy_attack",29.0,self,aim,false)
+		return
+	var distance := hero.global_position-global_position
+	if distance.length() < 296 and _turn_to(distance.x) and _attack_cooldown == 0:
+		aim = hero.global_position
+		if get_parent().has_method(&"floor_at"):
+			aim.y = float(get_parent().call(&"floor_at",aim))
+		else:
+			aim.y = global_position.y
+		_windup_left = C.MAGE_WARNING
+		SfxSynth.play(&"seal")
 
 
 func _tick_guard(delta: float, player: Node2D) -> void:
@@ -403,14 +657,19 @@ func _try_wall_slam(speed: float) -> void:
 		return
 	_wall_ready = false
 	parry_stun(C.WALL_SLAM_STUN)
-	_record_damage(bonus, _last_owner, &"wall", true)
+	_record_damage(bonus, _last_owner, &"wall", true, _reaper_push)
 	SfxSynth.play(&"wall")
 	HitstopManager.impact(&"heavy", Vector2(signf(speed), 0), combat_center())
 
 
-func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, critical: bool) -> float:
+func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, critical: bool, reaper: bool = false, marked: bool = false) -> float:
 	if amount <= 0.0 or not is_alive():
 		return 0.0
+	if warded():
+		amount *= 0.50
+	if exposed_left > 0:
+		amount *= C.EROSION_POWER
+	squash_left = C.SQUASH_TIME
 	last_damage = amount if kind == DUMMY else minf(health, amount)
 	health = maxf(1.0 if kind == DUMMY else 0.0, health - amount)
 	_recent_damage.append(Vector2(_clock, last_damage))
@@ -431,15 +690,21 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 		velocity = Vector2.ZERO
 		if is_instance_valid(owner) and owner.has_method(&"confirm_enemy_defeat"):
 			owner.call(&"confirm_enemy_defeat")
+		reaper_kill = reaper
+		HitstopManager.finisher()
+		Spirit.new().play(get_parent(),combat_center(),&"shatter",facing,54.0 if kind == GOLEM else 37.0)
+		SfxSynth.play(&"rupture")
 		GameEvents.enemy_defeated.emit(enemy_id())
 		defeated.emit()
+		if (marked or blossom.stacks > 0) and is_instance_valid(owner) and owner.has_method(&"spread_blossom"):
+			owner.call(&"spread_blossom",combat_center())
 	return last_damage
 
 
 func _body_center_height() -> float:
 	if kind == GOLEM:
 		return -24.5
-	return 0.0 if kind == LANTERN else -12.0
+	return 0.0 if kind in [LANTERN,BAT] else (-16.0 if kind >= ARCHER else -12.0)
 
 
 func _get_player() -> Node2D:
@@ -470,7 +735,9 @@ func _update_visuals() -> void:
 		_sprite.texture = GolemArt.frame(pose)
 		_light.color = Color("#ff3618") if smash else Color("#ffe080")
 	else:
-		_sprite.texture = Pixel.asset(identifier)
+		_sprite.texture = Bestiary.frame(kind,_new_pose()) if kind >= ARCHER else Pixel.asset(identifier)
+	_deform()
+	_sprite.show_behind_parent = warded() or exposed_left > 0.0
 	_sprite.flip_h = facing < 0.0
 	_flash_material.set_shader_parameter("hit_flash", clampf(_flash_left * 4.8, 0.0, 0.63))
 	_mark_sprite.visible = blossom.stacks > 0
@@ -481,8 +748,83 @@ func _update_visuals() -> void:
 	queue_redraw()
 
 
+func _draw_threat() -> void:
+	var center := Vector2(0,_body_center_height())
+	if warded():
+		var radius: float = (26 if kind == SHIELD else 20) + 1.2*sin(_clock*5)
+		Spirit.rim(self,center,radius,27,Color(0.19,1.18,1.97,0.93),_clock,56,true)
+		Spirit.rim(self,center,radius+3,30,Color(0.27,0.5,1.4,0.66),-_clock*0.6,42)
+		draw_circle(center,radius,Color(0.13,0.56,1.12,0.15))
+		for side: int in [-1,1]:
+			var orb := Vector2.from_angle(_clock*2.6)*Vector2(radius,27)*side
+			Spirit.glint(self,orb+center,Spirit.ICE,2)
+		var source: Vector2 = _ward_caster.call(&"combat_center")
+		var link: Vector2 = to_local(source)-center
+		for i: int in 12:
+			var t: float = fposmod(_clock*0.63 + i/12.0,1)
+			Spirit.dot(self,center+link*t+Vector2(0,-sin(t*PI)*17),Color(0.31,0.92,1.71,0.75),2,1)
+	if exposed_left > 0:
+		var p := center+Vector2(11,-13)
+		Spirit.rim(self,p,5,6,Spirit.PEACH,_clock,14,true)
+		for i: int in 2:
+			var y: int = i*4
+			draw_line(p+Vector2(-3,y-3),p+Vector2(0,y),Spirit.GOLD)
+			draw_line(p+Vector2(3,y-3),p+Vector2(0,y),Spirit.GOLD)
+	if _windup_left <= 0:
+		return
+	match kind:
+		ARCHER:
+			var a := to_local(_bow_tip())
+			var ray := to_local(aim)-a
+			var end := a+ray.normalized()*maxf(ray.length()+54,112.0)
+			var fixed: bool = _windup_left <= C.AIM_LOCK+0.00001
+			var pulse: bool = not fixed or floori(_windup_left*44.0)%2 == 0
+			var core: Color = Spirit.GOLD if fixed and pulse else Spirit.RED
+			draw_line(a,end,Color(1.55,0.01,0.04,0.18),4)
+			draw_line(a,end,core,1.0)
+			if pulse:
+				for i: int in 7:
+					var t: float = fposmod(i/7.0+_clock*0.8,1.0)
+					var spot := a.lerp(end,t)
+					draw_line(spot,spot+ray.normalized()*8.0,Spirit.WHITE if fixed else Color(1.9,0.42,0.41))
+			Spirit.rim(self,to_local(aim),7,7,core,_clock*3,28)
+			Spirit.glint(self,a,core,4 if fixed else 2)
+		BAT:
+			for i: int in 8:
+				Spirit.dot(self,to_local(aim)*(i+1.0)/8,Spirit.PEACH,2)
+		MAGE:
+			Spirit.warning(self,to_local(aim),C.MAGE_RADIUS,1.0-_windup_left/C.MAGE_WARNING)
+
+
+func _deform() -> void:
+	var t: float = 1.0 - squash_left/C.SQUASH_TIME
+	# A single damped overshoot, pivoted on the feet.
+	var spring: float = cos(t*PI*1.5)*(1-t)
+	_sprite.scale = Vector2(1-0.16*spring,1+0.18*spring)
+	var recoil: float = sin(block_left*137.0)*block_left*21
+	_sprite.position.x = roundf(-facing*recoil - facing*spring*1.5)
+	_sprite.position.y = roundf(_sprite_height*_sprite.scale.y)
+
+
+func _new_pose() -> int:
+	if stun_left > 0:
+		return 4
+	if _flash_left > 0.07 or block_left > 0:
+		return 5
+	if _windup_left > 0:
+		return 2
+	if _lunge_left > 0:
+		return 3
+	if kind == BAT:
+		return [0,5,1,5][floori(_clock*14.0)%4]
+	return floori(_clock*4.6)%2
+
+
 func _draw() -> void:
+	_draw_threat()
 	var crown: float = -38.0 if kind == GUARD else -16.0
+	if kind >= ARCHER:
+		crown = [-45.0,-22.0,-55.0,-57.0][kind-ARCHER]
 	if kind == GOLEM:
 		crown = -76.0
 		draw_rect(Rect2(-27, crown - 6, 54, 8), Color("#120e1b"))
@@ -517,14 +859,17 @@ func _draw() -> void:
 			draw_rect(Rect2(point.round(), Vector2(2, 2)), Color(1.25, 0.95, 0.45))
 
 
-func snapshot() -> Dictionary:
+func snapshot(foes: Array = []) -> Dictionary:
 	return {
 		"position": [position.x, position.y], "velocity": [velocity.x, velocity.y], "facing": facing,
 		"patrol": _home_heading,
 		"hp": health, "stun": stun_left, "marks": blossom.stacks, "burn": blossom.time_left,
 		"pulse": blossom.until_tick, "poise": poise, "smash": smash, "cooldown": _attack_cooldown,
 		"windup": _windup_left, "lunge": _lunge_left, "swung": _has_swung, "turn_delay": _turn_delay,
-		"push": _knockback_left, "wall_damage": _wall_base_damage if _wall_ready else 0.0, "clock": _clock
+		"push": _knockback_left, "wall_damage": _wall_base_damage if _wall_ready else 0.0, "clock": _clock,
+		"aim": [aim.x,aim.y], "dive_vector": [_dive_vector.x,_dive_vector.y],
+		"ward":foes.find(_ward_ally) if is_instance_valid(_ward_ally) else -1,
+		"exposed":exposed_left, "trap_left":trap_left, "trail_left":trail_left, "reaper_push":_reaper_push
 	}
 
 
@@ -551,6 +896,14 @@ func restore(data: Dictionary, hero: Node2D) -> void:
 	_wall_ready = _wall_base_damage > 0.0
 	_last_owner = hero
 	_clock = float(data.clock)
+	if data.has("aim"):
+		aim = Vector2(data.aim[0],data.aim[1])
+		_dive_vector = Vector2(data.dive_vector[0],data.dive_vector[1])
+		_saved_ward = int(data.ward)
+		exposed_left = float(data.exposed)
+		trap_left = float(data.trap_left)
+		trail_left = float(data.trail_left)
+		_reaper_push = data.reaper_push
 	visible = is_alive()
 	collision_layer = Layers.ENEMY if is_alive() else 0
 	_update_visuals()

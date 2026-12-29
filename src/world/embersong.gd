@@ -3,6 +3,7 @@ extends Node
 
 const Title = preload("res://src/ui/title_screen.gd")
 const Menu = preload("res://src/ui/field_menu.gd")
+const Generator = preload("res://src/core/dungeon_generator.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
 const Dungeon = preload("res://src/world/dungeon_builder.gd")
 const Training = preload("res://src/world/training_courtyard.gd")
@@ -12,9 +13,9 @@ var title: Title
 var menu: Menu
 var dungeon: Dungeon
 var practice: Training
+var layout_version: int = Generator.CURRENT
 var fixed_seed: String = ""
 var _dialog: StringName = &""
-var _practice_touch: bool = false
 
 
 func _ready() -> void:
@@ -83,7 +84,7 @@ func _problem(message: String) -> void:
 
 func _start() -> void:
 	var run := Run.new()
-	run.start(randi() if fixed_seed.is_empty() else fixed_seed.to_int(), title.meta)
+	run.start(randi() if fixed_seed.is_empty() else fixed_seed.to_int(), title.meta, layout_version)
 	if not run.map.valid() or SaveManager.save_run(title.slot,run.serialize()) != OK:
 		_problem("无法写入新断点，请检查存储空间和存档版本。")
 		return
@@ -126,8 +127,7 @@ func _input(event: InputEvent) -> void:
 
 func _pause_practice() -> void:
 	_dialog = &"practice"
-	_practice_touch = practice.touch.overlay_visible()
-	practice.touch.set_overlay(false)
+	practice.touch.set_modal(true)
 	var hint := "按 F 可保存练功断点，返回时保留上次保存的进度。"
 	if not title.data.is_empty() and title.data.get("room_id") != Training.ROOM:
 		hint = "已为你保留闯关断点，可在标题页继续。"
@@ -145,7 +145,7 @@ func _respond(index: int) -> void:
 			if index == 1:
 				_home.call_deferred()
 			else:
-				practice.touch.set_overlay(_practice_touch)
+				practice.touch.set_modal(false)
 
 
 func _home() -> void:

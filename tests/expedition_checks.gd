@@ -26,6 +26,7 @@ func exercise() -> bool:
 
 func _boot() -> void:
 	app = Scene.instantiate() as App
+	app.layout_version = App.Generator.LEGACY
 	app.fixed_seed = SEED
 	add_child(app)
 

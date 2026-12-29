@@ -23,6 +23,14 @@ var parry_cd: float = 0.0
 var parry_crit_left: float = 0.0
 var outfit_id: StringName = OutfitCatalog.DEFAULT_ID
 var weapon_slots: Array[StringName] = WeaponCatalog.default_slots()
+var weapon_ranks: Array[int] = [0, 0]
+var weapon_mods: Array[StringName] = [&"", &""]
+var proc_roll: int = 1
+var streak: int = 0
+var best_streak: int = 0
+var paper_ready: bool = false
+var coupon_used: bool = false
+var armor_left: float = 0.0
 var drawn_slot: int = 0
 var gadget_slots: Array[StringName] = [Gadgets.BOMB, Gadgets.SEAL]
 var gadget_cds: Array[float] = [0.0, 0.0]
@@ -42,6 +50,11 @@ func _init(maximum_hp: float = 100.0) -> void:
 
 func reset() -> void:
 	hp = max_hp
+	streak = 0
+	best_streak = 0
+	paper_ready = false
+	coupon_used = false
+	armor_left = 0.0
 	energy = 0.0
 	rally = 0.0
 	rally_left = 0.0
@@ -61,6 +74,7 @@ func reset() -> void:
 func tick(delta: float) -> void:
 	for slot: int in gadget_cds.size():
 		gadget_cds[slot] = _count_down(gadget_cds[slot], delta)
+	armor_left = _count_down(armor_left, delta)
 	lantern_left = _count_down(lantern_left, delta)
 	shot_left = _count_down(shot_left, delta)
 	skill_left = _count_down(skill_left, delta)
@@ -87,14 +101,29 @@ func activate_skill() -> bool:
 	hp = maxf(1.0, hp * (1.0 - Constants.SKILL_HP_COST))
 	rally = minf(rally, max_hp - hp)
 	skill_left = Constants.SKILL_DURATION
+	if relics.has(Relics.FRENZY):
+		armor_left = Constants.CHARM_ARMOR
 	skill_cd = Constants.SKILL_COOLDOWN
 	skill_bonus = 0.0
 	return true
 
 
 func receive_damage(amount: float) -> float:
-	if curse > 0 and amount > 0.0:
+	if hp <= 0.0 or amount <= 0.0:
+		return 0.0
+	if paper_ready:
+		paper_ready = false
+		return 0.0
+	streak = 0
+	if curse > 0:
 		amount = hp
+	if amount >= hp and relics.has(Relics.COUPON) and not coupon_used:
+		coupon_used = true
+		var before: float = hp
+		hp = 1.0
+		rally = 0.0
+		rally_left = 0.0
+		return before - hp
 	var lost: float = clampf(amount, 0.0, hp)
 	if lost <= 0.0:
 		return 0.0
@@ -140,6 +169,8 @@ func consume_parry_critical() -> bool:
 
 
 func on_kill() -> void:
+	streak += 1
+	best_streak = maxi(best_streak, streak)
 	curse = maxi(0, curse - 1)
 	if hp > 0.0 and relics.has(Relics.LIFE):
 		_sustain(0.04)
@@ -169,16 +200,54 @@ func open_curse() -> void:
 	crystals += 7
 
 
-func equip_weapon(slot: int, id: StringName) -> bool:
-	if slot not in [0, 1] or WeaponCatalog.get_weapon(id) == null or weapon_slots.has(id):
+func can_equip(slot: int, id: StringName, rank: int = 0, affix: StringName = &"") -> bool:
+	if slot not in [0, 1] or WeaponCatalog.get_weapon(id) == null or weapon_slots[1 - slot] == id:
+		return false
+	if not WeaponCatalog.valid_roll(id, rank, affix):
+		return false
+	return id != weapon_slots[slot] or rank > weapon_ranks[slot] or (
+		rank == weapon_ranks[slot] and affix != weapon_mods[slot])
+
+
+func equip_weapon(slot: int, id: StringName, rank: int = 0, affix: StringName = &"") -> bool:
+	if not can_equip(slot, id, rank, affix):
 		return false
 	weapon_slots[slot] = id
+	weapon_ranks[slot] = rank
+	weapon_mods[slot] = affix
 	drawn_slot = slot if id != WeaponCatalog.OFF_ID else 1 - slot
 	return true
 
 
+func swap_hands() -> void:
+	weapon_slots.reverse()
+	weapon_ranks.reverse()
+	weapon_mods.reverse()
+	drawn_slot = 0
+
+
+func active_slot() -> int:
+	return 1 - drawn_slot if weapon_slots[drawn_slot] == WeaponCatalog.OFF_ID else drawn_slot
+
+
+func attack_speed() -> float:
+	return CombatMath.attack_speed(is_low_hp()) * (1.20 if armor_left > 0.0 else 1.0)
+
+
+func weapon_hit(base: float, critical: bool, vs_shield: bool, rank: int, affix: StringName) -> float:
+	return WeaponCatalog.refine(weapon_damage(base, critical), rank, affix, critical, vs_shield)
+
+
+func mark_proc(affix: StringName) -> bool:
+	if affix != WeaponCatalog.BLOSSOM:
+		return false
+	# One saved stream per run, independent of particles and sound calls.
+	proc_roll = (proc_roll * 48271) % 2147483647
+	return proc_roll % 4 == 0
+
+
 func drawn_weapon() -> StringName:
-	return weapon_slots[1 - drawn_slot] if weapon_slots[drawn_slot] == WeaponCatalog.OFF_ID else weapon_slots[drawn_slot]
+	return weapon_slots[active_slot()]
 
 
 func equip_gadget(slot: int, id: StringName) -> bool:

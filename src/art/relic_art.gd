@@ -2,7 +2,7 @@ extends "res://src/art/dungeon_art.gd"
 ## Hand-sized charms for the altar and the small status strip.
 
 const Items = preload("res://src/core/relic_catalog.gd")
-const Brush = preload("res://src/art/pixel_brush.gd")
+const Brush = preload("res://src/art/sprite_canvas.gd")
 const CRIMSON := Color("#d62841")
 const BRINE := Color("#246873")
 const LEMON := Color("#fff3bf")
@@ -96,4 +96,89 @@ static func _draw_icon(id: StringName) -> Image:
 			_rect(img,14,20,5,6,PLUM)
 			_line(img,Vector2i(9,12),Vector2i(24,12),CINNABAR,2)
 			pen.glint(Vector2(-5,-5),4,GLOW)
+		Items.TRAIL:
+			for i: int in 3:
+				var a := Vector2(-13,5+i*4)
+				var d := Vector2(14,-9+9*i)
+				pen.ribbon(a,a+Vector2(8,-12),d+Vector2(-6,8),d,6,CRIMSON)
+				pen.ribbon(a,a+Vector2(9,-12),d+Vector2(-8,10),d,2,GOLD)
+			pen.shape([-7,-1,-14,-9,-6,-8,-2,-5,4,-14,8,-14,6,-3,-1,2],PLUM)
+			pen.stroke([-13,-9,-4,-4,5,-13],IVORY)
+			pen.glint(Vector2(-2,-4),4,LEMON)
+		Items.FRENZY:
+			for side: int in [-1,1]:
+				pen.ribbon(Vector2(0,11),Vector2(13*side,8),Vector2(6*side,-4),Vector2(14*side,-11),7,CRIMSON)
+				pen.ribbon(Vector2(0,10),Vector2(15*side,6),Vector2(6*side,-4),Vector2(14*side,-11),2,IVORY)
+			pen.shape([0,-15,7,-1,6,6,0,13,-7,5,-7,-1],GOLD)
+			pen.shape([0,-10,5,2,0,9,-5,2],CRIMSON)
+			pen.glint(Vector2(-1,2),4,LEMON)
+		Items.RIFT:
+			pen.px(-2,-15,COPPER,5,14)
+			pen.px(0,-15,LEMON,2,15)
+			pen.shape([-8,-9,0,-3,9,-9,1,9],GOLD)
+			pen.shape([-5,-6,0,-2,5,-6,0,6],CRIMSON)
+			for side: int in [-1,1]:
+				pen.stroke([0,8,7*side,2,9*side,5,15*side,0],PLUM,2)
+				pen.stroke([0,8,5*side,6,14*side,9],GOLD)
+				pen.stroke([0,9,4*side,11,10*side,10],CRIMSON,2)
+			pen.glint(Vector2(0,8),5,LEMON)
+		Items.PLAGUE:
+			for j: int in 5:
+				var ray := Vector2.from_angle(j*TAU/5-PI/2)
+				pen.oval(ray*9,Vector2(5,5),JADE)
+				pen.oval(ray*8,Vector2(4,4),CRIMSON)
+				pen.dot(ray*11,PLUM,2,2)
+			pen.disc(0,0,7,7,SLATE)
+			pen.disc(0,-1,5,5,IVORY)
+			pen.px(-3,1,IVORY,7,4)
+			for side: int in [-1,1]:
+				pen.disc(2*side,-1,1,1,WOOD)
+				pen.px(side,3,BRINE,1,2)
+		Items.TRINITY:
+			for i: int in [-1,1,0]:
+				var p := Vector2(i*9,1+6*abs(i))
+				pen.oval(p,Vector2(6,6),BRINE)
+				pen.ribbon(p,p-Vector2(10,9),p+Vector2(6,-8),p-Vector2(1,17),10,JADE)
+				pen.oval(p,Vector2(4,4),JADE)
+				pen.glint(p,3,LEMON)
+				pen.dot(p+Vector2(2,-6),GLOW)
+		Items.EROSION:
+			pen.shape([-5,-11,6,-11,11,-6,11,6,6,12,-5,12,-11,6,-11,-6],GOLD)
+			pen.disc(0,0,10,10,BRINE)
+			pen.disc(0,0,9,9,JADE)
+			pen.disc(0,0,7,7,SLATE)
+			for i: int in 2:
+				pen.stroke([-5,-5+i*5,0,-1+i*5,5,-5+i*5],GLOW,2)
+			pen.glint(Vector2(9,-8),3,LEMON)
+			pen.glint(Vector2(-9,8),3,JADE)
+		Items.COUPON:
+			pen.px(-14,-10,COPPER,29,21)
+			pen.px(-13,-9,IVORY,27,18)
+			pen.px(-11,-7,CRIMSON,23,14)
+			pen.px(-10,-6,LEMON,21,12)
+			for i: int in 5:
+				pen.px(5,-9+i*4,COPPER,1,2)
+			pen.px(7,-4,CRIMSON,3,8)
+			pen.stroke([-8,-1,2,-4],CRIMSON,2)
+			pen.stroke([-4,-5,-4,3,1,3,1,1],CRIMSON,2)
+			pen.glint(Vector2(-11,-8),4,GLOW)
+		Items.PAPER:
+			pen.stroke([-4,-1,-7,12],GOLD,6)
+			pen.stroke([4,-1,7,12],GOLD,6)
+			pen.px(-6,-3,IVORY,13,10)
+			pen.px(-4,-13,LEMON,9,9)
+			pen.stroke([-13,-5,0,1,13,-5],IVORY,5)
+			pen.px(-2,-10,CRIMSON,1,2)
+			pen.px(2,-10,CRIMSON,1,2)
+			pen.px(-7,0,CRIMSON,15,2)
+			pen.glint(Vector2(0,2),2,GLOW)
+		Items.FEAST:
+			pen.ribbon(Vector2(-6,2),Vector2(-16,12),Vector2(-5,8),Vector2(-13,13),10,JADE,1)
+			pen.disc(1,-2,12,11,JADE)
+			pen.disc(1,-3,10,9,LEMON)
+			for side: int in [-1,1]:
+				pen.stroke([1+side*7,-3,1+side*5,-5,1+side*3,-3],SLATE,2)
+				pen.shape([1,7,1+side*10,3,1+side*9,13],CRIMSON)
+			pen.stroke([-1,-1,1,1,3,-1],CRIMSON)
+			pen.glint(Vector2(0,7),3,GOLD)
 	return img

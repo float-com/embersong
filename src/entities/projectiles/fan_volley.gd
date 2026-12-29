@@ -7,6 +7,8 @@ const Layers = preload("res://src/core/collision_layers.gd")
 const Snapshot = preload("res://src/core/combat_snapshot.gd")
 
 var caster: Node2D
+var rank: int = 0
+var affix: StringName = &""
 var stage: int
 var forced: bool
 var returning: bool = false
@@ -20,9 +22,11 @@ var _petals: Array[Sprite2D] = []
 var _path: Array[PackedVector2Array] = []
 
 
-func launch(user: Node2D, origin: Vector2, facing: float, reach: float, index: int, critical: bool) -> void:
+func launch(user: Node2D, origin: Vector2, facing: float, reach: float, index: int, critical: bool, quality: int = 0, mod_id: StringName = &"") -> void:
 	caster = user
 	stage = index
+	rank = quality
+	affix = mod_id
 	forced = critical
 	_sign = facing
 	_home = origin
@@ -41,13 +45,15 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 	for i: int in foes.size():
 		if _hits.has(foes[i]):
 			hits.append(i)
-	return {"kind":"fan","start":Snapshot.pack(_home),"vector":Snapshot.pack(_out),
+	return {"kind":"fan","rank":rank,"affix":String(affix),"start":Snapshot.pack(_home),"vector":Snapshot.pack(_out),
 		"duration":_travel,"age":_age,"side":_sign,"returning":returning,"forced":forced,"stage":stage,"hits":hits}
 
 
 func resume(data: Dictionary, user: Node2D, foes: Array[Enemy]) -> void:
 	caster = user
 	stage = int(data.stage)
+	rank = int(data.get("rank",0))
+	affix = StringName(data.get("affix",""))
 	forced = data.forced
 	returning = data.returning
 	_age = float(data.age)
@@ -118,7 +124,7 @@ func _physics_process(delta: float) -> void:
 				count += 1
 		if count > 0:
 			_hits[enemy] = true
-			caster.call(&"fan_contact", enemy, stage, forced, returning, count == 3 and target.distance_to(_home) <= 26.0, _sign)
+			caster.call(&"fan_contact", enemy, stage, forced, returning, count == 3 and target.distance_to(_home) <= 26.0, _sign, rank, affix)
 	queue_redraw()
 	if p >= 1.0:
 		if returning:

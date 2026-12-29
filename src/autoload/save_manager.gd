@@ -230,6 +230,11 @@ func _future_schema(data: Dictionary) -> bool:
 	var expedition: Variant = data.get("expedition_version")
 	if _nonnegative_number(expedition) and float(expedition) > Expedition.VERSION:
 		return true
+	# Layouts are versioned independently of the save envelope. Never repair
+	# a newer map in place with a playable backup from an older game.
+	var layout: Variant = data.get("layout_version")
+	if data.get("mode") == Expedition.MODE and _nonnegative_number(layout) and float(layout) > Expedition.Generator.CURRENT:
+		return true
 	return _nonnegative_number(version) and float(version) > float(SCHEMA_VERSION)
 
 

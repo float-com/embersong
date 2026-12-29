@@ -13,15 +13,17 @@ var target: Enemy
 var velocity: Vector2
 var bounces: int = 0
 var bomb: bool
+var trinity: bool = false
 var _age: float = 0.0
 var _tail: PackedVector2Array = PackedVector2Array()
 var _sprite: Sprite2D
 
 
-func launch(player: Node2D, at: Vector2, direction: float, enemy: Enemy = null) -> void:
+func launch(player: Node2D, at: Vector2, direction: float, enemy: Enemy = null, spirit: bool = false) -> void:
 	caster = player
 	target = enemy
-	bomb = enemy == null
+	trinity = spirit
+	bomb = enemy == null and not trinity
 	velocity = Vector2(171 * direction, -198) if bomb else Vector2(direction * 155, -92)
 	add_to_group(&"training_transients")
 	player.get_parent().add_child(self)
@@ -34,6 +36,8 @@ func launch(player: Node2D, at: Vector2, direction: float, enemy: Enemy = null) 
 	_sprite.texture = Gear.icon(Gadgets.BOMB) if bomb else Pixel.asset(&"wisp_projectile")
 	_sprite.scale = Vector2.ONE * (0.68 if bomb else 0.85)
 	_sprite.self_modulate = Color(1.22, 1.12, 1.0) if bomb else Color(0.9, 1.46, 1.5)
+	if trinity:
+		_sprite.self_modulate = Color(0.63,1.4,2.05)
 	_sprite.use_parent_material = true
 	add_child(_sprite)
 	var light := PointLight2D.new()
@@ -46,14 +50,14 @@ func launch(player: Node2D, at: Vector2, direction: float, enemy: Enemy = null) 
 
 
 func snapshot(foes: Array[Enemy]) -> Dictionary:
-	return {"kind":"bomb" if bomb else "lamp","start":Snapshot.pack(global_position),
+	return {"kind":"bomb" if bomb else ("trinity" if trinity else "lamp"),"start":Snapshot.pack(global_position),
 		"vector":Snapshot.pack(velocity),"age":_age,"bounces":bounces,"target":foes.find(target)}
 
 
 func resume(data: Dictionary, user: Node2D, foes: Array[Enemy]) -> void:
 	var id: int = int(data.target)
 	var motion: Vector2 = Snapshot.unpack(data.vector)
-	launch(user,Snapshot.unpack(data.start),signf(motion.x),foes[id] if id >= 0 else null)
+	launch(user,Snapshot.unpack(data.start),signf(motion.x),foes[id] if id >= 0 else null,data.kind == "trinity")
 	velocity = motion
 	bounces = int(data.bounces)
 	_age = float(data.age)
@@ -139,10 +143,17 @@ func _seek(delta: float) -> void:
 	if not is_instance_valid(target) or not target.is_alive():
 		target = nearest(get_tree(), global_position, 250)
 		if target == null:
+			if trinity and _age < 0.85:
+				velocity = velocity.rotated(delta*4.7)
+				global_position += velocity * delta
+				return
 			queue_free()
 			return
 	var desired: Vector2 = target.combat_center() - global_position
-	velocity = Vector2.from_angle(rotate_toward(velocity.angle(), desired.angle(), 10.0 * delta)) * 275
+	if trinity and _age < 0.12:
+		global_position += velocity * delta
+		return
+	velocity = Vector2.from_angle(rotate_toward(velocity.angle(), desired.angle(), (17.0 if trinity else 10.0) * delta)) * 275
 	var end := global_position + velocity * delta
 	if not get_world_2d().direct_space_state.intersect_ray(PhysicsRayQueryParameters2D.create(global_position, end, Layers.WORLD)).is_empty():
 		queue_free()
@@ -150,7 +161,7 @@ func _seek(delta: float) -> void:
 	global_position = end
 	_sprite.rotation = velocity.angle()
 	if end.distance_to(target.combat_center()) < 14.0:
-		target.receive_player_hit(9.0, Vector2.ZERO, false, caster, &"normal", 6.0)
+		target.receive_player_hit(14.0 if trinity else 9.0, Vector2.ZERO, false, caster, &"normal", 6.0, &"spell")
 		Effect.new().play(get_parent(), end, &"spark", signf(velocity.x), Color("#76ffea"))
 		queue_free()
 

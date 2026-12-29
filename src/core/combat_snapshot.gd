@@ -3,6 +3,7 @@ extends RefCounted
 ## indices in the immutable spawn order, including already defeated foes.
 
 const Weapons = preload("res://src/core/weapon_catalog.gd")
+const C = preload("res://src/core/combat_constants.gd")
 const Frame = preload("res://src/core/frame_data.gd")
 const TIMERS: Array[String] = ["clock", "dash_left", "parry_left", "hurt_left",
 	"cast_left", "cast_duration", "attack_frame", "combo_left", "wall_lock_left",
@@ -34,6 +35,15 @@ static func valid(record: Variant, equipped: StringName, count: int) -> bool:
 			return false
 	if hero.get("cast") not in ["idle","skill_e","ult_q","parry"] or hero.cast_left > hero.cast_duration:
 		return false
+	# The ghost outlives the casting pose. Legacy saves only contain the pose.
+	if hero.has("sweep"):
+		var sweep: Variant = hero.sweep
+		if not sweep is Dictionary or not _pair(sweep.get("origin")) or sweep.get("side") not in [-1.0,1.0]:
+			return false
+		if not _range(sweep.get("age"),0.0,C.ULTIMATE_SWEEP_DURATION) or sweep.age >= C.ULTIMATE_SWEEP_DURATION:
+			return false
+		if not sweep.get("feast") is bool:
+			return false
 	if not _targets(hero.get("swings"),count) or not _targets(hero.get("passes"),count):
 		return false
 	var weapon := Weapons.get_weapon(equipped)
@@ -58,13 +68,17 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 	if not _pair(shot.get("start")) or not _pair(shot.get("vector")):
 		return false
 	match shot.get("kind"):
-		"wisp":
+		"wisp", "arrow":
+			if not shot.get("passed",false) is bool:
+				return false
 			return _whole(shot.get("owner"),0,count-1) and _range(shot.get("life"),0,5.0) and shot.get("reflected") is bool
-		"bomb", "lamp":
+		"bomb", "lamp", "trinity":
 			if not _whole(shot.get("target"),-1,count-1) or not _range(shot.get("age"),0,3.5):
 				return false
-			return _whole(shot.get("bounces"),0,1) and (shot.kind == "bomb") == (shot.target < 0)
+			return _whole(shot.get("bounces"),0,1) and (shot.kind == "trinity" or (shot.kind == "bomb") == (shot.target < 0))
 		"fan":
+			if not _whole(shot.get("rank",0),0,2) or not shot.get("affix","") is String or not Weapons.valid_roll(Weapons.FAN,int(shot.get("rank",0)),shot.get("affix","")):
+				return false
 			return (_range(shot.get("duration"),0.01,1.0) and _range(shot.get("age"),0,shot.duration)
 				and _whole(shot.get("stage"),1,3) and shot.get("returning") is bool and shot.get("forced") is bool
 				and shot.get("side") in [-1.0,1.0] and _targets(shot.get("hits"),count))
@@ -101,7 +115,7 @@ static func restore(record: Dictionary) -> Dictionary:
 	for ids: Array in [result.hero.swings,result.hero.passes]:
 		_restore_indices(ids)
 	for shot: Dictionary in result.shots:
-		for field: String in ["owner","target","stage","bounces"]:
+		for field: String in ["owner","target","stage","bounces","rank"]:
 			if shot.has(field):
 				shot[field] = int(shot[field])
 		if shot.has("hits"):

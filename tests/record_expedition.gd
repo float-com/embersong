@@ -36,7 +36,7 @@ func _launch() -> void:
 		return
 	SaveManager.configure_directory(temp)
 	app = Scene.instantiate() as App
-	app.fixed_seed = "7726"
+	_configure()
 	add_child(app)
 	await _route()
 	_drive(0)
@@ -48,6 +48,11 @@ func _launch() -> void:
 		DirAccess.remove_absolute(temp.path_join(file))
 	DirAccess.remove_absolute(temp)
 	get_tree().quit(1 if bad else 0)
+
+
+func _configure() -> void:
+	app.layout_version = App.Generator.LEGACY
+	app.fixed_seed = "7726"
 
 
 func _press(key: Key) -> void:

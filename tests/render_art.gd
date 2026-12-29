@@ -7,6 +7,8 @@ const Ui = preload("res://src/ui/ui_type.gd")
 const HeroPreview = preload("res://tests/hero_preview.gd")
 const NormalPreview = preload("res://tests/normal_preview.gd")
 const Armory = preload("res://src/art/armory_art.gd")
+const Charms = preload("res://src/art/relic_art.gd")
+const Relics = preload("res://src/core/relic_catalog.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 
 const ACTIONS: Array[StringName] = [
@@ -38,6 +40,14 @@ func _capture() -> void:
 	if path.is_empty():
 		path = OS.get_temp_dir().path_join("Embersong")
 	DirAccess.make_dir_recursive_absolute(path)
+	if "--boards" in OS.get_cmdline_user_args():
+		_layout.free()
+		quit(0 if await _bestiary_sheet(path) and await _relic_sheet(path) else 1)
+		return
+	if "--m3a-only" in OS.get_cmdline_user_args():
+		_layout.free()
+		quit(0 if await _night(path) else 1)
+		return
 	if "--m2-only" in OS.get_cmdline_user_args():
 		_layout.free()
 		quit(0 if await _expedition(path) else 1)
@@ -104,7 +114,91 @@ func _capture() -> void:
 			correct = await _combat_sheet(path, focus) and await _layer_sheet(path, focus)
 	if correct:
 		correct = await _expedition(path)
+	if correct:
+		correct = await _night(path)
 	quit(0 if written == OK and correct else 1)
+
+
+func _night(path: String) -> bool:
+	var script := load("res://tests/m3a_preview.gd") as Script
+	if script == null or not script.can_instantiate():
+		return false
+	var preview := script.new() as Node
+	root.add_child(preview)
+	var ok: bool = await preview.call(&"capture",path)
+	preview.queue_free()
+	await process_frame
+	return ok and await _bestiary_sheet(path) and await _relic_sheet(path)
+
+
+func _board_title(heading: String, note: String) -> void:
+	_box(Rect2(32,28,5,42),Color("#f26b55"))
+	_label(heading,Rect2(54,4,860,85),39,PAPER,HORIZONTAL_ALIGNMENT_LEFT)
+	_label(note,Rect2(900,9,856,78),23,MIST,HORIZONTAL_ALIGNMENT_RIGHT)
+
+
+func _bestiary_sheet(path: String) -> bool:
+	var stage := _new_board(Vector2i(1792,1254))
+	_board_title("无妄坡  ·  巡夜图鉴","六种常驻敌人     /     一种重甲精英     /     实机局部  1∶1")
+	var shots: Array[String] = ["guard","wisp","archer","bat","shield","mage","golem","behind","magnet"]
+	var names: Array[String] = ["巡夜阴兵","幽冥灯灵","荒冢骨弓","赤煞扑翼","缚魂盾卫","冥火咒师","赤面石魁","化蝶穿背","魂晶归身"]
+	var hints: Array[String] = [
+		"金色叹号亮起，等突进再开伞","三发追踪鬼火可以弹回去","最后 0.15 秒停锁，开伞回射",
+		"躲开斜扑，趁回身挑空","落枪震盾，或弹反盾击","蓝罩减伤一半，先切后排",
+		"闪过红砸，弹反金扫破韧","双蝶刃背刺必定暴击","靠近后加速吸取，连拾升调"
+	]
+	var lefts: Array[int] = [287,435,413,325,349,434,425,200,365]
+	var tops: Array[int] = [325,326,238,326,327,328,325,326,326]
+	var colors: Array[Color] = [
+		Color("#f0ad74"),Color("#87edcd"),Color("#ff8978"),
+		Color("#ff8b98"),Color("#91dafa"),Color("#c3afff"),
+		Color("#ff8669"),Color("#e9a1df"),Color("#ffca7b")
+	]
+	for i: int in shots.size():
+		var shot := Image.load_from_file(path.path_join("m3a-"+shots[i]+".png"))
+		if shot==null:
+			stage.queue_free()
+			return false
+		var corner := Vector2(32+i%3*582,96+i/3*384)
+		var source := Rect2i(lefts[i],tops[i],564,294)
+		_box(Rect2(corner-Vector2.ONE,Vector2(566,368)),Color(colors[i],0.51))
+		_blit(shot.get_region(source),corner)
+		_box(Rect2(corner+Vector2(0,294),Vector2(564,72)),Color("#1a2435"))
+		_box(Rect2(corner+Vector2(0,294),Vector2(4,72)),colors[i])
+		_label(names[i],Rect2(corner+Vector2(18,294),Vector2(173,72)),27,PAPER,HORIZONTAL_ALIGNMENT_LEFT)
+		_label(hints[i],Rect2(corner+Vector2(149,294),Vector2(399,72)),21,colors[i],HORIZONTAL_ALIGNMENT_RIGHT)
+	return await _save_board(stage,path.path_join("m3a-bestiary.png"))
+
+
+func _relic_sheet(path: String) -> bool:
+	var stage := _new_board(Vector2i(1792,1068))
+	_board_title("三生祠  ·  十八遗物","赤炎     /     幽冥     /     往生          每次从三系中择一")
+	var colors: Array[Color] = [Color("#ff916f"),Color("#81e5df"),Color("#ffcc7e")]
+	var captions: Array[String] = [
+		"半血时\n暴击伤害再加 45%","蝶舞期间\n每次击杀续时 1.6 秒","击退撞墙时\n追加伤害翻倍",
+		"化蝶留下火径\n持续灼烧 2.5 秒","蝶舞前 2 秒获得霸体\n攻速提高 20%","赤炎落枪的地裂\n与冲击波范围翻倍",
+		"血梅香上限\n提升至 5 层","两个战术副技能\n冷却缩短 30%","完美弹反时\n安神充能翻倍",
+		"带印敌人阵亡时爆破\n向近敌传染两层血梅香","完美弹反时\n放出三枚追魂鬼火","引爆符使目标承伤 +25%\n持续 3 秒",
+		"每次击杀\n回复 4% 最大生命","橙血保留 4.5 秒\n反击可吸回 90%","完美弹反时\n回复 6% 最大生命",
+		"每局一次免死，保留 1 血\n无敌 2 秒并击退近敌","初次进入战斗房\n获得一张挡伤纸人","安神秘法全程无敌\n横扫范围扩大 35%"
+	]
+	for school: int in 3:
+		var y: int = 96+school*321
+		var tint: Color = colors[school]
+		_box(Rect2(32,y,1728,1),Color(tint,0.55))
+		_label("0%d   /   %s" % [school+1,Relics.SCHOOLS[school]],Rect2(32,y+4,260,48),24,tint,HORIZONTAL_ALIGNMENT_LEFT)
+		_label(["压血与爆发","血梅与弹反","回复与保命"][school],Rect2(1444,y+4,314,48),19,MIST,HORIZONTAL_ALIGNMENT_RIGHT)
+		for index: int in 6:
+			var i: int = 6*school+index
+			var id: StringName = Relics.IDS[i]
+			var corner := Vector2(32+290*index,y+55)
+			_box(Rect2(corner,Vector2(278,242)),Color("#192337").lerp(tint,0.035))
+			_box(Rect2(corner,Vector2(278,3)),Color(tint,0.81 if index>=3 else 0.36))
+			var middle := corner+Vector2(139,66)
+			_sprite(Charms.icon(id),null,middle,3)
+			_label(Relics.NAMES[id],Rect2(corner+Vector2(0,115),Vector2(278,46)),26,tint)
+			_label(captions[i],Rect2(corner+Vector2(4,162),Vector2(270,65)),19,PAPER)
+	return await _save_board(stage,path.path_join("m3a-relics.png"))
 
 
 func _expedition(path: String) -> bool:

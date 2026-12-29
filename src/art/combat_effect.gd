@@ -4,7 +4,7 @@ extends Node2D
 
 const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
 const FlameArt = preload("res://src/art/flame_strike_art.gd")
-const SWEEP_DURATION: float = 0.57
+const SWEEP_DURATION: float = preload("res://src/core/combat_constants.gd").ULTIMATE_SWEEP_DURATION
 const STRIKE_FRAMES: int = 12
 const ARMORY: Array[StringName] = [&"dragon", &"butterfly", &"petal", &"harvest", &"execution"]
 const HOT: Color = Color(1.48, 1.14, 0.74)
@@ -193,10 +193,21 @@ static func prepare_arc_frame(style: StringName, reach: float, enhanced: bool, f
 	_texture(style,reach,enhanced,false,frame,STRIKE_FRAMES)
 
 
+static func _bounds(style: StringName, reach: float) -> Rect2i:
+	var rect: Rect2i = FlameArt.BOUNDS[style]
+	if style == &"dive" and reach > 70:
+		var half: int = ceili(reach * 1.44) + 20
+		return Rect2i(-half,rect.position.y,half*2,rect.size.y)
+	if style == &"spirit" and reach > 126:
+		var extra: int = ceili(reach - 126)
+		return Rect2i(rect.position.x-extra,rect.position.y,rect.size.x+extra,rect.size.y)
+	return rect
+
+
 static func _texture(style: StringName, reach: float, enhanced: bool, gilded: bool, frame: int, steps: int) -> ImageTexture:
 	var key: String = "%s_%.3f_%d_%d_%d" % [style, reach, int(enhanced), int(gilded), frame]
 	if not _painted.has(key):
-		var bounds: Rect2i = FlameArt.BOUNDS[style]
+		var bounds: Rect2i = _bounds(style,reach)
 		var painter := FlameArt.new(bounds.size, -Vector2(bounds.position))
 		painter.paint(style, float(frame) / steps, reach, enhanced, gilded)
 		_painted[key] = ImageTexture.create_from_image(painter.image)
@@ -213,7 +224,7 @@ func _painted_frame(p: float) -> ImageTexture:
 func _draw_fire(p: float) -> void:
 	if _anchored:
 		draw_set_transform(-_socket)
-	var bounds: Rect2i = FlameArt.BOUNDS[_style]
+	var bounds: Rect2i = _bounds(_style,_reach)
 	var brilliance: Color = Color(1.46, 1.15, 1.02) if _enhanced or _gilded else Color(1.20, 1.04, 1.0)
 	draw_texture(_painted_frame(p), Vector2(bounds.position), brilliance)
 	if _style == &"sweep" and _anchored and _age - _last_contact < 0.075:

@@ -16,13 +16,16 @@ const HitFlash := preload("res://assets/shaders/hit_flash.gdshader")
 const Armory := preload("res://src/art/armory_art.gd")
 const Tactics := preload("res://src/entities/player/tactics.gd")
 const FanVolley := preload("res://src/entities/projectiles/fan_volley.gd")
+const Relics := preload("res://src/core/relic_catalog.gd")
+const Spirit := preload("res://src/art/spirit_effect.gd")
 const Snapshot := preload("res://src/core/combat_snapshot.gd")
 
+signal fire_step(at: Vector2)
 signal swing_opened(origin: Vector2, direction: float, reach: float, height: float)
 
 const _COMBO_CHAIN_TIME: float = 0.34
 const _DIVE_SPEED: float = 478.0
-const _ULT_RADIUS: float = 126.0
+const _ULT_RADIUS: float = C.ULTIMATE_RADIUS
 const _ULT_HALF_ANGLE_COS: float = 0.36
 const _MOVEMENT_MASK: int = Layers.WORLD | Layers.ONE_WAY | Layers.ENEMY
 const _TIMER_EPSILON: float = 0.00002
@@ -57,6 +60,7 @@ var _air_jump_used: bool = false
 var _wall_lock_left: float = 0.0
 var _drop_left: float = 0.0
 var _dash_left: float = 0.0
+var _rebound_left: float = 0.0
 var _invulnerable_left: float = 0.0
 var _dash_vfx_left: float = 0.0
 var _parry_left: float = 0.0
@@ -150,6 +154,7 @@ func reset_training_state() -> void:
 	_wall_lock_left = 0.0
 	_drop_left = 0.0
 	_dash_left = 0.0
+	_rebound_left = 0.0
 	_invulnerable_left = 0.0
 	_dash_vfx_left = 0.0
 	_parry_left = 0.0
@@ -273,6 +278,9 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 	}
 	for key: String in Snapshot.TIMERS:
 		record[key] = get("_"+key)
+	if _ghost._ult_age >= 0.0:
+		record.sweep = {"origin": Snapshot.pack(_ghost._ult_origin), "age": _ghost._ult_age,
+			"side": _ghost._ult_direction, "feast": _ghost._ult_reach > _ULT_RADIUS}
 	for i: int in foes.size():
 		if _swing_hits.has(foes[i]):
 			record.swings.append(i)
@@ -305,9 +313,12 @@ func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 		elif _attack_fx and not _is_dive and _attack_frame < _attack.startup + _attack.active:
 			_emit_attack_fx()
 			_strike._age = maxf(0,_attack_frame - _attack.startup) / C.PHYSICS_HZ
-	if _cast_pose == &"ult_q" and _cast_left > 0.0:
-		_ghost.sweep(facing,_ULT_RADIUS)
-		_ghost._ult_age = _cast_duration - _cast_left
+	if record.has("sweep"):
+		var sweep: Dictionary = record.sweep
+		var reach: float = _ULT_RADIUS * (C.FEAST_REACH if sweep.feast else 1.0)
+		_ghost.sweep(sweep.side,reach,sweep.age,Snapshot.unpack(sweep.origin))
+	elif _cast_pose == &"ult_q" and _cast_left > 0.0:
+		_ghost.sweep(facing,_ultimate_reach(),minf(0.31,_cast_duration-_cast_left))
 	_tick_timers(0.0)
 	_update_visuals()
 
@@ -337,6 +348,8 @@ func begin_dash() -> bool:
 func begin_skill() -> bool:
 	if not _action_available() or not state.activate_skill():
 		return false
+	if state.armor_left > 0:
+		Spirit.new().play(get_parent(),combat_center(),&"frenzy")
 	_begin_cast(&"skill_e", 0.22)
 	CombatEffect.new().play(get_parent(), combat_center(), &"skill", facing, _outfit.particle_color)
 	SfxSynth.play(&"skill")
@@ -349,8 +362,11 @@ func begin_skill() -> bool:
 func begin_ultimate() -> bool:
 	if not _action_available() or state.energy < C.ULTIMATE_ENERGY:
 		return false
+	if state.relics.has(Relics.FEAST):
+		_invulnerable_left = maxf(_invulnerable_left,CombatEffect.SWEEP_DURATION)
+		Spirit.new().play(get_parent(),combat_center(),&"feast",facing,64)
 	_begin_cast(&"ult_q", 0.31)
-	_ghost.sweep(facing, _ULT_RADIUS)
+	_ghost.sweep(facing,_ultimate_reach())
 	GameEvents.combat_bubble.emit(global_position + Vector2(0.0, -46.0), "一路走好～")
 	var origin: Vector2 = combat_center()
 	var lower_hp: bool = state.is_low_hp()
@@ -361,11 +377,11 @@ func begin_ultimate() -> bool:
 		if target == null or not target.is_alive():
 			continue
 		var offset: Vector2 = target.combat_center() - origin
-		if offset.length_squared() > _ULT_RADIUS * _ULT_RADIUS:
+		if offset.length_squared() > _ultimate_reach() * _ultimate_reach():
 			continue
 		if offset.length_squared() > 324.0 and offset.normalized().x * facing < _ULT_HALF_ANGLE_COS:
 			continue
-		var actual: float = target.receive_player_hit(damage, Vector2(facing * 219.0, -85.0), false, self)
+		var actual: float = target.receive_player_hit(damage, Vector2(facing * 219.0, -85.0), false, self, &"normal",18,&"spell")
 		if actual > 0.0:
 			hits += 1
 	var healed: float = state.activate_ultimate(hits)
@@ -387,18 +403,29 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 		return false
 	if _invulnerable_left > 0.0:
 		return false
+	var paper: bool = state.paper_ready
+	var used: bool = state.coupon_used
 	var lost: float = state.receive_damage(amount)
+	if paper:
+		Spirit.new().play(get_parent(),combat_center(),&"paper")
+		SfxSynth.play(&"flutter")
+		_invulnerable_left = 0.3
+		return false
+	if not used and state.coupon_used:
+		_redeem_coupon()
+		return true
 	if lost <= 0.0:
 		return false
-	_clear_attack()
-	_cast_left = 0.0
-	_parry_left = 0.0
-	_hurt_left = 0.22
+	var direction: float = -1.0 if from_position.x >= global_position.x else 1.0
+	if state.armor_left <= 0.0 or state.hp <= 0.0:
+		_clear_attack()
+		_cast_left = 0.0
+		_parry_left = 0.0
+		_hurt_left = 0.22
+		velocity = Vector2(direction * 118.0, -125.0)
 	_invulnerable_left = 0.55
 	_flash_left = 0.18
 	_flash_color = Color("#fff6e8")
-	var direction: float = -1.0 if from_position.x >= global_position.x else 1.0
-	velocity = Vector2(direction * 118.0, -125.0)
 	CombatEffect.new().play(get_parent(), combat_center(), &"hurt", direction, Color("#e34450"))
 	_update_visuals()
 	GameEvents.damage_number.emit(combat_center(), lost, &"hurt")
@@ -409,10 +436,90 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 	return true
 
 
+func spread_blossom(origin: Vector2) -> void:
+	if not state.relics.has(Relics.PLAGUE):
+		return
+	const RADIUS: float = 68.0
+	Spirit.new().play(get_parent(),origin,&"plague",1,RADIUS)
+	var caught: Array[Enemy] = []
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var enemy := node as Enemy
+		if enemy and enemy.get_parent() == get_parent() and enemy.is_alive() and enemy.combat_center().distance_to(origin) <= RADIUS:
+			enemy.apply_blossom(self)
+			enemy.apply_blossom(self)
+			caught.append(enemy)
+	for target: Enemy in caught:
+		target.receive_player_hit(blossom_damage(13),Vector2.ZERO,false,self,&"blossom",6,&"spell")
+
+
+func _redeem_coupon() -> void:
+	_invulnerable_left = 2.0
+	_clear_attack()
+	_hurt_left = 0
+	velocity = Vector2.ZERO
+	GameEvents.combat_bubble.emit(global_position+Vector2(0,-47),"往生堂第二碑半价！")
+	GameEvents.shockwave_requested.emit(combat_center(),1.44)
+	Spirit.new().play(get_parent(),combat_center(),&"rescue",facing,275)
+	SfxSynth.play(&"ultimate")
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var enemy := node as Enemy
+		if enemy and enemy.is_alive() and enemy.get_parent() == get_parent():
+			var p: Vector2 = enemy.get_global_transform_with_canvas().origin
+			if get_viewport_rect().grow(32).has_point(p):
+				enemy.knock_away(1.0 if enemy.global_position.x>=global_position.x else -1.0)
+
+
+func _ultimate_reach() -> float:
+	return _ULT_RADIUS * (C.FEAST_REACH if state.relics.has(Relics.FEAST) else 1.0)
+
+
+func _dive_multiplier() -> float:
+	return 2.0 if _is_dive and state.relics.has(Relics.RIFT) else 1.0
+
+
+func _weapon_impact(enemy: Enemy, base: float, push: Vector2, critical: bool, poise: float, weight: StringName,
+		rank: int, affix: StringName, approach: float = 0) -> float:
+	var damage: float = state.weapon_hit(base,critical,enemy.kind == Enemy.SHIELD,rank,affix)
+	var applied: float = enemy.receive_player_hit(damage,push,critical,self,&"normal",poise,weight,affix,approach)
+	if applied > 0:
+		if state.mark_proc(affix) and enemy.is_alive():
+			enemy.apply_blossom(self)
+			Spirit.new().play(get_parent(),enemy.combat_center(),&"mark",facing,18)
+	elif weight == &"light" and enemy.block_left > 0 and approach == 0:
+		_rebound_left = 0.12
+		velocity.x = -facing * 84
+	return applied
+
+
+# Integrate in elapsed time so crossing a boundary within one physics tick
+# only accelerates the portion that belongs to wind-up or recovery.
+func _advance_frame(delta: float) -> void:
+	var step: float = delta*C.PHYSICS_HZ*state.attack_speed()
+	if state.weapon_mods[state.active_slot()] != Weapons.SWIFT:
+		_attack_frame += step
+		return
+	var first: float = _attack.startup
+	var last: float = first + _attack.active
+	var scaled: float = _attack_frame - 0.1*(minf(_attack_frame,first)+maxf(0,_attack_frame-last)) + step
+	if scaled < first*0.9:
+		_attack_frame = scaled/0.9
+	elif scaled < last-first*0.1:
+		_attack_frame = scaled + first*0.1
+	else:
+		_attack_frame = last+(scaled-last+first*0.1)/0.9
+
+
 func confirm_enemy_defeat() -> void:
 	var before: float = state.hp
 	var lifting: bool = state.curse == 1
 	state.on_kill()
+	if state.streak in [10,20,C.CHAIN_TARGET]:
+		SfxSynth.play(&"streak")
+		Spirit.new().play(get_parent(),combat_center(),&"frenzy",facing,43)
+	if state.relics.has(Relics.DANCE) and state.skill_active():
+		_butterfly_at(combat_center(),Vector2(-facing*63,-46),0.48,true)
+	if state.relics.has(Relics.LIFE):
+		Spirit.new().play(get_parent(),combat_center(),&"crystal")
 	if lifting:
 		GameEvents.combat_bubble.emit(global_position, "五魂归去，咒解啦！")
 		SfxSynth.play(&"loot")
@@ -425,12 +532,16 @@ func blossom_limit() -> int:
 
 
 func wall_bonus() -> float:
+	if state.relics.has(Relics.IMPACT):
+		Spirit.new().play(get_parent(),combat_center(),&"poise")
 	return state.wall_bonus()
 
 
 func credit_rally(amount: float) -> void:
 	var recovered: float = state.recover_rally(amount)
 	if recovered > 0.0:
+		if state.relics.has(Relics.RALLY):
+			Spirit.new().play(get_parent(),combat_center(),&"coin")
 		GameEvents.damage_number.emit(combat_center(), recovered, &"heal")
 
 
@@ -472,6 +583,7 @@ func _tick_timers(delta: float) -> void:
 	_jump_buffer_left = _down(_jump_buffer_left, delta)
 	_wall_lock_left = _down(_wall_lock_left, delta)
 	_drop_left = _down(_drop_left, delta)
+	_rebound_left = _down(_rebound_left,delta)
 	_invulnerable_left = _down(_invulnerable_left, delta)
 	_parry_left = _down(_parry_left, delta)
 	_hurt_left = _down(_hurt_left, delta)
@@ -522,8 +634,7 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 		return
 	_face_axis(direction.x)
 	if in_dungeon and InputRouter.consume(&"swap_weapons"):
-		state.weapon_slots.reverse()
-		state.drawn_slot = 0
+		state.swap_hands()
 		refresh_equipment()
 		SfxSynth.play(&"loot")
 	if _use_slot_input(1, &"parry", direction.y > 0.45):
@@ -604,6 +715,8 @@ func _tick_dash(start: Vector2, delta: float) -> void:
 	_dash_vfx_left = _down(_dash_vfx_left, delta)
 	if _dash_vfx_left <= 0.0:
 		_emit_afterimage()
+		if state.relics.has(Relics.TRAIL):
+			fire_step.emit(global_position)
 		_dash_vfx_left = 0.036
 	if not state.skill_active():
 		return
@@ -635,7 +748,7 @@ func _tick_attack(delta: float) -> void:
 		_attack_frame = float(_attack.startup)
 		_open_attack_hitbox()
 		return
-	_attack_frame += delta * float(C.PHYSICS_HZ) * Math.attack_speed(state.is_low_hp())
+	_advance_frame(delta)
 	var activation_frame: float = float(_attack.startup)
 	var recovery_frame: float = activation_frame + float(_attack.active)
 	var active: bool = _attack_frame + _FRAME_EPSILON >= activation_frame
@@ -655,10 +768,11 @@ func _open_attack_hitbox() -> void:
 	if not _attack_fx:
 		_emit_attack_fx()
 		_attack_fx = true
-		var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0)
+		var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0) * _dive_multiplier()
 		swing_opened.emit(combat_center(), facing, reach, _attack.height)
 		if _weapon.id == Weapons.FAN:
-			FanVolley.new().launch(self, combat_center(), facing, reach, _attack_stage, _attack_crit)
+			FanVolley.new().launch(self, combat_center(), facing, reach, _attack_stage, _attack_crit,
+				state.weapon_ranks[state.active_slot()],state.weapon_mods[state.active_slot()])
 	elif not _is_dive and is_instance_valid(_strike) and not _strike._anchored:
 		_strike.global_position = combat_center() - Vector2(0, 1)
 	if _weapon.id != Weapons.FAN:
@@ -669,7 +783,7 @@ func _hit_attack_targets() -> void:
 	var targets_hit: int = 0
 	var dive: bool = _is_dive
 	var any_critical: bool = false
-	var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0)
+	var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0) * _dive_multiplier()
 	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
 		var target := node as Enemy
 		if target == null or not target.is_alive() or _swing_hits.has(target):
@@ -691,11 +805,13 @@ func _hit_attack_targets() -> void:
 		context.remaining = target.health / target.maximum_hp
 		context.stunned = target.stun_left > 0.0
 		var critical: bool = Weapons.is_critical(_weapon.id, _attack_stage, context)
-		var damage: float = state.weapon_damage(_weapon.base_damage * _attack.multiplier, critical)
-		var actual: float = target.receive_player_hit(damage, push, critical, self, &"normal", _attack.poise_damage)
+		var weight: StringName = &"dive" if dive else (&"heavy" if _attack_stage >= _weapon.attack_count else &"light")
+		_swing_hits[target] = true
+		var slot: int = state.active_slot()
+		var actual: float = _weapon_impact(target,_weapon.base_damage*_attack.multiplier,push,critical,
+			_attack.poise_damage,weight,state.weapon_ranks[slot],state.weapon_mods[slot])
 		if actual > 0.0:
 			any_critical = any_critical or critical
-			_swing_hits[target] = true
 			credit_rally(actual)
 			var charge: float = 12.0 if _attack_stage >= _weapon.attack_count else 7.0
 			state.gain_energy(charge * 3.0 / _weapon.attack_count)
@@ -716,7 +832,8 @@ func _hit_attack_targets() -> void:
 			_flash_left = 0.085
 
 
-func fan_contact(enemy: Enemy, stage: int, forced: bool, returning: bool, close: bool, heading: float) -> void:
+func fan_contact(enemy: Enemy, stage: int, forced: bool, returning: bool, close: bool, heading: float,
+		rank: int = 0, affix: StringName = &"") -> void:
 	# The cast can outlive its recovery and a weapon swap.
 	var fan := Weapons.get_weapon(Weapons.FAN)
 	var strike: Frames.Attack = fan.attacks[stage - 1]
@@ -726,8 +843,8 @@ func fan_contact(enemy: Enemy, stage: int, forced: bool, returning: bool, close:
 	context.returning = returning
 	var critical: bool = Weapons.is_critical(Weapons.FAN, stage, context)
 	var push := strike.knockback * Vector2(heading * (-1.0 if returning else 1.0), 1.0)
-	var damage: float = state.weapon_damage(fan.base_damage * strike.multiplier, critical)
-	var dealt: float = enemy.receive_player_hit(damage, push, critical, self, &"normal", strike.poise_damage)
+	var dealt: float = _weapon_impact(enemy,fan.base_damage*strike.multiplier,push,critical,
+		strike.poise_damage,&"light",rank,affix,heading if returning else -heading)
 	if dealt > 0.0:
 		state.gain_energy(3.0)
 		credit_rally(dealt)
@@ -766,6 +883,12 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 	_parry_left = 0.0
 	var before: float = state.hp
 	state.perfect_parry()
+	if state.relics.has(Relics.TRINITY):
+		tactics.release_wisps(facing)
+	if state.relics.has(Relics.MIRROR):
+		Spirit.new().play(get_parent(),combat_center(),&"mirror",facing,54)
+	if state.relics.has(Relics.GUARD):
+		Spirit.new().play(get_parent(),combat_center(),&"crystal")
 	if state.hp > before:
 		GameEvents.damage_number.emit(combat_center(), state.hp - before, &"heal")
 	if is_instance_valid(source):
@@ -887,6 +1010,12 @@ func _update_visuals() -> void:
 	_visual_frame = frame
 	var encoded: bool = Pixel.apply_player_frame(_sprite, pose, frame, facing)
 	var tip := Armory.attach(_sprite, pose, frame, _weapon_sprites, _gear, state.drawn_weapon())
+	if _rebound_left > 0:
+		var recoil := Vector2(-facing*roundf(5*sin(_rebound_left/0.12*PI)),0)
+		for part: Sprite2D in _weapon_sprites + _gear:
+			if part.visible:
+				part.global_position += recoil
+		tip += recoil
 	var active_material: ShaderMaterial = _pal_material if encoded else _raw_material
 	_sprite.material = active_material
 	# Preserve facial features during the long parry freeze. Only taking damage
@@ -958,7 +1087,7 @@ func _emit_afterimage() -> void:
 
 
 func _emit_attack_fx() -> void:
-	var reach: float = Armory.arc_reach(_weapon,_attack.reach,state.skill_active())
+	var reach: float = Armory.arc_reach(_weapon,_attack.reach,state.skill_active()) * _dive_multiplier()
 	var origin: Vector2 = combat_center() - Vector2(0, 1)
 	var style: StringName = Armory.arc_style(_weapon,_attack_stage)
 	if _is_dive:
@@ -966,7 +1095,7 @@ func _emit_attack_fx() -> void:
 		var dive := Pixel.player_clip(&"dive_slam")
 		if dive != null and not dive.weapon_anchors.is_empty() and dive.sync_to_pose:
 			origin += dive.offset_at(dive.weapon_anchors, _attack_pose_frame(&"dive_slam"), facing)
-		GameEvents.shockwave_requested.emit(origin, 0.74)
+		GameEvents.shockwave_requested.emit(origin, 0.74 * _dive_multiplier())
 	var tint: Color = _outfit.palette[6] * (1.30 if state.skill_active() else 1.0)
 	if _weapon.id != Weapons.MAIN_ID:
 		tint = Armory.COLORS[_weapon.id] * (1.3 if state.skill_active() else 1.0)

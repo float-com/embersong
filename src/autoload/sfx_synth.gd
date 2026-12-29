@@ -1,5 +1,7 @@
 extends Node
 
+const PlayClock = preload("res://src/core/play_clock.gd")
+
 const RATE: int = 24_000
 const CUES: Array[StringName] = [
 	&"swing", &"light", &"heavy", &"critical", &"parry", &"dash", &"wall",
@@ -12,8 +14,13 @@ const DURATIONS: PackedFloat32Array = [
 const DUNGEON_CUES: Dictionary[StringName, float] = {
 	&"sting": 0.13, &"twin": 0.14, &"flutter": 0.26, &"reap": 0.41,
 	&"needle": 0.17, &"slice": 0.15, &"petal_hit": 0.20, &"cleave": 0.38,
-	&"bomb": 0.37, &"seal": 0.38, &"loot": 0.44, &"gate": 0.53
+	&"bomb": 0.37, &"seal": 0.38, &"loot": 0.44, &"gate": 0.53,
+	&"clang": 0.29, &"chime": 0.20, &"streak": 0.69, &"screech": 0.29,
+	&"draw_bow": 0.50, &"arrow": 0.22, &"rupture": 0.35, &"eruption": 0.58
 }
+var _coins: Array[AudioStreamPlayer] = []
+var _last_take: int = -1000000
+var _step: int = 0
 var _voices: Dictionary[StringName, AudioStreamPlayer] = {}
 
 
@@ -33,7 +40,22 @@ func _ready() -> void:
 			voice.stream = _synthesize(cue, duration, index)
 		add_child(voice)
 		_voices[cue] = voice
+	for i: int in 8:
+		var coin := AudioStreamPlayer.new()
+		coin.stream = _voices[&"chime"].stream
+		coin.volume_db = -11.0
+		coin.pitch_scale = 0.8 * pow(2.0,i/8.0)
+		add_child(coin)
+		_coins.append(coin)
 	GameEvents.achievement_unlocked.connect(_on_achievement)
+
+
+func pickup() -> void:
+	var now: int = PlayClock.usec()
+	_step = mini(7,_step + 1) if now - _last_take <= 360000 else 0
+	_last_take = now
+	if not _coins.is_empty():
+		_coins[_step].play()
 
 
 func play(cue: StringName) -> void:
@@ -84,6 +106,22 @@ func _synthesize(cue: StringName, duration: float, seed_offset: int) -> AudioStr
 
 func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> float:
 	match cue:
+		&"clang":
+			return _bell(t,870,0.107) + _bell(t,2063,0.092)*0.63 + noise*exp(-68.0*t)*0.78
+		&"chime":
+			return _bell(t,1170,0.080)*0.78 + _tone(t,2350,0.032)*0.19
+		&"streak":
+			return _bell(t,1457,0.26)*0.78 + _bell(t-0.042,2184,0.22)*0.46
+		&"screech":
+			return (sin(TAU*(1250*t-750*t*t)+sin(65*t)*3.2)*0.21 + noise*0.17) * pow(sin(PI*x),2)
+		&"draw_bow":
+			return (soft*0.42 + _tone(t,262+73*x,0.4)*0.18) * sin(PI*x)
+		&"arrow":
+			return _sweep(t,348,620,0.053)*0.38 + noise*exp(-17*t)*0.62
+		&"rupture":
+			return _sweep(t,62,296,0.108)*0.78 + noise*exp(-26*t)*0.84 + _bell(t,794,0.076)*0.34
+		&"eruption":
+			return _sweep(t,57,74,0.18)*0.67 + soft*exp(-8.0*t)*0.96 + noise*exp(-13*t)*0.38
 		&"sting":
 			return (soft * 0.74 + noise * 0.32 + sin(t * TAU * (580.0 - 320.0 * x)) * 0.09) * sin(PI * x)
 		&"twin":

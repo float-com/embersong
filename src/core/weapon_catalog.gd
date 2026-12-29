@@ -11,6 +11,38 @@ const SCYTHE: StringName = &"soul_scythe"
 const MAINS: Array[StringName] = [MAIN_ID, BANE, BLADES, FAN, SCYTHE]
 const SLOT_COUNT: int = 2
 
+const BLOSSOM: StringName = &"petal"
+const SUNDER: StringName = &"sunder"
+const CRUEL: StringName = &"cruel"
+const SWIFT: StringName = &"swift"
+const REAPER: StringName = &"reaper"
+const AFFIXES: Array[StringName] = [BLOSSOM, SUNDER, CRUEL, SWIFT, REAPER]
+const MOD_NAMES: Dictionary[StringName, String] = {
+	&"": "", BLOSSOM: "血梅延伸", SUNDER: "破盾", CRUEL: "暴伤", SWIFT: "疾锋", REAPER: "引魂"
+}
+const MOD_RULES: Dictionary[StringName, String] = {
+	&"": "", BLOSSOM: "命中有 25% 概率附血梅香", SUNDER: "对盾卫伤害与削韧 +50%",
+	CRUEL: "暴击伤害 +30%", SWIFT: "前后摇缩短 10%", REAPER: "击杀多得 2 魂币"
+}
+const QUALITY: Array[String] = ["", "+1 精炼", "+2 绝品"]
+const POWER: Array[float] = [1.0, 1.18, 1.35]
+
+
+static func valid_roll(id: StringName, rank: int, affix: StringName) -> bool:
+	if rank == 0:
+		return affix == &""
+	return rank in [1,2] and affix in AFFIXES and id in MAINS
+
+
+static func refine(base: float, rank: int, affix: StringName, critical: bool, vs_shield: bool) -> float:
+	var amount: float = base * POWER[rank]
+	if critical and affix == CRUEL:
+		amount *= 1.30
+	if vs_shield and affix == SUNDER:
+		amount *= 1.50
+	return amount
+
+
 # Resolved for each victim, not for the entire swing. A single cleave can
 # execute an injured enemy and still deal ordinary damage to its neighbour.
 class Contact extends RefCounted:

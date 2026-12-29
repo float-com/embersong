@@ -17,8 +17,8 @@ func _topology() -> void:
 	var passed: int = 0
 	for index: int in 100:
 		var value: int = (index - 50) * 104729 + 7726
-		gen.generate(value)
-		other.generate(value)
+		gen.generate(value, Gen.LEGACY)
+		other.generate(value, Gen.LEGACY)
 		var snapshot: String = JSON.stringify(gen.serialize())
 		lengths[gen.rooms.size()] = lengths.get(gen.rooms.size(),0) + 1
 		signatures[snapshot] = true
@@ -33,7 +33,7 @@ func _topology() -> void:
 			if room.kind == Gen.ALTAR:
 				ok = ok and room.offerings.size() == 3
 				for school: int in room.offerings.size():
-					ok = ok and Relics.IDS.find(room.offerings[school]) / 3 == school
+					ok = ok and Relics.LEGACY_IDS.find(room.offerings[school]) / 3 == school
 			for site: Gen.Site in room.sites:
 				if site.kind == &"poem":
 					lore.append(site.item)
@@ -52,17 +52,17 @@ func _topology() -> void:
 		if _check(ok, "seed %d layout, BFS, heights, optional branches, loot, lore and deterministic replay" % value):
 			passed += 1
 	_check(signatures.size() == 100 and lengths.size() == 3, "distinct seeds produce different maps of 10, 11 or 12 rooms")
-	print("Wuwang topology: %d/100 seeds, rooms %s" % [passed, str(lengths)])
+	print("M2 Wuwang topology: %d/100 seeds, rooms %s" % [passed, str(lengths)])
 	gen.rooms[gen.gate_id].gates.clear()
 	_check(not gen.valid_graph(), "disconnected exit rejected")
 	var bad: Gen.Room = gen.rooms[Gen.ENTRY]
 	bad.ledge(64, -800)
 	_check(not Gen.valid_jumps(bad), "unreachable ledge rejected")
-	gen.generate(7726)
+	gen.generate(7726, Gen.LEGACY)
 	gen.rooms[Gen.ENTRY].site(&"heal", 55, &"", 0, 37)
 	_check(not gen.valid(), "pickup without footing rejected")
 	var trip := Run.new()
-	trip.start(7726, {})
+	trip.start(7726, {}, Gen.LEGACY)
 	_check(Atlas.revealed(trip).size() == 2, "mist shows only the start and frontier")
 	var secret_host: String = trip.map.rooms[trip.map.secret_id].gates.keys()[0]
 	trip.current = secret_host
@@ -160,7 +160,7 @@ func _conditions() -> void:
 	s.activate_skill()
 	s.on_kill()
 	_check(is_equal_approx(s.skill_bonus,1.6) and s.hp == 38.5, "dance and life on kill")
-	_check(s.relics.size() == 9 and Relics.draw(RandomNumberGenerator.new(),s.relics).is_empty(), "no owned relic re-offered")
+	_check(s.relics.size() == 9 and Relics.draw(RandomNumberGenerator.new(),s.relics,true).is_empty(), "no owned relic re-offered")
 
 
 func _round_trip() -> void:
@@ -168,7 +168,7 @@ func _round_trip() -> void:
 	meta.meta_upgrades.flask_limit = 3
 	meta.meta_upgrades.starting_coins = 15
 	var trip := Run.new()
-	trip.start(-9223372036854775807,meta)
+	trip.start(-9223372036854775807,meta,Gen.LEGACY)
 	var s := trip.state
 	_check(s.coins == 15 and s.flasks_remaining == 3 and s.use_flask() == 0, "meta flask capacity and full health guard")
 	s.receive_damage(67)
