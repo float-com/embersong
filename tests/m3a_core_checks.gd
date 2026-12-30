@@ -40,7 +40,7 @@ func _maps() -> void:
 		for area: Gen.Room in gen.rooms.values():
 			total += area.spawns.size()
 			safe = safe and Gen.valid_dimensions(area) and Gen.valid_jumps(area)
-			no_overlap = no_overlap and area.bounds().end == Vector2i(area.width,288)
+			no_overlap = no_overlap and area.bounds().end == Vector2i(area.width, 288 + area.depth)
 			if area.width not in widths:
 				widths.append(area.width)
 			if area.height not in heights:

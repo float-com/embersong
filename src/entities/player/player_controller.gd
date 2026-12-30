@@ -17,6 +17,9 @@ const Armory := preload("res://src/art/armory_art.gd")
 const Tactics := preload("res://src/entities/player/tactics.gd")
 const FanVolley := preload("res://src/entities/projectiles/fan_volley.gd")
 const Relics := preload("res://src/core/relic_catalog.gd")
+const Synergy := preload("res://src/core/synergy_catalog.gd")
+const ClimbChain := preload("res://src/world/climb_chain.gd")
+const BreakableFloor := preload("res://src/world/breakable_floor.gd")
 const Spirit := preload("res://src/art/spirit_effect.gd")
 const Snapshot := preload("res://src/core/combat_snapshot.gd")
 
@@ -85,6 +88,14 @@ var _wall_sliding: bool = false
 var _gliding: bool = false
 var _flash_left: float = 0.0
 var _flash_color: Color = Color.WHITE
+var _chain: ClimbChain = null
+var _chain_cooldown: float = 0.0
+var _chain_step_cd: float = 0.0
+var _chain_regrab_lock: bool = false
+var _down_one_way_hold: float = 0.0
+var _chain_from_one_way_grace: float = 0.0
+var _step_cd: float = 0.0
+var _was_grounded: bool = true
 
 
 func _ready() -> void:
@@ -163,6 +174,14 @@ func reset_training_state() -> void:
 	_wall_sliding = false
 	_gliding = false
 	_flash_left = 0.0
+	_chain = null
+	_chain_cooldown = 0.0
+	_chain_step_cd = 0.0
+	_chain_regrab_lock = false
+	_down_one_way_hold = 0.0
+	_chain_from_one_way_grace = 0.0
+	_step_cd = 0.0
+	_was_grounded = true
 	_visual_action = &""
 	_dash_hits.clear()
 	_clear_attack()
@@ -221,9 +240,12 @@ func begin_parry() -> bool:
 	return true
 
 
+func _main_weapon_slot() -> int:
+	return state.active_slot()
+
+
 func begin_primary_attack(drop_command: bool = false) -> bool:
-	var main: int = 1 if state.weapon_slots[0] == Weapons.OFF_ID else 0
-	return use_weapon(main, drop_command)
+	return use_weapon(_main_weapon_slot(), drop_command)
 
 
 func use_weapon(slot: int, drop_command: bool = false) -> bool:
@@ -232,6 +254,7 @@ func use_weapon(slot: int, drop_command: bool = false) -> bool:
 	var id: StringName = state.weapon_slots[slot]
 	if id == Weapons.OFF_ID:
 		return begin_parry()
+	_detach_chain(true)
 	if _weapon.id != id:
 		_queued_stage = 1
 	_weapon = Weapons.get_weapon(id)
@@ -332,6 +355,7 @@ func _use_slot_input(slot: int, action: StringName, down: bool) -> bool:
 func begin_dash() -> bool:
 	if not _can_dash():
 		return false
+	_detach_chain(true)
 	_clear_attack()
 	_cast_left = 0.0
 	_dash_left = C.DASH_DURATION
@@ -370,7 +394,7 @@ func begin_ultimate() -> bool:
 	GameEvents.combat_bubble.emit(global_position + Vector2(0.0, -46.0), "一路走好～")
 	var origin: Vector2 = combat_center()
 	var lower_hp: bool = state.is_low_hp()
-	var damage: float = Math.ultimate_damage(C.ULTIMATE_BASE_DAMAGE, lower_hp)
+	var damage: float = Math.ultimate_damage(C.ULTIMATE_BASE_DAMAGE, lower_hp) * state.ultimate_scroll_scale()
 	var hits: int = 0
 	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
 		var target := node as Enemy
@@ -418,6 +442,7 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 		return false
 	var direction: float = -1.0 if from_position.x >= global_position.x else 1.0
 	if state.armor_left <= 0.0 or state.hp <= 0.0:
+		_detach_chain(true)
 		_clear_attack()
 		_cast_left = 0.0
 		_parry_left = 0.0
@@ -478,17 +503,77 @@ func _dive_multiplier() -> float:
 
 
 func _weapon_impact(enemy: Enemy, base: float, push: Vector2, critical: bool, poise: float, weight: StringName,
-		rank: int, affix: StringName, approach: float = 0) -> float:
-	var damage: float = state.weapon_hit(base,critical,enemy.kind == Enemy.SHIELD,rank,affix)
+		rank: int, affix: StringName, approach: float = 0, weapon_id: StringName = &"", synergies: Array[StringName] = [],
+		behind_override: int = -1, allow_wisp: bool = false) -> float:
+	var active_id: StringName = weapon_id if not weapon_id.is_empty() else _weapon.id
+	var behind: bool = (behind_override > 0) if behind_override >= 0 else ((enemy.combat_center().x - combat_center().x) * enemy.facing > 0.0)
+	var damage: float = state.weapon_hit(
+		base, critical, enemy.kind == Enemy.SHIELD, rank, affix, active_id, synergies,
+		enemy.status.oiled(), enemy.status.burning(), enemy.blossom.stacks > 0,
+		enemy.status.frosted(), enemy.stun_left > 0.0, behind
+	)
 	var applied: float = enemy.receive_player_hit(damage,push,critical,self,&"normal",poise,weight,affix,approach)
 	if applied > 0:
 		if state.mark_proc(affix) and enemy.is_alive():
 			enemy.apply_blossom(self)
 			Spirit.new().play(get_parent(),enemy.combat_center(),&"mark",facing,18)
+		_apply_synergy_triggers(enemy, synergies, weight, allow_wisp)
 	elif weight == &"light" and enemy.block_left > 0 and approach == 0:
 		_rebound_left = 0.12
 		velocity.x = -facing * 84
 	return applied
+
+
+func apply_parry_synergies(enemy: Enemy, synergies: Array[StringName]) -> void:
+	if is_instance_valid(enemy) and not synergies.is_empty():
+		_apply_synergy_triggers(enemy, synergies, &"heavy", true)
+
+
+func _apply_synergy_triggers(enemy: Enemy, synergies: Array[StringName], weight: StringName, allow_wisp: bool = false) -> void:
+	for syn: StringName in synergies:
+		match syn:
+			Synergy.COAT_OIL:
+				if enemy.is_alive():
+					enemy.apply_oil(self)
+			Synergy.INFLICT_BURN:
+				if enemy.is_alive():
+					enemy.apply_burn(self)
+			Synergy.INFLICT_FROST:
+				if enemy.is_alive():
+					enemy.apply_frost(self)
+			Synergy.SPREAD_WISP:
+				if allow_wisp or weight == &"heavy" or weight == &"dive" or not enemy.is_alive():
+					tactics.release_synergy_wisp(enemy.combat_center(), facing)
+
+
+func crimson_scroll_scale() -> float:
+	return state.scroll_scale_for(Synergy.CRIMSON)
+
+
+func gadget_scroll_scale(gadget_id: StringName) -> float:
+	return state.gadget_scroll_scale(gadget_id)
+
+
+func _broken_slabs() -> Array[int]:
+	var parent: Node = get_parent()
+	if in_dungeon and parent != null and "run" in parent and parent.run != null:
+		return parent.run.visit().broken_slabs
+	return []
+
+
+func on_chain() -> bool:
+	return is_instance_valid(_chain)
+
+
+func _detach_chain(lock_regrab: bool = false) -> void:
+	if is_instance_valid(_chain):
+		_chain = null
+		_chain_cooldown = 0.20
+		_chain_from_one_way_grace = 0.0
+		if lock_regrab:
+			_chain_regrab_lock = true
+		if _drop_left <= 0.0:
+			collision_mask |= Layers.ONE_WAY
 
 
 # Integrate in elapsed time so crossing a boundary within one physics tick
@@ -546,7 +631,7 @@ func credit_rally(amount: float) -> void:
 
 
 func blossom_damage(base: float) -> float:
-	return Math.fire_damage(base, state.skill_active(), state.is_low_hp())
+	return Math.fire_damage(base, state.skill_active(), state.is_low_hp()) * state.scroll_scale_for(Synergy.CRIMSON)
 
 
 func _physics_process(delta: float) -> void:
@@ -556,26 +641,119 @@ func _physics_process(delta: float) -> void:
 	state.tick(delta)
 	_tick_timers(delta)
 	var direction: Vector2 = InputRouter.axis()
+	if absf(direction.y) < 0.25:
+		_chain_regrab_lock = false
 	var was_on_floor: bool = is_on_floor()
 	var wall_normal: float = _solid_wall_normal()
 	if was_on_floor:
 		_coyote_left = C.COYOTE_TIME
 		_air_jump_used = false
+	if was_on_floor and _on_one_way_platform() and direction.y > 0.45 and not is_instance_valid(_chain):
+		_down_one_way_hold += delta
+	else:
+		_down_one_way_hold = 0.0
 	if state.hp > 0.0:
 		if in_dungeon:
 			_sample_tactics(delta)
 		_sample_input(direction, was_on_floor, wall_normal)
+		_try_grab_chain(direction, was_on_floor)
 	var before_move: Vector2 = global_position
-	if _dash_left > 0.0:
+	if is_instance_valid(_chain):
+		collision_mask &= ~Layers.ONE_WAY
+		_tick_chain(direction, delta)
+	elif _dash_left > 0.0:
 		velocity = Vector2(facing * C.DASH_SPEED * minf(1.0, _dash_left / delta), 0)
 	else:
 		_apply_control(direction, was_on_floor, wall_normal, delta)
 	move_and_slide()
+	if is_instance_valid(_chain):
+		if (direction.y > 0.05 and is_on_floor()) or (direction.y > 0.25 and global_position.y >= _chain.bottom_y):
+			_detach_chain(true)
+	_nudge_nearby_chains()
+	_tick_footsteps(was_on_floor, delta)
 	if _dash_left > 0.0:
 		_tick_dash(before_move, delta)
 	if _attack != null:
 		_tick_attack(delta)
+	_was_grounded = is_on_floor()
 	_update_visuals()
+
+
+func _try_grab_chain(direction: Vector2, grounded: bool) -> void:
+	if is_instance_valid(_chain) or _chain_cooldown > 0.0 or _chain_regrab_lock or _drop_left > 0.0 or _dash_left > 0.0 or _hurt_left > 0.0 or _attack != null:
+		return
+	if absf(direction.y) <= 0.45:
+		return
+	if grounded and direction.y > 0.45:
+		if not _on_one_way_platform():
+			return
+		# Hold-Down-then-Jump on a one-way ledge drops through rather than grabbing the chain.
+		if InputRouter.pressed(&"jump") or _jump_buffer_left > 0.0 or _down_one_way_hold < 0.16:
+			return
+	var broken: Array[int] = _broken_slabs()
+	for node: Node in get_tree().get_nodes_in_group(&"climb_chains"):
+		var chain := node as ClimbChain
+		if chain != null and chain.can_grab(global_position, broken):
+			_chain = chain
+			_chain_from_one_way_grace = 0.25 if (grounded and direction.y > 0.45 and _on_one_way_platform()) else 0.0
+			collision_mask &= ~Layers.ONE_WAY
+			_air_jump_used = false
+			_coyote_left = C.COYOTE_TIME
+			velocity = Vector2.ZERO
+			_chain.impulse(facing * 32.0)
+			SfxSynth.play(&"chain")
+			return
+
+
+func _tick_chain(direction: Vector2, delta: float) -> void:
+	if not is_instance_valid(_chain):
+		return
+	_coyote_left = C.COYOTE_TIME
+	_air_jump_used = false
+	global_position.x = move_toward(global_position.x, _chain.global_position.x, 220.0 * delta)
+	velocity = Vector2(0.0, direction.y * 136.0)
+	if absf(direction.y) > 0.25:
+		_chain_step_cd -= delta
+		if _chain_step_cd <= 0.0:
+			_chain_step_cd = 0.24
+			_chain.impulse(facing * 14.0)
+			SfxSynth.play(&"chain")
+	# Climbing past the upper anchor vaults Hu Tao onto the terrace cleanly.
+	if direction.y < -0.45 and global_position.y <= _chain.top_y + 12.0:
+		_detach_chain(true)
+		velocity = Vector2(direction.x * C.MOVE_SPEED * 0.65, -210.0)
+		return
+	if direction.y > 0.25 and global_position.y >= _chain.bottom_y:
+		_detach_chain(true)
+		return
+	global_position.y = maxf(global_position.y, _chain.top_y + 8.0)
+
+
+func _nudge_nearby_chains() -> void:
+	if is_instance_valid(_chain) or absf(velocity.x) < 40.0:
+		return
+	var broken: Array[int] = _broken_slabs()
+	for node: Node in get_tree().get_nodes_in_group(&"climb_chains"):
+		var chain := node as ClimbChain
+		if chain != null and chain.can_grab(global_position, broken):
+			chain.impulse(velocity.x * 0.045)
+
+
+func _tick_footsteps(was_on_floor: bool, delta: float) -> void:
+	if not in_dungeon:
+		return
+	var on_floor_now: bool = is_on_floor()
+	var cue: StringName = &"step_wood" if _on_one_way_platform() else &"step_stone"
+	if not was_on_floor and on_floor_now and not _is_dive and _hurt_left <= 0.0:
+		SfxSynth.play(cue)
+		_step_cd = 0.22
+	elif on_floor_now and absf(velocity.x) > 55.0 and _dash_left <= 0.0 and _attack == null:
+		_step_cd -= delta
+		if _step_cd <= 0.0:
+			_step_cd = 0.24
+			SfxSynth.play(cue)
+	else:
+		_step_cd = minf(_step_cd, 0.08)
 
 
 func _tick_timers(delta: float) -> void:
@@ -590,10 +768,12 @@ func _tick_timers(delta: float) -> void:
 	_cast_left = _down(_cast_left, delta)
 	_combo_left = _down(_combo_left, delta)
 	_flash_left = _down(_flash_left, delta)
+	_chain_cooldown = _down(_chain_cooldown, delta)
+	_chain_from_one_way_grace = _down(_chain_from_one_way_grace, delta)
 	if _attack == null and _combo_left <= 0.0:
 		_queued_stage = 1
 	collision_mask = _MOVEMENT_MASK
-	if _drop_left > 0.0:
+	if _drop_left > 0.0 or is_instance_valid(_chain):
 		collision_mask &= ~Layers.ONE_WAY
 	var dive_before_recovery: bool = (
 		_is_dive and _attack != null
@@ -625,6 +805,12 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 		velocity.y *= C.JUMP_CUT
 		_jump_cut_available = false
 	if _jump_buffer_left > 0.0 and _dash_left <= 0.0 and _hurt_left <= 0.0 and not _is_dive:
+		if not grounded and not is_instance_valid(_chain) and direction.y > 0.45 and _action_available():
+			_face_axis(direction.x)
+			if use_weapon(_main_weapon_slot(), true):
+				_jump_buffer_left = 0.0
+				_jump_cut_available = false
+				return
 		_try_jump(direction, grounded, wall_normal)
 	if _can_dash() and InputRouter.consume(&"dash"):
 		_face_axis(direction.x)
@@ -648,8 +834,25 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 
 
 func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
+	if is_instance_valid(_chain):
+		if _chain_from_one_way_grace > 0.0 and direction.y > 0.45 and absf(direction.x) <= 0.2:
+			_detach_chain(true)
+			_drop_left = C.DROP_TIME
+			collision_mask &= ~Layers.ONE_WAY
+			_coyote_left = 0.0
+			velocity.y = 46.0
+			_jump_buffer_left = 0.0
+			_jump_cut_available = false
+			return
+		_detach_chain(true)
+		velocity = Vector2(direction.x * C.MOVE_SPEED, C.JUMP_VELOCITY)
+		_coyote_left = 0.0
+		_jump_buffer_left = 0.0
+		_jump_cut_available = true
+		return
 	if grounded and direction.y > 0.45 and _on_one_way_platform():
 		_drop_left = C.DROP_TIME
+		_chain_regrab_lock = true
 		collision_mask &= ~Layers.ONE_WAY
 		_coyote_left = 0.0
 		velocity.y = 46.0
@@ -741,8 +944,12 @@ func _tick_dash(start: Vector2, delta: float) -> void:
 
 func _tick_attack(delta: float) -> void:
 	if _dive_travel and not is_on_floor():
+		if _try_shatter_slab():
+			return
 		return
 	if _dive_travel:
+		if _try_shatter_slab():
+			return
 		_dive_travel = false
 		_stop_meteor()
 		_attack_frame = float(_attack.startup)
@@ -764,18 +971,31 @@ func _tick_attack(delta: float) -> void:
 		_finish_attack()
 
 
+func _try_shatter_slab() -> bool:
+	for node: Node in get_tree().get_nodes_in_group(&"breakable_floors"):
+		var slab := node as BreakableFloor
+		if slab != null and slab.covers_slam(global_position):
+			if slab.shatter(self):
+				_drop_left = maxf(_drop_left, 0.22)
+				collision_mask &= ~Layers.ONE_WAY
+				global_position.y += 12.0
+				velocity.y = 220.0
+				return true
+	return false
+
+
 func _open_attack_hitbox() -> void:
 	if not _attack_fx:
 		_emit_attack_fx()
 		_attack_fx = true
 		var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0) * _dive_multiplier()
 		swing_opened.emit(combat_center(), facing, reach, _attack.height)
-		if _weapon.id == Weapons.FAN:
+		if _weapon.id == Weapons.FAN and not _is_dive:
 			FanVolley.new().launch(self, combat_center(), facing, reach, _attack_stage, _attack_crit,
 				state.weapon_ranks[state.active_slot()],state.weapon_mods[state.active_slot()])
 	elif not _is_dive and is_instance_valid(_strike) and not _strike._anchored:
 		_strike.global_position = combat_center() - Vector2(0, 1)
-	if _weapon.id != Weapons.FAN:
+	if _weapon.id != Weapons.FAN or _is_dive:
 		_hit_attack_targets()
 
 
@@ -809,7 +1029,7 @@ func _hit_attack_targets() -> void:
 		_swing_hits[target] = true
 		var slot: int = state.active_slot()
 		var actual: float = _weapon_impact(target,_weapon.base_damage*_attack.multiplier,push,critical,
-			_attack.poise_damage,weight,state.weapon_ranks[slot],state.weapon_mods[slot])
+			_attack.poise_damage,weight,state.weapon_ranks[slot],state.weapon_mods[slot],0.0,_weapon.id,state.weapon_synergy_list(slot))
 		if actual > 0.0:
 			any_critical = any_critical or critical
 			credit_rally(actual)
@@ -843,8 +1063,12 @@ func fan_contact(enemy: Enemy, stage: int, forced: bool, returning: bool, close:
 	context.returning = returning
 	var critical: bool = Weapons.is_critical(Weapons.FAN, stage, context)
 	var push := strike.knockback * Vector2(heading * (-1.0 if returning else 1.0), 1.0)
+	var fan_slot: int = state.weapon_slots.find(Weapons.FAN)
+	var fan_syns: Array[StringName] = state.weapon_synergy_list(fan_slot) if fan_slot >= 0 else ([] as Array[StringName])
+	var travel_dir: float = -heading if returning else heading
+	var behind_flag: int = 1 if travel_dir * enemy.facing > 0.0 else 0
 	var dealt: float = _weapon_impact(enemy,fan.base_damage*strike.multiplier,push,critical,
-		strike.poise_damage,&"light",rank,affix,heading if returning else -heading)
+		strike.poise_damage,&"light",rank,affix,heading if returning else -heading,Weapons.FAN,fan_syns,behind_flag,stage >= fan.attack_count)
 	if dealt > 0.0:
 		state.gain_energy(3.0)
 		credit_rally(dealt)
@@ -896,6 +1120,9 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 			source.call(&"parry_reflect", self, C.PARRY_REFLECT_MULTIPLIER)
 		elif source.has_method(&"parry_stun"):
 			source.call(&"parry_stun", C.PARRY_STUN)
+			var off_slot: int = state.weapon_slots.find(Weapons.OFF_ID)
+			if off_slot >= 0 and source is Enemy:
+				_apply_synergy_triggers(source as Enemy, state.weapon_synergy_list(off_slot), &"heavy")
 	var direction: Vector2 = combat_center().direction_to(from_position)
 	if direction.is_zero_approx():
 		direction = Vector2(facing, 0)
@@ -983,6 +1210,9 @@ func _update_visuals() -> void:
 	elif _attack != null:
 		pose = &"dive_slam" if _is_dive else _weapon.pose(_attack_stage)
 		frame = _attack_pose_frame(pose)
+	elif is_instance_valid(_chain):
+		pose = &"wall_slide"
+		frame = floori(_clock * (8.0 if absf(velocity.y) > 8.0 else 2.0))
 	elif not is_on_floor():
 		frame = floori(_clock * 8.0)
 		if _wall_sliding:
@@ -1089,7 +1319,7 @@ func _emit_afterimage() -> void:
 func _emit_attack_fx() -> void:
 	var reach: float = Armory.arc_reach(_weapon,_attack.reach,state.skill_active()) * _dive_multiplier()
 	var origin: Vector2 = combat_center() - Vector2(0, 1)
-	var style: StringName = Armory.arc_style(_weapon,_attack_stage)
+	var style: StringName = &"dive" if _is_dive else Armory.arc_style(_weapon,_attack_stage)
 	if _is_dive:
 		origin = global_position
 		var dive := Pixel.player_clip(&"dive_slam")

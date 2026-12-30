@@ -14,6 +14,7 @@ const Dungeon := preload("res://src/core/dungeon_generator.gd")
 const Bestiary := preload("res://src/art/night_bestiary.gd")
 const Spirit := preload("res://src/art/spirit_effect.gd")
 const Weapons := preload("res://src/core/weapon_catalog.gd")
+const Synergy := preload("res://src/core/synergy_catalog.gd")
 const ARCHER: int = Dungeon.ARCHER
 const BAT: int = Dungeon.BAT
 const SHIELD: int = Dungeon.SHIELD
@@ -52,6 +53,7 @@ var _reaper_push: bool = false
 var maximum_hp: float = 320.0
 var health: float = 320.0
 var blossom: Math.Blossom = Math.Blossom.new()
+var status: Math.StatusState = Math.StatusState.new()
 var combo_hits: int = 0
 var last_damage: float = 0.0
 var stun_left: float = 0.0
@@ -67,6 +69,7 @@ var _combo_left: float = 0.0
 var _recent_damage: Array[Vector2] = []
 var _last_owner: Node2D
 var _blossom_owner: Node2D
+var _status_owner: Node2D
 var _attack_cooldown: float = 0.0
 var _windup_left: float = 0.0
 var _lunge_left: float = 0.0
@@ -174,6 +177,7 @@ func reset_training_state() -> void:
 	smash = true
 	_turn_delay = 0.0
 	blossom = Math.Blossom.new()
+	status = Math.StatusState.new()
 	combo_hits = 0
 	last_damage = 0.0
 	stun_left = 0.0
@@ -183,6 +187,7 @@ func reset_training_state() -> void:
 	_recent_damage.clear()
 	_last_owner = null
 	_blossom_owner = null
+	_status_owner = null
 	_attack_cooldown = 0.90 + (fposmod(spawn_position.x*0.013,0.64) if kind == BAT else 0.0)
 	_windup_left = 0.0
 	_lunge_left = 0.0
@@ -257,6 +262,22 @@ func receive_player_hit(
 			GameEvents.combat_bubble.emit(combat_center(), "破绽！")
 		else:
 			knockback = Vector2.ZERO
+	# Frost Shatter: heavy, dive or wall impacts shatter frosted enemies for +35% burst.
+	var shattered_frost: bool = false
+	if status.frosted() and (weight == &"heavy" or weight == &"dive" or damage_kind == &"wall"):
+		if status.consume_shatter() > 1.0:
+			amount *= Synergy.SHATTER_BONUS
+			critical = true
+			shattered_frost = true
+			Spirit.new().play(get_parent(), combat_center(), &"shatter", facing, 38.0)
+			GameEvents.combat_bubble.emit(combat_center() + Vector2(0.0, -28.0), "碎冰！")
+			SfxSynth.play(&"frost_shatter")
+	# Oil + Fire/Pyro Ignite: triggers explosive splash + Burning.
+	var is_fire_hit: bool = (
+		damage_kind == &"blossom" or damage_kind == &"burn"
+		or (is_instance_valid(owner) and owner.get("state") != null and owner.state.skill_active() and damage_kind == &"normal")
+	)
+	var should_ignite: bool = status.oiled() and is_fire_hit
 	if not knockback.is_zero_approx():
 		velocity = knockback
 		_knockback_left = 0.30
@@ -268,10 +289,68 @@ func receive_player_hit(
 		_lunge_left = 0.0
 		_attack_cooldown = maxf(0.35, _attack_cooldown)
 	var applied: float = _record_damage(amount, owner, damage_kind, critical, affix == Weapons.REAPER)
+	if should_ignite and is_alive():
+		_trigger_ignite(owner)
 	if kind == DUMMY and (damage_kind == &"normal" or damage_kind == &"critical" or damage_kind == &"parry"):
 		combo_hits += 1
 		_combo_left = _COMBO_WINDOW
+	if shattered_frost:
+		_flash_material.set_shader_parameter("flash_color", Color("#8ff6ff"))
 	return applied
+
+
+func apply_oil(owner: Node2D) -> void:
+	if is_alive():
+		status.apply_oil()
+		_status_owner = owner
+		queue_redraw()
+
+
+func apply_frost(owner: Node2D) -> void:
+	if is_alive():
+		status.apply_frost()
+		_status_owner = owner
+		_update_visuals()
+
+
+func apply_burn(owner: Node2D) -> bool:
+	if not is_alive():
+		return false
+	_status_owner = owner
+	if status.oiled():
+		_trigger_ignite(owner)
+		return true
+	status.apply_burn()
+	queue_redraw()
+	return false
+
+
+func _trigger_ignite(owner: Node2D) -> void:
+	if not status.try_ignite():
+		return
+	_status_owner = owner
+	var origin: Vector2 = combat_center()
+	var scale: float = 1.0
+	if is_instance_valid(owner) and owner.has_method(&"crimson_scroll_scale"):
+		scale = float(owner.call(&"crimson_scroll_scale"))
+	var burst: float = Synergy.IGNITE_BURST_DAMAGE * scale
+	CombatEffect.new().play(get_parent(), origin, &"dive", 1.0, Color("#ff682b"), Synergy.IGNITE_RADIUS)
+	GameEvents.combat_bubble.emit(origin + Vector2(0.0, -28.0), "爆燃！")
+	SfxSynth.play(&"oil_ignite")
+	var victims: Array[Node2D] = []
+	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
+		var foe := node as Node2D
+		if foe != null and foe.get_parent() == get_parent() and bool(foe.call(&"is_alive")):
+			if Vector2(foe.call(&"combat_center")).distance_to(origin) <= Synergy.IGNITE_RADIUS:
+				# Clear oil on splash targets first so chained ignites stay bounded.
+				var st: Math.StatusState = foe.get("status") as Math.StatusState
+				if st != null:
+					st.oil_left = 0.0
+					st.apply_burn()
+				victims.append(foe)
+	for victim: Node2D in victims:
+		if bool(victim.call(&"is_alive")):
+			victim.call(&"_record_damage", burst, owner, &"burn", true, false, false)
 
 
 func knock_away(direction: float) -> void:
@@ -349,7 +428,17 @@ func _physics_process(delta: float) -> void:
 		_record_damage(tick_damage, _blossom_owner, &"blossom", false, false, marked)
 		if not is_alive():
 			return
+	var burn_damage: float = status.tick(delta)
+	if burn_damage > 0.0:
+		var b_scale: float = 1.0
+		if is_instance_valid(_status_owner) and _status_owner.has_method(&"crimson_scroll_scale"):
+			b_scale = float(_status_owner.call(&"crimson_scroll_scale"))
+		_record_damage(burn_damage * b_scale, _status_owner, &"burn", false, false, false)
+		if not is_alive():
+			return
 
+	var pace: float = status.speed_scale()
+	var ai_delta: float = delta * pace
 	if _knockback_left > 0.0:
 		velocity.x = move_toward(velocity.x, 0.0, 118.0 * delta)
 	elif stun_left > 0.0:
@@ -360,16 +449,20 @@ func _physics_process(delta: float) -> void:
 			DUMMY:
 				velocity.x = move_toward(velocity.x, 0.0, 620.0 * delta)
 			GUARD:
-				_tick_guard(delta, _get_player())
+				_tick_guard(ai_delta, _get_player())
 			LANTERN:
-				_tick_lantern(delta, _get_player())
+				_tick_lantern(ai_delta, _get_player())
 			GOLEM:
-				_tick_golem(delta, _get_player())
+				_tick_golem(ai_delta, _get_player())
 
-			ARCHER: _tick_archer(delta,_get_player())
-			BAT: _tick_bat(delta,_get_player())
-			SHIELD: _tick_shield(delta,_get_player())
-			MAGE: _tick_mage(delta,_get_player())
+			ARCHER: _tick_archer(ai_delta,_get_player())
+			BAT: _tick_bat(ai_delta,_get_player())
+			SHIELD: _tick_shield(ai_delta,_get_player())
+			MAGE: _tick_mage(ai_delta,_get_player())
+		if pace < 0.99:
+			velocity.x *= pace
+			if kind in [LANTERN, BAT]:
+				velocity.y *= pace
 
 	if kind not in [LANTERN,BAT]:
 		velocity.y = minf(C.MAX_FALL_SPEED, velocity.y + C.DOWN_GRAVITY * delta)
@@ -657,6 +750,10 @@ func _try_wall_slam(speed: float) -> void:
 		return
 	_wall_ready = false
 	parry_stun(C.WALL_SLAM_STUN)
+	if status.frosted() and status.consume_shatter() > 1.0:
+		bonus *= Synergy.SHATTER_BONUS
+		Spirit.new().play(get_parent(), combat_center(), &"shatter", facing, 38.0)
+		SfxSynth.play(&"frost_shatter")
 	_record_damage(bonus, _last_owner, &"wall", true, _reaper_push)
 	SfxSynth.play(&"wall")
 	HitstopManager.impact(&"heavy", Vector2(signf(speed), 0), combat_center())
@@ -739,6 +836,7 @@ func _update_visuals() -> void:
 	_deform()
 	_sprite.show_behind_parent = warded() or exposed_left > 0.0
 	_sprite.flip_h = facing < 0.0
+	_sprite.modulate = Color("#9ceaff") if status.frosted() else (Color("#c5b3e8") if status.oiled() else Color.WHITE)
 	_flash_material.set_shader_parameter("hit_flash", clampf(_flash_left * 4.8, 0.0, 0.63))
 	_mark_sprite.visible = blossom.stacks > 0
 	_mark_sprite.position = Vector2(-12, _body_center_height() - 19 + 2 * sin(_clock * 5.0))
@@ -770,6 +868,26 @@ func _draw_threat() -> void:
 			var y: int = i*4
 			draw_line(p+Vector2(-3,y-3),p+Vector2(0,y),Spirit.GOLD)
 			draw_line(p+Vector2(3,y-3),p+Vector2(0,y),Spirit.GOLD)
+	# M3.5 Status Synergy Visuals: Oil drips, Burning flames, Frost crystals
+	if status.oiled():
+		for i: int in 4:
+			var drip: float = fposmod(_clock * 16.0 + float(i) * 5.3, 18.0)
+			var ox: float = -7.0 + float(i) * 5.0
+			draw_rect(Rect2(Vector2(ox, center.y - 6.0 + drip).round(), Vector2(2, 3)), Color("#2b184a", 0.92))
+			draw_rect(Rect2(Vector2(ox, center.y - 6.0 + drip).round(), Vector2(1, 1)), Color("#8962c9", 0.9))
+	if status.burning():
+		for i: int in 4:
+			var phase: float = _clock * 11.0 + float(i) * 1.7
+			var fx: float = -6.0 + float(i) * 4.0 + sin(phase) * 1.5
+			var fy: float = center.y - 4.0 - fposmod(phase * 1.8, 12.0)
+			draw_rect(Rect2(Vector2(fx, fy).round(), Vector2(2, 3)), Color("#ff5b2b", 0.92))
+			draw_rect(Rect2(Vector2(fx, fy - 1.0).round(), Vector2(1, 2)), Color("#ffe06e", 0.95))
+	if status.frosted():
+		for i: int in 3:
+			var a: float = _clock * 2.2 + float(i) * TAU / 3.0
+			var ic := center + Vector2(cos(a) * 11.0, sin(a) * 6.0)
+			draw_rect(Rect2((ic - Vector2(1, 2)).round(), Vector2(2, 4)), Color("#7beaff", 0.88))
+			draw_rect(Rect2((ic - Vector2(2, 1)).round(), Vector2(4, 2)), Color("#d4fbff", 0.95))
 	if _windup_left <= 0:
 		return
 	match kind:
@@ -860,7 +978,7 @@ func _draw() -> void:
 
 
 func snapshot(foes: Array = []) -> Dictionary:
-	return {
+	var out: Dictionary = {
 		"position": [position.x, position.y], "velocity": [velocity.x, velocity.y], "facing": facing,
 		"patrol": _home_heading,
 		"hp": health, "stun": stun_left, "marks": blossom.stacks, "burn": blossom.time_left,
@@ -871,6 +989,12 @@ func snapshot(foes: Array = []) -> Dictionary:
 		"ward":foes.find(_ward_ally) if is_instance_valid(_ward_ally) else -1,
 		"exposed":exposed_left, "trap_left":trap_left, "trail_left":trail_left, "reaper_push":_reaper_push
 	}
+	if status.oil_left > 0.0 or status.burn_left > 0.0 or status.frost_left > 0.0:
+		out["oil"] = status.oil_left
+		out["ignite"] = status.burn_left
+		out["ignite_tick"] = status.burn_tick
+		out["frost"] = status.frost_left
+	return out
 
 
 func restore(data: Dictionary, hero: Node2D) -> void:
@@ -884,6 +1008,12 @@ func restore(data: Dictionary, hero: Node2D) -> void:
 	blossom.time_left = float(data.burn)
 	blossom.until_tick = float(data.pulse)
 	_blossom_owner = hero
+	status = Math.StatusState.new()
+	status.oil_left = float(data.get("oil", 0.0))
+	status.burn_left = float(data.get("ignite", 0.0))
+	status.burn_tick = float(data.get("ignite_tick", 0.0))
+	status.frost_left = float(data.get("frost", 0.0))
+	_status_owner = hero
 	poise = float(data.poise)
 	smash = data.smash
 	_attack_cooldown = float(data.cooldown)

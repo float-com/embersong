@@ -6,9 +6,16 @@ const C = preload("res://src/core/combat_constants.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Relics = preload("res://src/core/relic_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 
 const LEGACY: int = 1
-const CURRENT: int = 2
+const M3A: int = 2
+const CURRENT: int = 3
+const CRYPT_Y: int = 320
+const CRYPT_DEPTH: int = 96
+const BIOME_OUTDOOR: int = 0
+const BIOME_INDOOR: int = 1
+const BIOME_TOWER: int = 2
 const BAMBOO_HALL: String = "BAMBOO_HALL"
 const PAGODA_TOWER: String = "PAGODA_TOWER"
 const START: String = "START"
@@ -53,6 +60,7 @@ class Site extends RefCounted:
 	var price: int
 	var rank: int = 0
 	var affix: StringName = &""
+	var synergies: Array[StringName] = []
 
 	func _init(type: StringName, point: Vector2i, contents: StringName, cost: int) -> void:
 		kind = type
@@ -66,9 +74,17 @@ class Room extends RefCounted:
 	var kind: String
 	var width: int = WIDTH
 	var height: int = 288
+	var depth: int = 0
 	var layout: int = CURRENT
+	var craft_v2: bool = false
 	var hazards: Array[Vector3i] = []
 	var waves: Array[int] = []
+	var chains: Array[Vector3i] = []
+	var slabs: Array[Rect2i] = []
+	var terraces: Array[Rect2i] = []
+	var floor_segments: Array[Rect2i] = []
+	var crypts: Array[Rect2i] = []
+	var steps: Array[Rect2i] = []
 	var cell: Vector2i
 	var variant: int
 	var gates: Dictionary[String, Vector2i] = {}
@@ -78,6 +94,25 @@ class Room extends RefCounted:
 	var offerings: Array[StringName] = []
 	var hidden_exit: String = ""
 
+	func is_expanded() -> bool:
+		return layout >= M3A
+
+	func has_craft() -> bool:
+		return layout >= CURRENT or (layout == M3A and craft_v2)
+
+	func has_sunken() -> bool:
+		return layout >= CURRENT and not crypts.is_empty()
+
+	func bottom_floor() -> int:
+		return CRYPT_Y if has_sunken() else FLOOR_Y
+
+	func sub_biome() -> int:
+		if kind in [AMBUSH, CURSED_CHEST, ELITE, SECRET, ALTAR]:
+			return BIOME_INDOOR
+		if kind in [SHAFT, PAGODA_TOWER]:
+			return BIOME_TOWER
+		return BIOME_OUTDOOR
+
 	func site(type: StringName, x: int, item: StringName = &"", price: int = 0, y: int = FLOOR_Y) -> void:
 		sites.append(Site.new(type, Vector2i(x, y), item, price))
 
@@ -85,8 +120,8 @@ class Room extends RefCounted:
 		platforms.append(Rect2i(x, y, width, 16))
 
 	func bounds() -> Rect2i:
-		# The stone paving stays on one shared Y datum across all templates.
-		return Rect2i(0, 288 - height, width, height)
+		# Main floor stays at Y=240; rooms with a sunken crypt extend downward by `depth`.
+		return Rect2i(0, 288 - height, width, height + depth)
 
 	func wall_x() -> int:
 		return width - (WIDTH - WALL_X)
@@ -105,23 +140,58 @@ class Room extends RefCounted:
 			count += waves[i]
 		return count
 
-	func ground_below(point: Vector2) -> float:
-		var floor_y: float = FLOOR_Y
+	func ground_below(point: Vector2, broken_slabs: Array[int] = []) -> float:
+		var floor_y: float = float(bottom_floor())
+		for seg: Rect2i in _main_floors(broken_slabs):
+			if point.x >= seg.position.x and point.x < seg.end.x and point.y <= seg.position.y + 1:
+				floor_y = minf(floor_y, float(seg.position.y))
 		for platform: Rect2i in platforms:
 			if point.x >= platform.position.x and point.x < platform.end.x and point.y <= platform.position.y + 1:
-				floor_y = minf(floor_y, platform.position.y)
+				var blocked_by_hole: bool = false
+				for s_idx: int in broken_slabs:
+					if s_idx >= 0 and s_idx < slabs.size():
+						var s: Rect2i = slabs[s_idx]
+						if s.position.y == platform.position.y and point.x >= s.position.x and point.x < s.end.x:
+							blocked_by_hole = true
+							break
+				if not blocked_by_hole:
+					floor_y = minf(floor_y, float(platform.position.y))
+		for step: Rect2i in steps:
+			if point.x >= step.position.x and point.x < step.end.x and point.y <= step.position.y + 1:
+				floor_y = minf(floor_y, float(step.position.y))
+		for crypt: Rect2i in crypts:
+			if point.x >= crypt.position.x and point.x < crypt.end.x and point.y <= crypt.end.y + 1:
+				floor_y = minf(floor_y, float(crypt.end.y))
 		return floor_y
 
-	func top() -> int:
-		var height: int = FLOOR_Y
-		for platform: Rect2i in platforms:
-			height = mini(height, platform.position.y)
-		return height
+	func _main_floors(broken_slabs: Array[int] = []) -> Array[Rect2i]:
+		if floor_segments.is_empty():
+			return [Rect2i(16, FLOOR_Y, walk_end() - 16, 16)]
+		var out: Array[Rect2i] = []
+		for seg: Rect2i in floor_segments:
+			var clamped_end: int = mini(seg.end.x, walk_end())
+			if clamped_end > seg.position.x:
+				out.append(Rect2i(seg.position.x, seg.position.y, clamped_end - seg.position.x, seg.size.y))
+		for s_idx: int in slabs.size():
+			if s_idx in broken_slabs:
+				continue
+			var s: Rect2i = slabs[s_idx]
+			if s.position.y == FLOOR_Y:
+				out.append(s)
+		return out
 
-	func terrain() -> Array[Rect2i]:
-		var floor_tile := Rect2i(16, FLOOR_Y, walk_end() - 16, 16)
-		var surfaces: Array[Rect2i] = [floor_tile]
+	func top() -> int:
+		var height_top: int = FLOOR_Y
+		for platform: Rect2i in platforms:
+			height_top = mini(height_top, platform.position.y)
+		return height_top
+
+	func terrain(broken_slabs: Array[int] = []) -> Array[Rect2i]:
+		var surfaces: Array[Rect2i] = _main_floors(broken_slabs)
 		surfaces.append_array(platforms)
+		surfaces.append_array(steps)
+		for crypt: Rect2i in crypts:
+			surfaces.append(Rect2i(crypt.position.x, crypt.end.y, crypt.size.x, 16))
 		return surfaces
 
 	func serialize() -> Dictionary:
@@ -129,13 +199,35 @@ class Room extends RefCounted:
 			"kind": kind, "cell": [cell.x, cell.y], "variant": variant, "hidden_exit": hidden_exit,
 			"gates": {}, "platforms": [], "spawns": [], "sites": [], "offerings": []
 		}
-		if layout == CURRENT:
+		if is_expanded():
 			map["width"] = width
 			map["height"] = height
 			map["waves"] = waves.duplicate()
 			map["hazards"] = []
 			for trap: Vector3i in hazards:
 				map.hazards.append([trap.x, trap.y, trap.z])
+		if has_craft():
+			map["biome"] = sub_biome()
+			map["chains"] = []
+			for link: Vector3i in chains:
+				map.chains.append([link.x, link.y, link.z])
+			map["slabs"] = []
+			for slab: Rect2i in slabs:
+				map.slabs.append([slab.position.x, slab.position.y, slab.size.x])
+			map["terraces"] = []
+			for step: Rect2i in terraces:
+				map.terraces.append([step.position.x, step.position.y, step.size.x])
+		if layout >= CURRENT:
+			map["depth"] = depth
+			map["floors"] = []
+			for seg: Rect2i in floor_segments:
+				map.floors.append([seg.position.x, seg.position.y, seg.size.x])
+			map["crypts"] = []
+			for c: Rect2i in crypts:
+				map.crypts.append([c.position.x, c.position.y, c.size.x, c.size.y])
+			map["steps"] = []
+			for st: Rect2i in steps:
+				map.steps.append([st.position.x, st.position.y, st.size.x, st.size.y])
 		for dest: String in gates:
 			map.gates[dest] = [gates[dest].x, gates[dest].y]
 		for tile: Rect2i in platforms:
@@ -146,6 +238,11 @@ class Room extends RefCounted:
 			var fields: Array = [String(prop.kind), prop.at.x, prop.at.y, String(prop.item), prop.price]
 			if prop.rank > 0:
 				fields.append_array([prop.rank, String(prop.affix)])
+			if not prop.synergies.is_empty():
+				var syn_names: Array[String] = []
+				for s: StringName in prop.synergies:
+					syn_names.append(String(s))
+				fields.append(syn_names)
 			map.sites.append(fields)
 		for relic: StringName in offerings:
 			map.offerings.append(String(relic))
@@ -154,9 +251,11 @@ class Room extends RefCounted:
 
 var rooms: Dictionary[String, Room] = {}
 var layout: int = CURRENT
+var craft_v2: bool = false
 var _offered: Array[StringName] = []
 var gate_id: String
 var secret_id: String
+var last_error: String = ""
 var _rng := RandomNumberGenerator.new()
 var _occupied: Dictionary[Vector2i, bool] = {}
 var _loot: Array[StringName] = []
@@ -166,8 +265,10 @@ static func shop_stock(featured: StringName) -> Array[StringName]:
 	return [featured, Weapons.MAIN_ID, Weapons.OFF_ID, Gadgets.BOMB, Gadgets.LANTERN, Gadgets.SEAL]
 
 
-func generate(run_seed: int, version: int = CURRENT) -> Dictionary[String, Room]:
+func generate(run_seed: int, version: int = CURRENT, legacy_m35: bool = false) -> Dictionary[String, Room]:
 	layout = version
+	craft_v2 = version == M3A and legacy_m35
+	last_error = ""
 	_rng.seed = run_seed
 	_offered.clear()
 	rooms.clear()
@@ -178,8 +279,12 @@ func generate(run_seed: int, version: int = CURRENT) -> Dictionary[String, Room]
 		var held: StringName = _loot[index]
 		_loot[index] = _loot[pick]
 		_loot[pick] = held
-	if layout == CURRENT:
+	if layout >= M3A:
 		_build_floor()
+		if layout >= CURRENT:
+			_decorate_craft_v3(run_seed)
+		elif craft_v2:
+			_decorate_m35_v2(run_seed)
 		return rooms
 	# Keep the v1 draw order, doors and maps byte compatible with existing runs.
 	var spine: Array[String] = [START, BAMBOO, SHAFT, ALTAR, AMBUSH, SHOP, BOSS_GATE]
@@ -283,6 +388,195 @@ func _build_floor() -> void:
 			branch.spawns.pop_back()
 			branch.site(&"heal", branch.width - 80)
 			_treasure(branch, &"cache", branch.width - 185, 1)
+
+
+func _decorate_m35_v2(run_seed: int) -> void:
+	# Exact M3.5 v2 historical decoration preserved byte-for-byte for saved M3.5 runs.
+	var craft_rng := RandomNumberGenerator.new()
+	craft_rng.seed = (run_seed ^ 0x5A35F17) if run_seed != 0 else 94592791
+	var hall_index: int = 0
+	var tower_scrolled: bool = false
+	var dual_pairs: Array[StringName] = [&"0_1", &"0_2", &"1_2"]
+	var ids: Array[String] = rooms.keys()
+	ids.sort()
+	for id: String in ids:
+		var area: Room = rooms[id]
+		for prop: Site in area.sites:
+			if prop.rank > 0:
+				prop.synergies = Synergy.roll_weapon_synergies(craft_rng, prop.rank, prop.item)
+			elif prop.kind == &"gadget":
+				prop.synergies = Synergy.roll_m35_legacy_gadget(craft_rng, prop.item)
+		match area.kind:
+			BAMBOO_HALL:
+				area.chains.append(Vector3i(122, 128, FLOOR_Y - 12))
+				area.chains.append(Vector3i(area.width - 216, 112, FLOOR_Y - 12))
+				if area.platforms.size() >= 4:
+					var left_deck: Rect2i = area.platforms[0]
+					var right_deck: Rect2i = area.platforms[3]
+					area.terraces.append(left_deck)
+					area.terraces.append(right_deck)
+					if _slab_safe(area, left_deck):
+						area.slabs.append(Rect2i(left_deck.position.x + 40, left_deck.position.y, 64, 16))
+					elif _slab_safe(area, right_deck):
+						area.slabs.append(Rect2i(right_deck.position.x + 40, right_deck.position.y, 64, 16))
+				if hall_index == 0:
+					area.site(&"scroll", 184, &"tri")
+				elif hall_index == 1:
+					area.site(&"scroll_dual", 184, dual_pairs[craft_rng.randi_range(0, 2)])
+				hall_index += 1
+			AMBUSH:
+				area.chains.append(Vector3i(122, 128, FLOOR_Y - 12))
+				area.chains.append(Vector3i(area.width - 216, 112, FLOOR_Y - 12))
+				if area.platforms.size() >= 4:
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(area.platforms[3])
+					if _slab_safe(area, area.platforms[0]):
+						area.slabs.append(Rect2i(area.platforms[0].position.x + 40, area.platforms[0].position.y, 64, 16))
+			ELITE:
+				area.chains.append(Vector3i(184, 128, FLOOR_Y - 12))
+				area.chains.append(Vector3i(area.width - 184, 128, FLOOR_Y - 12))
+				if area.platforms.size() >= 4:
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(area.platforms[3])
+				area.site(&"scroll", 184, &"tri")
+			PAGODA_TOWER, SHAFT:
+				var top_y: int = area.top() - 20
+				area.chains.append(Vector3i(128, top_y, FLOOR_Y - 12))
+				area.chains.append(Vector3i(area.width - 128, top_y, FLOOR_Y - 12))
+				if area.kind == PAGODA_TOWER and not tower_scrolled and area.platforms.size() >= 3:
+					var perch: Rect2i = area.platforms[2]
+					if _spot_free(area, perch.get_center().x, perch.position.y):
+						area.site(&"scroll", perch.get_center().x, &"tri", 0, perch.position.y)
+						tower_scrolled = true
+			CURSED_CHEST:
+				if area.platforms.size() >= 2:
+					var p: Rect2i = area.platforms[1]
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(p)
+					area.site(&"scroll_dual", p.get_center().x, dual_pairs[craft_rng.randi_range(0, 2)], 0, p.position.y)
+			SECRET:
+				if not area.platforms.is_empty():
+					var deck: Rect2i = area.platforms[0]
+					area.terraces.append(deck)
+					if _slab_safe(area, deck):
+						area.slabs.append(Rect2i(deck.position.x + 56, deck.position.y, 64, 16))
+				area.site(&"scroll", 232, &"tri")
+			SHOP:
+				area.site(&"reforge", 508, &"reforge")
+
+
+func _decorate_craft_v3(run_seed: int) -> void:
+	# M3.5.1 (layout=3): true sunken crypts below Y=240, segmented solid floors,
+	# walkable stepped stone stairs, solid breakable slabs, verified return chains
+	# and strictly eligible weapon/gadget synergy rolls.
+	var craft_rng := RandomNumberGenerator.new()
+	craft_rng.seed = (run_seed ^ 0x5A35F17) if run_seed != 0 else 94592791
+	var hall_index: int = 0
+	var tower_scrolled: bool = false
+	var dual_pairs: Array[StringName] = [&"0_1", &"0_2", &"1_2"]
+	var ids: Array[String] = rooms.keys()
+	ids.sort()
+	for id: String in ids:
+		var area: Room = rooms[id]
+		for prop: Site in area.sites:
+			if prop.rank > 0:
+				prop.synergies = Synergy.roll_weapon_synergies(craft_rng, prop.rank, prop.item)
+			elif prop.kind == &"gadget":
+				prop.synergies = Synergy.roll_gadget_synergy(craft_rng, prop.item)
+		match area.kind:
+			BAMBOO_HALL:
+				area.depth = CRYPT_DEPTH
+				# Segmented main floor at Y=240 with a real 64px breach at x=400..464.
+				area.floor_segments.append(Rect2i(16, FLOOR_Y, 384, 16))
+				area.floor_segments.append(Rect2i(464, FLOOR_Y, area.width - 480, 16))
+				area.slabs.append(Rect2i(400, FLOOR_Y, 64, 16))
+				# Sunken stone crypt chamber below Y=256 with walkable floor at Y=320 (64px headroom).
+				area.crypts.append(Rect2i(352, FLOOR_Y + 16, 192, CRYPT_Y - (FLOOR_Y + 16)))
+				# Stepped stone terrace stair (left), crypt interior step, and return stone perch.
+				area.steps.append(Rect2i(356, 224, 36, 16))
+				area.steps.append(Rect2i(352, 304, 32, 16))
+				area.steps.append(Rect2i(384, 282, 40, 16))
+				area.chains.append(Vector3i(122, 128, FLOOR_Y - 4))
+				area.chains.append(Vector3i(area.width - 216, 112, FLOOR_Y - 4))
+				area.chains.append(Vector3i(432, 204, CRYPT_Y - 4))
+				if area.platforms.size() >= 4:
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(area.platforms[3])
+				if hall_index == 0:
+					if not area.spawns.is_empty() and area.spawns[0].z == GUARD:
+						area.spawns[0] = Vector3i(436, CRYPT_Y - 1, GUARD)
+					area.site(&"scroll", 508, &"tri", 0, CRYPT_Y)
+				elif hall_index == 1:
+					area.site(&"scroll_dual", 508, dual_pairs[craft_rng.randi_range(0, 2)], 0, CRYPT_Y)
+				else:
+					area.site(&"heal", 508, &"", 0, CRYPT_Y)
+				hall_index += 1
+			AMBUSH:
+				area.depth = CRYPT_DEPTH
+				area.floor_segments.append(Rect2i(16, FLOOR_Y, 480, 16))
+				area.floor_segments.append(Rect2i(560, FLOOR_Y, area.width - 576, 16))
+				area.slabs.append(Rect2i(496, FLOOR_Y, 64, 16))
+				area.crypts.append(Rect2i(464, FLOOR_Y + 16, 160, CRYPT_Y - (FLOOR_Y + 16)))
+				area.steps.append(Rect2i(580, 224, 36, 16))
+				area.steps.append(Rect2i(480, 282, 40, 16))
+				area.chains.append(Vector3i(122, 128, FLOOR_Y - 4))
+				area.chains.append(Vector3i(area.width - 216, 112, FLOOR_Y - 4))
+				area.chains.append(Vector3i(528, 204, CRYPT_Y - 4))
+				if area.platforms.size() >= 4:
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(area.platforms[3])
+				area.site(&"heal", 592, &"", 0, CRYPT_Y)
+			ELITE:
+				area.steps.append(Rect2i(136, 224, 36, 16))
+				area.chains.append(Vector3i(184, 128, FLOOR_Y - 4))
+				area.chains.append(Vector3i(area.width - 184, 128, FLOOR_Y - 4))
+				if area.platforms.size() >= 4:
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(area.platforms[3])
+				area.site(&"scroll", 184, &"tri")
+			PAGODA_TOWER, SHAFT:
+				var top_y: int = area.top() - 20
+				area.chains.append(Vector3i(128, top_y, FLOOR_Y - 4))
+				area.chains.append(Vector3i(area.width - 128, top_y, FLOOR_Y - 4))
+				if area.kind == PAGODA_TOWER and not tower_scrolled and area.platforms.size() >= 3:
+					var perch: Rect2i = area.platforms[2]
+					if _spot_free(area, perch.get_center().x, perch.position.y):
+						area.site(&"scroll", perch.get_center().x, &"tri", 0, perch.position.y)
+						tower_scrolled = true
+			CURSED_CHEST:
+				if area.platforms.size() >= 2:
+					var p: Rect2i = area.platforms[1]
+					area.terraces.append(area.platforms[0])
+					area.terraces.append(p)
+					area.site(&"scroll_dual", p.get_center().x, dual_pairs[craft_rng.randi_range(0, 2)], 0, p.position.y)
+			SECRET:
+				if not area.platforms.is_empty():
+					area.terraces.append(area.platforms[0])
+				area.site(&"scroll", 232, &"tri")
+			SHOP:
+				area.site(&"reforge", 508, &"reforge")
+
+
+static func _slab_safe(area: Room, deck: Rect2i) -> bool:
+	if deck.size.x < 128:
+		return false
+	for gate: Vector2i in area.gates.values():
+		if gate.y == deck.position.y and gate.x >= deck.position.x - 8 and gate.x <= deck.end.x + 8:
+			return false
+	for trap: Vector3i in area.hazards:
+		if trap.x >= deck.position.x + 16 and trap.x <= deck.end.x - 16:
+			return false
+	return true
+
+
+static func _spot_free(area: Room, x: int, y: int) -> bool:
+	for gate: Vector2i in area.gates.values():
+		if gate.y == y and absi(gate.x - x) < 42:
+			return false
+	for prop: Site in area.sites:
+		if prop.at.y == y and absi(prop.at.x - x) < 42:
+			return false
+	return true
 
 
 func _treasure(area: Room, type: StringName, x: int, rank: int, y: int = FLOOR_Y) -> void:
@@ -416,12 +710,13 @@ func _new_room(type: String, cell: Vector2i) -> Room:
 	var room := Room.new()
 	room.kind = type
 	room.layout = layout
+	room.craft_v2 = craft_v2
 	room.id = "r%d" % rooms.size()
 	room.cell = cell
 	room.variant = _rng.randi_range(0, 3)
 	rooms[room.id] = room
 	_occupied[cell] = true
-	if layout == CURRENT:
+	if layout >= M3A:
 		_populate_large(room)
 	else:
 		_populate(room)
@@ -450,7 +745,7 @@ func _branch(host: Room, type: String) -> Room:
 	elif host.vertical():
 		var ledge: Rect2i = host.platforms[1]
 		portal = Vector2i(ledge.get_center().x, ledge.position.y)
-	elif host.kind in [BAMBOO, BAMBOO_HALL] or (host.kind == AMBUSH and layout == CURRENT):
+	elif host.kind in [BAMBOO, BAMBOO_HALL] or (host.kind == AMBUSH and layout >= M3A):
 		var ledge: Rect2i = host.platforms[2]
 		portal = Vector2i(ledge.get_center().x, ledge.position.y)
 	else:
@@ -630,91 +925,286 @@ static func valid_dimensions(room: Room) -> bool:
 	if room.layout == LEGACY:
 		return true
 	if room.kind in [BAMBOO_HALL, AMBUSH, ELITE]:
-		return room.width >= 960 and room.width <= 1280 and room.height >= 320 and room.height <= 384
+		return room.width >= 960 and room.width <= 1280 and room.height >= 320 and room.height <= 384 and room.depth in [0, CRYPT_DEPTH]
 	if room.vertical():
-		return room.width >= 640 and room.width <= 800 and room.height >= 480 and room.height <= 600
-	return room.width == 640 and room.height == 288
+		return room.width >= 640 and room.width <= 800 and room.height >= 480 and room.height <= 600 and room.depth == 0
+	return room.width == 640 and room.height == 288 and room.depth == 0
 
 
-# Split the ground at each hazard, leaving a full player radius as margin.
-# Verify the safe islands even if the periodic traps are always active.
-static func safe_surfaces(room: Room) -> Array[Rect2i]:
+# Split every main floor segment at each hazard, leaving a full player radius
+# as margin. Broken slabs are excluded so they cannot act as support.
+static func safe_surfaces(room: Room, broken_slabs: Array[int] = []) -> Array[Rect2i]:
 	var safe: Array[Rect2i] = []
-	var left: int = 16
-	for trap: Vector3i in room.hazards:
-		var right: int = trap.x - DANGER_HALF - 8
-		if trap.z not in [SPIKES,FIRE] or trap.y != FLOOR_Y or right - left < 48:
+	var bases: Array[Rect2i] = room._main_floors(broken_slabs)
+	for base: Rect2i in bases:
+		var left: int = base.position.x
+		var seg_end: int = mini(base.end.x, room.walk_end())
+		if seg_end <= left:
+			continue
+		for trap: Vector3i in room.hazards:
+			if trap.z not in [SPIKES, FIRE] or trap.y != FLOOR_Y:
+				return []
+			if trap.x + DANGER_HALF + 8 <= left or trap.x - DANGER_HALF - 8 >= seg_end:
+				continue
+			var right: int = trap.x - DANGER_HALF - 8
+			if right - left < 48:
+				return []
+			safe.append(Rect2i(left, FLOOR_Y, right - left, 16))
+			left = trap.x + DANGER_HALF + 8
+		if seg_end - left < 24:
 			return []
-		safe.append(Rect2i(left,FLOOR_Y,right-left,16))
-		left = trap.x + DANGER_HALF + 8
-	if room.walk_end() - left < 48:
-		return []
-	safe.append(Rect2i(left,FLOOR_Y,room.walk_end() - left,16))
-	safe.append_array(room.platforms)
+		safe.append(Rect2i(left, FLOOR_Y, seg_end - left, 16))
+	for plat: Rect2i in room.platforms:
+		var split_done: bool = false
+		for s_idx: int in broken_slabs:
+			if s_idx >= 0 and s_idx < room.slabs.size():
+				var s: Rect2i = room.slabs[s_idx]
+				if s.position.y == plat.position.y and s.position.x >= plat.position.x and s.end.x <= plat.end.x:
+					if s.position.x - plat.position.x >= 24:
+						safe.append(Rect2i(plat.position.x, plat.position.y, s.position.x - plat.position.x, 16))
+					if plat.end.x - s.end.x >= 24:
+						safe.append(Rect2i(s.end.x, plat.position.y, plat.end.x - s.end.x, 16))
+					split_done = true
+					break
+		if not split_done:
+			safe.append(plat)
+	for step: Rect2i in room.steps:
+		safe.append(step)
+	for crypt: Rect2i in room.crypts:
+		safe.append(Rect2i(crypt.position.x, crypt.end.y, crypt.size.x, 16))
 	return safe
 
 
-static func valid_jumps(room: Room) -> bool:
-	var surfaces := safe_surfaces(room)
-	if not valid_dimensions(room) or surfaces.is_empty():
+static func _crypt_is_open(room: Room, broken_slabs: Array[int], surface: Rect2i) -> bool:
+	for c: Rect2i in room.crypts:
+		if surface.position.x >= c.position.x - 4 and surface.end.x <= c.end.x + 4 and surface.position.y >= c.position.y and surface.position.y <= c.end.y + 4:
+			return _surface_has_open_slab(room, broken_slabs, c.position.x, c.end.x)
+	return _surface_has_open_slab(room, broken_slabs, surface.position.x - 16, surface.end.x + 16)
+
+
+static func _surface_has_open_slab(room: Room, broken_slabs: Array[int], x_lo: int, x_hi: int) -> bool:
+	for s_idx: int in broken_slabs:
+		if s_idx >= 0 and s_idx < room.slabs.size():
+			var s: Rect2i = room.slabs[s_idx]
+			if s.position.y == FLOOR_Y and mini(s.end.x, x_hi) - maxi(s.position.x, x_lo) >= 24:
+				return true
+	return false
+
+
+static func _edge_valid(origin: Rect2i, target: Rect2i, room: Room, broken_slabs: Array[int]) -> bool:
+	var orig_sub: bool = origin.position.y > FLOOR_Y
+	var targ_sub: bool = target.position.y > FLOOR_Y
+	# Crossing between main arena (<=240) and sunken crypt (>240) requires an open breached slab!
+	if orig_sub != targ_sub:
+		var overlap_lo: int = maxi(origin.position.x, target.position.x)
+		var overlap_hi: int = mini(origin.end.x, target.end.x)
+		if not _surface_has_open_slab(room, broken_slabs, mini(origin.position.x, target.position.x), maxi(origin.end.x, target.end.x)):
+			return false
+		if not orig_sub and targ_sub:
+			# Dropping DOWN into crypt through a broken slab directly above target
+			for s_idx: int in broken_slabs:
+				if s_idx >= 0 and s_idx < room.slabs.size():
+					var s: Rect2i = room.slabs[s_idx]
+					if s.position.y == FLOOR_Y:
+						var gap_to_slab: int = maxi(origin.position.x - s.end.x, s.position.x - origin.end.x)
+						if gap_to_slab <= 36 and s.position.x >= target.position.x - 16 and s.end.x <= target.end.x + 16:
+							return true
+			return false
+		# Climbing / jumping UP out of sunken crypt through an open slab!
+		var rise_out: int = origin.position.y - target.position.y
+		for s_idx: int in broken_slabs:
+			if s_idx >= 0 and s_idx < room.slabs.size():
+				var s: Rect2i = room.slabs[s_idx]
+				if s.position.y != FLOOR_Y:
+					continue
+				# 1. Climbable iron chain passing through the broken slab opening
+				for ch: Vector3i in room.chains:
+					if ch.x >= s.position.x + 6 and ch.x <= s.end.x - 6:
+						if ch.x >= origin.position.x - 16 and ch.x <= origin.end.x + 16 and origin.position.y >= ch.y and origin.position.y <= ch.z + 20:
+							if ch.x >= target.position.x - 40 and ch.x <= target.end.x + 40 and target.position.y >= ch.y - 28 and target.position.y <= ch.z + 12:
+								return true
+				# 2. Direct 60Hz jump up through the 64px shaft from a step/floor directly beneath it (including 16px floor lip clearance)
+				if mini(origin.end.x, s.end.x) - maxi(origin.position.x, s.position.x) >= 24:
+					var exit_gap: int = maxi(s.position.x - target.end.x, target.position.x - s.end.x)
+					if jump_reach(rise_out + 16) >= maxi(0, exit_gap + 16):
+						return true
 		return false
-	if room.layout == CURRENT:
-		for ledge: Rect2i in room.platforms:
-			if ledge.position.y < room.bounds().position.y + 68 or ledge.position.y >= FLOOR_Y:
-				return false
-		for spawn: Vector3i in room.spawns:
-			if spawn.x < 24 or spawn.x > room.walk_end() - 8 or spawn.y <= room.bounds().position.y or spawn.y > FLOOR_Y:
-				return false
-			if spawn.z < GUARD or spawn.z > MAGE:
-				return false
-		if room.kind == AMBUSH:
-			if room.waves.size() not in [2,3] or room.wave_end(room.waves.size()-1) != room.spawns.size():
-				return false
-			for index: int in room.waves.size():
-				if room.waves[index] < 1 or (index > 0 and room.waves[index] <= room.waves[index-1]):
-					return false
-	var seen: Array[int] = [0]
+	# Same zone (both above/on FLOOR_Y, or both inside sunken crypt)
+	var gap: int = maxi(origin.position.x - target.end.x, target.position.x - origin.end.x)
+	if jump_reach(origin.position.y - target.position.y) >= maxi(0, gap + 20):
+		return true
+	# Also allow climbable chain transitions inside the same zone
+	for ch: Vector3i in room.chains:
+		if ch.x >= origin.position.x - 16 and ch.x <= origin.end.x + 16 and origin.position.y >= ch.y - 8 and origin.position.y <= ch.z + 20:
+			if ch.x >= target.position.x - 24 and ch.x <= target.end.x + 24 and target.position.y >= ch.y - 24 and target.position.y <= ch.z + 16:
+				return true
+	return false
+
+
+static func _bfs_surfaces(start: int, surfaces: Array[Rect2i], room: Room, broken_slabs: Array[int]) -> Array[int]:
+	var seen: Array[int] = [start]
 	var cursor: int = 0
 	while cursor < seen.size():
 		var origin: Rect2i = surfaces[seen[cursor]]
 		cursor += 1
-		for i: int in range(1, surfaces.size()):
+		for i: int in surfaces.size():
 			if i in seen:
 				continue
-			var target: Rect2i = surfaces[i]
-			if target.size.x < 24 or target.position.x < 16 or target.end.x > room.walk_end():
-				return false
-			var gap: int = maxi(origin.position.x - target.end.x, target.position.x - origin.end.x)
-			if jump_reach(origin.position.y - target.position.y) >= maxi(0, gap + 20):
+			if _edge_valid(origin, surfaces[i], room, broken_slabs):
 				seen.append(i)
-	if seen.size() != surfaces.size():
-		return false
-	# Every door and pickup must be supported, including the concealed door
-	# on the continuation of the floor past the shattered section.
-	var points: Array[Vector2i] = room.gates.values()
+	return seen
+
+
+static func _point_surface_index(point: Vector2i, surfaces: Array[Rect2i], room: Room) -> int:
+	if point.y == FLOOR_Y and point == room.gates.get(room.hidden_exit, Vector2i.ZERO):
+		return 0
+	for i: int in surfaces.size():
+		var s: Rect2i = surfaces[i]
+		if s.position.y == point.y and point.x >= s.position.x + 6 and point.x <= s.end.x - 6:
+			return i
+	return -1
+
+
+static var _reach_cache: Dictionary[String, String] = {}
+
+
+static func _room_state_key(room: Room, broken_slabs: Array[int]) -> String:
+	var parts := PackedStringArray([
+		str(room.layout), room.kind, str(room.width), str(room.height), str(room.depth),
+		"1" if not room.hidden_exit.is_empty() else "0",
+		str(room.floor_segments), str(room.platforms), str(room.slabs),
+		str(room.crypts), str(room.steps), str(room.chains), str(room.hazards),
+		str(room.waves), str(room.spawns), str(broken_slabs)
+	])
+	var gate_pts := PackedStringArray()
+	for dest: String in room.gates:
+		gate_pts.append(("%s:%s" % ["H" if dest == room.hidden_exit else "G", str(room.gates[dest])]))
+	gate_pts.sort()
+	parts.append(",".join(gate_pts))
+	var site_pts := PackedStringArray()
 	for prop: Site in room.sites:
-		points.append(prop.at)
-	for point: Vector2i in points:
-		if point.y == FLOOR_Y and point.x >= 24 and point.x <= room.width - 24:
-			if point.x >= room.walk_end() and point != room.gates.get(room.hidden_exit, Vector2i.ZERO):
-				return false
-			for trap: Vector3i in room.hazards:
-				if absi(trap.x-point.x) < DANGER_HALF + 12:
-					return false
+		site_pts.append(str(prop.at))
+	parts.append(",".join(site_pts))
+	return "|".join(parts)
+
+
+static func valid_jumps_diag(room: Room, broken_slabs: Array[int] = []) -> String:
+	var cache_key: String = _room_state_key(room, broken_slabs)
+	if _reach_cache.has(cache_key):
+		var cached: String = _reach_cache[cache_key]
+		return "" if cached.is_empty() else ("room=%s %s" % [room.id, cached])
+	var err: String = _compute_jumps_diag(room, broken_slabs)
+	if _reach_cache.size() < 4096:
+		_reach_cache[cache_key] = err
+	return "" if err.is_empty() else ("room=%s %s" % [room.id, err])
+
+
+static func _compute_jumps_diag(room: Room, broken_slabs: Array[int]) -> String:
+	var surfaces := safe_surfaces(room, broken_slabs)
+	if not valid_dimensions(room):
+		return "broken=%s invalid_dimensions" % str(broken_slabs)
+	if surfaces.is_empty():
+		return "broken=%s empty_safe_surfaces" % str(broken_slabs)
+	if room.is_expanded():
+		for ledge: Rect2i in room.platforms:
+			if ledge.position.y < room.bounds().position.y + 68 or ledge.position.y >= FLOOR_Y:
+				return "broken=%s bad_ledge=%s" % [str(broken_slabs), str(ledge)]
+		for crypt: Rect2i in room.crypts:
+			if crypt.size.x < 96 or crypt.size.y < 48 or crypt.end.y > room.bounds().end.y - 32:
+				return "broken=%s bad_crypt=%s" % [str(broken_slabs), str(crypt)]
+		for spawn: Vector3i in room.spawns:
+			if spawn.x < 24 or spawn.x > room.walk_end() - 8 or spawn.y <= room.bounds().position.y or spawn.y > room.bottom_floor():
+				return "broken=%s bad_spawn=%s" % [str(broken_slabs), str(spawn)]
+			if spawn.z < GUARD or spawn.z > MAGE:
+				return "broken=%s bad_spawn_kind=%s" % [str(broken_slabs), str(spawn)]
+		if room.kind == AMBUSH:
+			if room.waves.size() not in [2,3] or room.wave_end(room.waves.size()-1) != room.spawns.size():
+				return "broken=%s bad_waves" % str(broken_slabs)
+			for index: int in room.waves.size():
+				if room.waves[index] < 1 or (index > 0 and room.waves[index] <= room.waves[index-1]):
+					return "broken=%s bad_wave_order" % str(broken_slabs)
+	for i: int in surfaces.size():
+		var target: Rect2i = surfaces[i]
+		if target.size.x < 24 or target.position.x < 16 or target.end.x > room.walk_end():
+			return "broken=%s bad_surface=%s" % [str(broken_slabs), str(target)]
+	var seen: Array[int] = _bfs_surfaces(0, surfaces, room, broken_slabs)
+	# Verify all non-crypt surfaces are reachable in every state, AND crypt surfaces
+	# are sealed when slabs are intact vs reachable + returnable when broken!
+	for i: int in surfaces.size():
+		var s: Rect2i = surfaces[i]
+		var in_crypt: bool = s.position.y > FLOOR_Y
+		if not in_crypt:
+			if i not in seen:
+				return "broken=%s start=%s unreachable_surface=%s" % [str(broken_slabs), str(surfaces[0]), str(s)]
+		else:
+			var crypt_open: bool = _crypt_is_open(room, broken_slabs, s)
+			if crypt_open:
+				if i not in seen:
+					return "broken=%s start=%s unreachable_crypt=%s" % [str(broken_slabs), str(surfaces[0]), str(s)]
+				# Returnability check: must be able to return from this crypt surface back to main entry surface 0!
+				var back: Array[int] = _bfs_surfaces(i, surfaces, room, broken_slabs)
+				if 0 not in back:
+					return "broken=%s start=%s no_return_to=%s" % [str(broken_slabs), str(s), str(surfaces[0])]
+			else:
+				if i in seen:
+					return "broken=%s start=%s leaked_sealed_crypt=%s" % [str(broken_slabs), str(surfaces[0]), str(s)]
+	# Every door and pickup must be supported on a valid surface (and reachable in its required state).
+	for dest: String in room.gates:
+		var gp: Vector2i = room.gates[dest]
+		if gp == room.gates.get(room.hidden_exit, Vector2i.ZERO):
+			if gp.y != FLOOR_Y or gp.x <= room.wall_x() + 16 or gp.x > room.width - 24:
+				return "broken=%s bad_secret_gate=%s" % [str(broken_slabs), str(gp)]
 			continue
-		var supported: bool = false
-		for surface: Rect2i in surfaces:
-			if surface.position.y == point.y and point.x >= surface.position.x + 8 and point.x <= surface.end.x - 8:
-				supported = true
-		if not supported:
-			return false
-	return true
+		var gi: int = _point_surface_index(gp, surfaces, room)
+		if gi < 0 or gi not in seen:
+			return "broken=%s start=%s unreachable_gate=%s(%s)" % [str(broken_slabs), str(surfaces[0]), dest, str(gp)]
+	for prop: Site in room.sites:
+		var pi: int = _point_surface_index(prop.at, surfaces, room)
+		if pi < 0:
+			return "broken=%s unsupported_site=%s(%s)" % [str(broken_slabs), String(prop.kind), str(prop.at)]
+		var in_crypt: bool = prop.at.y > FLOOR_Y
+		if not in_crypt and pi not in seen:
+			return "broken=%s start=%s unreachable_site=%s(%s)" % [str(broken_slabs), str(surfaces[0]), String(prop.kind), str(prop.at)]
+		if in_crypt and _surface_has_open_slab(room, broken_slabs, prop.at.x - 160, prop.at.x + 160) and pi not in seen:
+			return "broken=%s start=%s unreachable_crypt_site=%s(%s)" % [str(broken_slabs), str(surfaces[0]), String(prop.kind), str(prop.at)]
+	return ""
+
+
+static func valid_jumps(room: Room, broken_slabs: Array[int] = []) -> bool:
+	return valid_jumps_diag(room, broken_slabs).is_empty()
+
+
+static func valid_room_states_diag(room: Room) -> String:
+	var err: String = valid_jumps_diag(room, [])
+	if not err.is_empty():
+		return err
+	if room.slabs.is_empty():
+		return ""
+	var all_broken: Array[int] = []
+	for s_idx: int in room.slabs.size():
+		all_broken.append(s_idx)
+		err = valid_jumps_diag(room, [s_idx])
+		if not err.is_empty():
+			return err
+	if all_broken.size() > 1:
+		err = valid_jumps_diag(room, all_broken)
+		if not err.is_empty():
+			return err
+	return ""
+
+
+static func valid_room_states(room: Room) -> bool:
+	return valid_room_states_diag(room).is_empty()
 
 
 func valid() -> bool:
+	last_error = ""
 	if not valid_graph():
+		last_error = "invalid room graph"
 		return false
 	for room: Room in rooms.values():
-		if not valid_jumps(room):
+		var err: String = valid_room_states_diag(room)
+		if not err.is_empty():
+			last_error = err
 			return false
 	return true

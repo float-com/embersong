@@ -11,6 +11,7 @@ const Effect = preload("res://src/art/combat_effect.gd")
 const Enemy = preload("res://src/entities/enemies/training_enemy.gd")
 const Shot = preload("res://src/entities/projectiles/gadget_projectile.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 
 var _clock: float = 0.0
 var hero: Node2D
@@ -84,6 +85,66 @@ func release_wisps(direction: float) -> void:
 	Spirit.new().play(hero.get_parent(),start,&"wisps",direction,25)
 
 
+func release_synergy_wisp(origin: Vector2, direction: float) -> void:
+	var target: Enemy = Shot.nearest(get_tree(), origin, 260.0)
+	var flame := Shot.new()
+	flame.synergy_spawned = true
+	flame.launch(hero, origin, direction, target, true)
+	flame.velocity = Vector2(direction * 145.0, -98.0)
+
+
+func gadget_synergies_for(gadget_id: StringName) -> Array[StringName]:
+	if state == null:
+		return []
+	var slot: int = state.gadget_slots.find(gadget_id)
+	return state.gadget_synergy_list(slot) if slot >= 0 else ([] as Array[StringName])
+
+
+func gadget_synergy_damage(
+	gadget_id: StringName, enemy: Enemy, base: float,
+	hit_behind: bool = false, is_synergy_wisp: bool = false
+) -> float:
+	if is_synergy_wisp:
+		return base
+	var syns: Array[StringName] = gadget_synergies_for(gadget_id)
+	var scale: float = state.gadget_scroll_scale(gadget_id) if state != null else 1.0
+	return base * scale * Synergy.synergy_multiplier(
+		syns, enemy.status.oiled(), enemy.status.burning(), enemy.blossom.stacks > 0,
+		enemy.status.frosted(), enemy.stun_left > 0.0, hit_behind
+	)
+
+
+func trigger_gadget_synergy(
+	gadget_id: StringName, enemy: Enemy, hit_dir: float = 1.0, is_synergy_wisp: bool = false
+) -> void:
+	if is_synergy_wisp:
+		return
+	var syns: Array[StringName] = gadget_synergies_for(gadget_id)
+	var dir: float = hit_dir if absf(hit_dir) > 0.01 else 1.0
+	for syn: StringName in syns:
+		match syn:
+			Synergy.COAT_OIL:
+				if enemy.is_alive():
+					enemy.apply_oil(hero)
+			Synergy.INFLICT_BURN:
+				if enemy.is_alive():
+					enemy.apply_burn(hero)
+			Synergy.INFLICT_FROST:
+				if enemy.is_alive():
+					enemy.apply_frost(hero)
+			Synergy.SPREAD_WISP:
+				release_synergy_wisp(enemy.combat_center(), dir)
+
+
+func apply_gadget_synergy(
+	gadget_id: StringName, enemy: Enemy, base: float,
+	hit_behind: bool = false, is_synergy_wisp: bool = false
+) -> float:
+	var dmg: float = gadget_synergy_damage(gadget_id, enemy, base, hit_behind, is_synergy_wisp)
+	trigger_gadget_synergy(gadget_id, enemy, signf(enemy.global_position.x - hero.global_position.x), is_synergy_wisp)
+	return dmg
+
+
 func _draw() -> void:
 	if not state:
 		return
@@ -133,7 +194,12 @@ func detonate() -> bool:
 				total += Gadgets.seal_damage(marks[carrier], carrier == enemy)
 		if total > 0.0:
 			enemy.parry_stun(Gadgets.STUN)
-			enemy.receive_player_hit(float(hero.call(&"blossom_damage", total)), Vector2.ZERO, false, hero, &"blossom", 30, &"spell")
+			var base_seal: float = float(hero.call(&"blossom_damage", total)) / maxf(0.01, state.scroll_scale_for(Synergy.CRIMSON))
+			var seal_dmg: float = gadget_synergy_damage(Gadgets.SEAL, enemy, base_seal, false, false)
+			var dealt: float = enemy.receive_player_hit(seal_dmg, Vector2.ZERO, false, hero, &"blossom", 30, &"spell")
+			if dealt > 0.0:
+				var push_dir: float = signf(enemy.global_position.x - hero.global_position.x)
+				trigger_gadget_synergy(Gadgets.SEAL, enemy, push_dir if push_dir != 0.0 else 1.0, false)
 			if not enemy.is_alive() and marks.has(enemy):
 				spent_carriers.append(enemy.combat_center())
 			if enemy.is_alive() and state.relics.has(Relics.EROSION):

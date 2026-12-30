@@ -131,6 +131,9 @@ func cycle_outfit() -> void:
 func save_checkpoint() -> Error:
 	if player.state.hp <= 0.0:
 		return ERR_UNAVAILABLE
+	if SaveManager.has_newer_save(save_slot) or SaveManager.has_unreadable_save(save_slot):
+		hud.notice("本槽位已有受保护存档，未写入练功断点")
+		return ERR_FILE_UNRECOGNIZED
 	if not _checkpoint.is_empty() and _checkpoint.get("room_id", "") != ROOM:
 		hud.notice("保留其他房间的断点")
 		return ERR_ALREADY_IN_USE

@@ -14,6 +14,8 @@ const Effect = preload("res://src/art/combat_effect.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Relics = preload("res://src/core/relic_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
+const BiomeArt = preload("res://src/art/biome_art.gd")
 const Charms = preload("res://src/art/relic_art.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 const POEMS: Dictionary[StringName, String] = {
@@ -40,6 +42,8 @@ var _selected: Stage.Point
 var _offer: StringName
 var _rank: int = 0
 var _affix: StringName = &""
+var _synergies: Array[StringName] = []
+var _scroll_schools: Array[int] = []
 var _stock: Array[StringName] = []
 var _cost: int
 var _transitioning: bool = false
@@ -101,7 +105,7 @@ func _enter() -> void:
 			if run.map.rooms[run.current].spawns.size() > 0:
 				hud.notice("跳过地刺    ·    化蝶穿盾    ·    先斩术士")
 		Gen.BOSS_GATE:
-			if run.map.layout == Gen.CURRENT:
+			if run.map.layout >= Gen.M3A:
 				hud.notice("金门应约而开，穿过朱门结算本局")
 		Gen.START: hud.notice("靠近宝匣和石门，按互动键查看")
 	_transitioning = false
@@ -205,10 +209,12 @@ func interact() -> bool:
 	_selected = point
 	match point.type:
 		&"weapon", &"spoils", &"gadget", &"cache", &"cursed_cache":
-			_offer_item(point.item, 0, point.rank, point.affix)
+			_offer_item(point.item, 0, point.rank, point.affix, point.synergies)
 		&"vault_speed", &"vault_chain":
 			return _vault(point)
 		&"shop": _shop()
+		&"reforge": _reforge_modal()
+		&"scroll", &"scroll_dual": _scroll_modal(point)
 		&"altar": _altar()
 		&"curse":
 			_prepare(&"curse")
@@ -244,7 +250,7 @@ func _vault(point: Stage.Point) -> bool:
 		if not run.grant_vault(point.type):
 			return false
 		_vault_received(15)
-	_offer_item(point.item,0,point.rank,point.affix)
+	_offer_item(point.item,0,point.rank,point.affix,point.synergies)
 	return true
 
 
@@ -308,11 +314,68 @@ func _weapon_stats(id: StringName) -> String:
 	return "%d 段   %.2f 秒   射程 %d" % [weapon.attack_count,weapon.combo_seconds(),roundi(weapon.max_reach())]
 
 
-func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &"") -> void:
+func _scroll_modal(point: Stage.Point) -> void:
+	_prepare(&"scroll")
+	_scroll_schools.clear()
+	if point.type == &"scroll_dual":
+		var parts: PackedStringArray = String(point.item).split("_")
+		for p: String in parts:
+			if p.is_valid_int():
+				var s: int = clampi(p.to_int(), 0, Synergy.SCHOOL_COUNT - 1)
+				if not _scroll_schools.has(s):
+					_scroll_schools.append(s)
+	if _scroll_schools.is_empty():
+		_scroll_schools = [Synergy.CRIMSON, Synergy.NETHER, Synergy.WANGSHENG]
+	var rows: Array[Menu.Option] = []
+	for school: int in _scroll_schools:
+		var lv: int = run.state.scrolls[school]
+		var now_pct: int = roundi(Synergy.scroll_multiplier(lv) * 100.0)
+		var next_pct: int = roundi(Synergy.scroll_multiplier(lv + 1) * 100.0)
+		var hp_gain: int = roundi(Synergy.hp_gain(school, lv + 1))
+		var info: String = "%s   %d → %d 级\n对应流派伤害 %d%% → %d%%\n最大生命 +%d 并回复等量生命" % [
+			Synergy.SCHOOL_SUBTITLES[school], lv, lv + 1, now_pct, next_pct, hp_gain
+		]
+		rows.append(Menu.Option.new(
+			Synergy.SCHOOL_NAMES[school] + "卷轴", info,
+			BiomeArt.school_icon(school), Synergy.SCHOOL_COLORS[school], true
+		))
+	var heading: String = "双色卷轴" if point.type == &"scroll_dual" else "威力卷轴"
+	var sub: String = "流派强化    /    当前 赤炎 %d · 幽冥 %d · 往生 %d" % [run.state.scrolls[0], run.state.scrolls[1], run.state.scrolls[2]]
+	menu.present(heading, sub, "专精一系将按 1.15 倍指数放大流派伤害，兼修则稳步抬高生命上限。", rows, true)
+
+
+func _reforge_modal() -> void:
+	_prepare(&"reforge")
+	var price: int = run.state.reforge_price()
+	var rows: Array[Menu.Option] = []
+	for slot: int in 2:
+		var id: StringName = run.state.weapon_slots[slot]
+		var weapon := Weapons.get_weapon(id)
+		var can_roll: bool = run.state.can_reforge_weapon(slot)
+		var cur: String = Synergy.describe_list(run.state.weapon_synergy_list(slot))
+		var scope: String = " · 招架/反弹" if id == Weapons.OFF_ID else ""
+		var detail: String = "%s%s   %d 币" % [cur if not cur.is_empty() else "尚无联动词缀", scope, price]
+		rows.append(Menu.Option.new(weapon.display_name, detail, Gear.icon(id), Gear.COLORS[id], can_roll))
+	for slot: int in 2:
+		var id: StringName = run.state.gadget_slots[slot]
+		var can_roll: bool = run.state.can_reforge_gadget(slot)
+		var cur: String = Synergy.describe_list(run.state.gadget_synergy_list(slot))
+		var detail: String = "%s   %d 币" % [cur if not cur.is_empty() else "尚无联动词缀", price]
+		rows.append(Menu.Option.new(Gadgets.SHORT[id], detail, Gear.icon(id), Gear.COLORS[id], can_roll))
+	menu.present(
+		"词缀重铸炉",
+		"夜行市    /    持有 %d 魂币    /    本次 %d 魂币" % [run.state.coins, price],
+		"重铸合法联动词缀（按兵器/奇术触发方式匹配）。纸伞：" + Synergy.UMBRELLA_RULE_HINT + "。",
+		rows
+	)
+
+
+func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &"", synergies: Array[StringName] = []) -> void:
 	_prepare(&"offer")
 	_offer = id
 	_rank = rank
 	_affix = affix
+	_synergies = synergies.duplicate()
 	_cost = cost
 	var weapon := Weapons.get_weapon(id)
 	var is_gear: bool = weapon != null
@@ -320,7 +383,7 @@ func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &
 	var rows: Array[Menu.Option] = []
 	var any_available: bool = false
 	for i: int in 2:
-		var available: bool = run.state.coins >= cost and (run.state.can_equip(i,id,rank,affix) if is_gear else not slots.has(id))
+		var available: bool = run.state.coins >= cost and (run.state.can_equip(i,id,rank,affix,_synergies) if is_gear else run.state.can_equip_gadget(i,id,_synergies))
 		any_available = any_available or available
 		var old: StringName = slots[i]
 		var name: String = Weapons.get_weapon(old).display_name if is_gear else Gadgets.NAMES[old]
@@ -328,31 +391,56 @@ func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &
 		if is_gear and run.state.weapon_ranks[i] > 0:
 			name += "  +%d" % run.state.weapon_ranks[i]
 			first += "\n" + Weapons.MOD_NAMES[run.state.weapon_mods[i]] + "   ·   " + Weapons.MOD_RULES[run.state.weapon_mods[i]]
-		var action: String = "装入槽 %d" % (i+1)
+		var old_syn: String = Synergy.describe_list(run.state.weapon_synergy_list(i) if is_gear else run.state.gadget_synergy_list(i))
+		if not old_syn.is_empty():
+			first += "\n联动：" + old_syn
+		var action: String = ("替换槽 %d 词缀" % (i + 1)) if (not is_gear and old == id) else ("装入槽 %d" % (i + 1))
 		if not available:
-			action = "同名兵器只能在原槽升级" if is_gear and rank > 0 else ("已经携带" if slots.has(id) else "魂币不足")
+			if run.state.coins < cost:
+				action = "魂币不足"
+			elif is_gear and rank > 0 and slots[1 - i] == id:
+				action = "同名兵器只能在原槽升级"
+			elif not is_gear and slots[1 - i] == id:
+				action = "同名奇术已在另一槽"
+			elif old == id:
+				action = "配置完全相同"
+			else:
+				action = "已经携带"
 		elif old == Weapons.OFF_ID:
 			action += "   ·   失去招架与滑翔"
 		rows.append(Menu.Option.new(name,first+"\n"+action,Gear.icon(old),Gear.COLORS[old],available))
 	var detail: String = Gadgets.DETAILS.get(id,"")
 	var title: String = Gadgets.NAMES.get(id,"")
-	var context: String = "战术副技能    /    冷却 %.1f 秒" % Gadgets.COOLDOWNS.get(id,0.0)
+	var school_tag: String = _school_tag(Synergy.weapon_schools(id) if is_gear else Synergy.gadget_schools(id))
+	var context: String = "%s    /    冷却 %.1f 秒" % [school_tag, Gadgets.COOLDOWNS.get(id,0.0)]
 	if is_gear:
 		title = weapon.display_name
 		detail = weapon.description + "\n" + weapon.critical_rule
-		context = "兵器    /    " + _weapon_stats(id)
+		if id == Weapons.OFF_ID:
+			detail += "\n联动词缀规则：" + Synergy.UMBRELLA_RULE_HINT
+		context = "%s    /    %s" % [school_tag, _weapon_stats(id)]
 		if rank > 0:
 			title += "   " + Weapons.QUALITY[rank]
-			context = "攻击 +%d%%    /    %s    /    %s" % [
-				roundi((Weapons.POWER[rank]-1)*100),Weapons.MOD_NAMES[affix],Weapons.MOD_RULES[affix]]
+			context = "%s    /    攻击 +%d%%    /    %s" % [
+				school_tag, roundi((Weapons.POWER[rank]-1)*100), Weapons.MOD_NAMES[affix]]
 			if _selected and _selected.type in [&"vault_speed",&"vault_chain"]:
 				detail = ("疾行宝库    ·    满血补给与 15 魂晶已领取" if _selected.type == &"vault_speed"
 					else "无伤赤蝶    ·    遗物与 20 魂晶已领取") + "\n" + weapon.critical_rule
+	var syn_text: String = Synergy.describe_list(_synergies)
+	if not syn_text.is_empty():
+		detail += "\n联动词缀：" + syn_text
 	if cost > 0:
 		context += "    /    %d 魂币" % cost
 	menu.present(title, context, detail, rows, true, true, Gear.icon(id))
 	if any_available and is_gear and not weapon.effect.is_empty() and DisplayServer.get_name() != "headless":
 		_warm_offer(weapon)
+
+
+func _school_tag(schools: Array[int]) -> String:
+	var tags: PackedStringArray = []
+	for s: int in schools:
+		tags.append(Synergy.SCHOOL_NAMES[s])
+	return "·".join(tags) if not tags.is_empty() else "通用"
 
 
 func _warm_offer(weapon: Weapons.Weapon) -> void:
@@ -431,10 +519,31 @@ func _choice(index: int) -> void:
 				_resume()
 		&"shop":
 			_offer_item(_stock[index], _price(_stock[index]))
+		&"scroll":
+			if index < _scroll_schools.size():
+				var school: int = _scroll_schools[index]
+				var gained: float = run.state.take_scroll(school)
+				GameEvents.damage_number.emit(level.player.combat_center(), gained, &"heal")
+				hud.notice("%s卷轴 +1   ·   当前 %d 级（%.0f%% 伤害）" % [
+					Synergy.SCHOOL_NAMES[school], run.state.scrolls[school], Synergy.scroll_multiplier(run.state.scrolls[school]) * 100.0
+				])
+				run.visit().taken.append(_selected.key)
+				level.refresh_points()
+				SfxSynth.play(&"scroll")
+				_resume()
+				checkpoint()
+		&"reforge":
+			var reforged: bool = run.state.reforge_weapon(index) if index < 2 else run.state.reforge_gadget(index - 2)
+			if reforged:
+				SfxSynth.play(&"reforge")
+				var rolled: String = Synergy.describe_list(run.state.weapon_synergy_list(index) if index < 2 else run.state.gadget_synergy_list(index - 2))
+				hud.notice("重铸完成   ·   " + rolled)
+				checkpoint()
+				_reforge_modal()
 		&"offer":
 			if run.state.coins < _cost:
 				return
-			var success: bool = run.state.equip_gadget(index,_offer) if _offer in Gadgets.ALL else run.state.equip_weapon(index,_offer,_rank,_affix)
+			var success: bool = run.state.equip_gadget(index,_offer,_synergies) if _offer in Gadgets.ALL else run.state.equip_weapon(index,_offer,_rank,_affix,_synergies)
 			if success:
 				run.state.coins -= _cost
 				if _offer not in Gadgets.ALL:
@@ -443,7 +552,7 @@ func _choice(index: int) -> void:
 		&"bonus":
 			if index < level.room.offerings.size() and run.grant_vault(&"vault_chain",level.room.offerings[index]):
 				_vault_received(20)
-				_offer_item(_selected.item,0,_selected.rank,_selected.affix)
+				_offer_item(_selected.item,0,_selected.rank,_selected.affix,_selected.synergies)
 		&"altar":
 			var id: StringName = level.room.offerings[index]
 			if run.state.take_relic(id):
@@ -483,7 +592,7 @@ func _settle(won: bool) -> void:
 	var note: String = "一盏灯送一程，今夜的山路走完啦。" if won else "夜路还长。歇一歇，下次再来！"
 	if not won and run.state.curse > 0:
 		note = "诅咒未解，一击断魂。"
-	if run.map.layout == Gen.CURRENT:
+	if run.map.layout >= Gen.M3A:
 		var lore := PackedStringArray()
 		for id: String in run.poems:
 			lore.append("《" + POEM_TITLES[StringName(id)] + "》")

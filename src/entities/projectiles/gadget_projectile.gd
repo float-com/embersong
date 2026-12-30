@@ -14,6 +14,7 @@ var velocity: Vector2
 var bounces: int = 0
 var bomb: bool
 var trinity: bool = false
+var synergy_spawned: bool = false
 var _age: float = 0.0
 var _tail: PackedVector2Array = PackedVector2Array()
 var _sprite: Sprite2D
@@ -50,13 +51,17 @@ func launch(player: Node2D, at: Vector2, direction: float, enemy: Enemy = null, 
 
 
 func snapshot(foes: Array[Enemy]) -> Dictionary:
-	return {"kind":"bomb" if bomb else ("trinity" if trinity else "lamp"),"start":Snapshot.pack(global_position),
+	var data: Dictionary = {"kind":"bomb" if bomb else ("trinity" if trinity else "lamp"),"start":Snapshot.pack(global_position),
 		"vector":Snapshot.pack(velocity),"age":_age,"bounces":bounces,"target":foes.find(target)}
+	if synergy_spawned:
+		data["syn_wisp"] = true
+	return data
 
 
 func resume(data: Dictionary, user: Node2D, foes: Array[Enemy]) -> void:
 	var id: int = int(data.target)
 	var motion: Vector2 = Snapshot.unpack(data.vector)
+	synergy_spawned = bool(data.get("syn_wisp", false))
 	launch(user,Snapshot.unpack(data.start),signf(motion.x),foes[id] if id >= 0 else null,data.kind == "trinity")
 	velocity = motion
 	bounces = int(data.bounces)
@@ -130,8 +135,16 @@ func _explode() -> void:
 		if enemy == null or not enemy.is_alive() or center.distance_to(enemy.combat_center()) > Gadgets.BLAST_RADIUS:
 			continue
 		enemy.apply_blossom(caster)
-		var push := Vector2(signf(enemy.position.x - center.x) * 101, -102)
-		enemy.receive_player_hit(float(caster.call(&"blossom_damage", 26.0)), push, false, caster, &"blossom", 22.0)
+		var push_dir: float = signf(enemy.position.x - center.x)
+		var push := Vector2(push_dir * 101, -102)
+		var base_bomb: float = float(caster.call(&"blossom_damage", 26.0))
+		var t_node: Node = caster.get("tactics") as Node
+		if t_node != null and t_node.has_method(&"gadget_synergy_damage"):
+			var c_scale: float = float(caster.call(&"crimson_scroll_scale")) if caster.has_method(&"crimson_scroll_scale") else 1.0
+			base_bomb = float(t_node.call(&"gadget_synergy_damage", Gadgets.BOMB, enemy, base_bomb / maxf(0.01, c_scale), false, false))
+		var dealt: float = enemy.receive_player_hit(base_bomb, push, false, caster, &"blossom", 22.0)
+		if dealt > 0.0 and t_node != null and t_node.has_method(&"trigger_gadget_synergy"):
+			t_node.call(&"trigger_gadget_synergy", Gadgets.BOMB, enemy, push_dir if push_dir != 0.0 else 1.0, false)
 		hit = true
 	if hit:
 		HitstopManager.impact(&"heavy", Vector2.DOWN, center)
@@ -161,8 +174,18 @@ func _seek(delta: float) -> void:
 	global_position = end
 	_sprite.rotation = velocity.angle()
 	if end.distance_to(target.combat_center()) < 14.0:
-		target.receive_player_hit(14.0 if trinity else 9.0, Vector2.ZERO, false, caster, &"normal", 6.0, &"spell")
-		Effect.new().play(get_parent(), end, &"spark", signf(velocity.x), Color("#76ffea"))
+		var wisp_dmg: float = 14.0 if trinity else 9.0
+		var hit_dir: float = signf(velocity.x)
+		var hit_behind: bool = hit_dir != 0.0 and hit_dir * target.facing > 0.0
+		var t_node: Node = caster.get("tactics") as Node
+		if not trinity and not synergy_spawned and t_node != null and t_node.has_method(&"gadget_synergy_damage"):
+			wisp_dmg = float(t_node.call(&"gadget_synergy_damage", Gadgets.LANTERN, target, wisp_dmg, hit_behind, false))
+		elif trinity and caster.has_method(&"gadget_scroll_scale"):
+			wisp_dmg *= float(caster.call(&"gadget_scroll_scale", Gadgets.LANTERN))
+		var dealt: float = target.receive_player_hit(wisp_dmg, Vector2.ZERO, false, caster, &"normal", 6.0, &"spell")
+		if dealt > 0.0 and not trinity and not synergy_spawned and t_node != null and t_node.has_method(&"trigger_gadget_synergy"):
+			t_node.call(&"trigger_gadget_synergy", Gadgets.LANTERN, target, hit_dir if hit_dir != 0.0 else 1.0, false)
+		Effect.new().play(get_parent(), end, &"spark", hit_dir, Color("#76ffea"))
 		queue_free()
 
 

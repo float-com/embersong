@@ -27,6 +27,9 @@ func impact(kind: StringName, direction: Vector2 = Vector2.RIGHT, origin: Vector
 		&"light":
 			freeze = Combat.LIGHT_HITSTOP
 			shake = Combat.LIGHT_SHAKE
+		&"slab_break":
+			freeze = 0.060
+			shake = 4.8
 		&"heavy":
 			freeze = Combat.HEAVY_HITSTOP
 			shake = Combat.HEAVY_SHAKE

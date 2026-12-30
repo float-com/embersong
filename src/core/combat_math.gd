@@ -2,7 +2,85 @@ extends RefCounted
 
 const Constants = preload("res://src/core/combat_constants.gd")
 const FrameData = preload("res://src/core/frame_data.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 const TICK_EPSILON: float = 0.00001
+
+
+# Elemental / status ecology shared by headless tests and live enemies.
+class StatusState extends RefCounted:
+	var oil_left: float = 0.0
+	var burn_left: float = 0.0
+	var burn_tick: float = 0.0
+	var frost_left: float = 0.0
+
+	func clear() -> void:
+		oil_left = 0.0
+		burn_left = 0.0
+		burn_tick = 0.0
+		frost_left = 0.0
+
+	func oiled() -> bool:
+		return oil_left > TICK_EPSILON
+
+	func burning() -> bool:
+		return burn_left > TICK_EPSILON
+
+	func frosted() -> bool:
+		return frost_left > TICK_EPSILON
+
+	func apply_oil() -> void:
+		oil_left = Synergy.OIL_DURATION
+
+	func apply_burn() -> bool:
+		var ignited: bool = oiled()
+		if burn_left <= TICK_EPSILON:
+			burn_tick = Synergy.BURN_INTERVAL
+		burn_left = Synergy.BURN_DURATION
+		return ignited
+
+	func apply_frost() -> void:
+		frost_left = Synergy.FROST_DURATION
+
+	func try_ignite() -> bool:
+		if not oiled():
+			return false
+		oil_left = 0.0
+		apply_burn()
+		return true
+
+	func consume_shatter() -> float:
+		if not frosted():
+			return 1.0
+		frost_left = 0.0
+		return Synergy.SHATTER_BONUS
+
+	func speed_scale() -> float:
+		return Synergy.FROST_SLOW if frosted() else 1.0
+
+	func tick(delta: float) -> float:
+		if delta <= 0.0:
+			return 0.0
+		oil_left = maxf(0.0, oil_left - delta)
+		frost_left = maxf(0.0, frost_left - delta)
+		if burn_left <= TICK_EPSILON:
+			burn_left = 0.0
+			burn_tick = 0.0
+			return 0.0
+		var elapsed: float = minf(delta, burn_left)
+		var damage: float = 0.0
+		burn_tick -= elapsed
+		burn_left -= elapsed
+		while burn_tick <= TICK_EPSILON:
+			damage += Synergy.BURN_TICK_DAMAGE * (1.25 if oiled() else 1.0)
+			burn_tick += Synergy.BURN_INTERVAL
+		if burn_left <= TICK_EPSILON:
+			burn_left = 0.0
+			burn_tick = 0.0
+		return damage
+
+
+static func scroll_multiplier(level: int) -> float:
+	return Synergy.scroll_multiplier(level)
 
 # Refreshes the mark without delaying an already scheduled pulse.
 class Blossom extends RefCounted:

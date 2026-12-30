@@ -6,11 +6,13 @@ const Layers := preload("res://src/core/collision_layers.gd")
 const Trail := preload("res://src/entities/player/pixel_trail.gd")
 const Snapshot := preload("res://src/core/combat_snapshot.gd")
 const Constants := preload("res://src/core/combat_constants.gd")
+const Weapons := preload("res://src/core/weapon_catalog.gd")
 
 var arrow: bool = false
 var passed: bool = false
 var damage: float = 13.0
 var reflected: bool = false
+var _parry_synergies: Array[StringName] = []
 var _source: Node2D
 var _player: Node2D
 var _heading: Vector2 = Vector2.RIGHT
@@ -55,8 +57,14 @@ func _arm_arrow() -> void:
 
 
 func snapshot(foes: Array) -> Dictionary:
-	return {"kind":"arrow" if arrow else "wisp","passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
+	var data: Dictionary = {"kind":"arrow" if arrow else "wisp","passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
 		"life":_life,"owner":foes.find(_source),"reflected":reflected}
+	if not _parry_synergies.is_empty():
+		var names: Array[String] = []
+		for s: StringName in _parry_synergies:
+			names.append(String(s))
+		data["syns"] = names
+	return data
 
 
 func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
@@ -67,6 +75,10 @@ func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
 	_heading = Snapshot.unpack(data.vector)
 	_life = float(data.life)
 	passed = data.get("passed",false)
+	_parry_synergies.clear()
+	if data.has("syns") and data.syns is Array:
+		for s: Variant in data.syns:
+			_parry_synergies.append(StringName(s))
 	if data.kind == "arrow":
 		_arm_arrow()
 	reflected = data.reflected
@@ -86,6 +98,11 @@ func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 		return false
 	reflected = true
 	_player = player
+	_parry_synergies.clear()
+	if is_instance_valid(player) and "state" in player and player.state != null:
+		var off_slot: int = player.state.weapon_slots.find(Weapons.OFF_ID)
+		if off_slot >= 0:
+			_parry_synergies = player.state.weapon_synergy_list(off_slot)
 	damage *= damage_multiplier
 	_life = 3.2
 	_heading = -_heading
@@ -125,6 +142,8 @@ func hit_enemy(target: Node2D) -> bool:
 		true, _player, &"parry"
 	))
 	if applied > 0.0:
+		if is_instance_valid(_player) and not _parry_synergies.is_empty() and _player.has_method(&"apply_parry_synergies"):
+			_player.call(&"apply_parry_synergies", target, _parry_synergies)
 		if is_instance_valid(_player) and _player.has_method(&"credit_rally"):
 			_player.call(&"credit_rally", applied)
 		HitstopManager.impact(&"heavy", _heading, global_position)

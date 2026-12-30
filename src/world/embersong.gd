@@ -50,7 +50,10 @@ func _select(index: int) -> void:
 	if not title.visible or menu.visible:
 		return
 	if index in [0,1] and SaveManager.has_newer_save(title.slot):
-		_problem("本槽位含有新版存档，请切换槽位或使用新版游戏。")
+		_problem("本槽位含有新版存档，已保持只读保护，请切换槽位或使用新版游戏。")
+		return
+	if index in [0,1] and SaveManager.has_unreadable_save(title.slot):
+		_corrupted_dialog()
 		return
 	match index:
 		0:
@@ -75,6 +78,16 @@ func _select(index: int) -> void:
 						Menu.Option.new("新开一局","替换当前断点",null,Menu.RED)])
 		2: _practice()
 		3: title.reload_slot(1 + title.slot % 3)
+
+
+func _corrupted_dialog() -> void:
+	_dialog = &"corrupted"
+	menu.present("存档文件不可读", "存档 %d    /    已保留原文件" % title.slot,
+		"检测到本槽位存在损坏或无法校验的存档，未覆盖任何文件。\n建议先切换其他槽位，或在确认放弃原文件后再清除重开。", [
+			Menu.Option.new("切换其他存档槽", "切至槽位 %d" % (1 + title.slot % 3), null, Menu.JADE),
+			Menu.Option.new("保留原文件返回"),
+			Menu.Option.new("清除损坏文件并新开", "永久删除此槽损坏文件", null, Menu.RED)
+		])
 
 
 func _problem(message: String) -> void:
@@ -141,6 +154,15 @@ func _respond(index: int) -> void:
 		&"overwrite":
 			if index == 1:
 				_start()
+		&"corrupted":
+			if index == 0:
+				title.reload_slot(1 + title.slot % 3)
+			elif index == 2:
+				if SaveManager.clear_unreadable_slot(title.slot) == OK:
+					title.reload_slot(title.slot)
+					_start()
+				else:
+					_problem("无法清理损坏文件，原文件已保留。")
 		&"practice":
 			if index == 1:
 				_home.call_deferred()

@@ -44,6 +44,10 @@ func _capture() -> void:
 		_layout.free()
 		quit(0 if await _bestiary_sheet(path) and await _relic_sheet(path) else 1)
 		return
+	if "--m35-only" in OS.get_cmdline_user_args():
+		_layout.free()
+		quit(0 if await _craft(path) else 1)
+		return
 	if "--m3a-only" in OS.get_cmdline_user_args():
 		_layout.free()
 		quit(0 if await _night(path) else 1)
@@ -116,7 +120,21 @@ func _capture() -> void:
 		correct = await _expedition(path)
 	if correct:
 		correct = await _night(path)
+	if correct:
+		correct = await _craft(path)
 	quit(0 if written == OK and correct else 1)
+
+
+func _craft(path: String) -> bool:
+	var script := load("res://tests/m35_preview.gd") as Script
+	if script == null or not script.can_instantiate():
+		return false
+	var preview := script.new() as Node
+	root.add_child(preview)
+	var ok: bool = await preview.call(&"capture", path)
+	preview.queue_free()
+	await process_frame
+	return ok
 
 
 func _night(path: String) -> bool:

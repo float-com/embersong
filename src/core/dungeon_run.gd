@@ -8,6 +8,7 @@ const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Relics = preload("res://src/core/relic_catalog.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 const Combat = preload("res://src/core/combat_snapshot.gd")
 const C = preload("res://src/core/combat_constants.gd")
 const MODE: String = "wuwang"
@@ -28,11 +29,15 @@ class Visit extends RefCounted:
 	var hazard_clock: float = 0.0
 	var drops: Array[Dictionary] = []
 	var trails: Array[Dictionary] = []
+	var broken_slabs: Array[int] = []
 
 	func serialize() -> Dictionary:
-		return {"taken": taken.duplicate(), "foes": foes.duplicate(true), "cracks": cracks, "drop_x": drop_x,
+		var out: Dictionary = {"taken": taken.duplicate(), "foes": foes.duplicate(true), "cracks": cracks, "drop_x": drop_x,
 			"wave":wave, "wave_left":wave_left, "hazard_clock":hazard_clock,
 			"drops":drops.duplicate(true), "trails":trails.duplicate(true)}
+		if not broken_slabs.is_empty():
+			out["broken_slabs"] = broken_slabs.duplicate()
+		return out
 
 	func broken() -> bool:
 		return cracks >= BREAK_HITS
@@ -157,7 +162,7 @@ func rating() -> String:
 func grant_vault(key: StringName, chosen: StringName = &"") -> bool:
 	# The equipment claim has its own receipt. Declining a comparison never
 	# consumes the weapon and reopening it never awards the supplies twice.
-	if room().kind != Generator.BOSS_GATE or map.layout != Generator.CURRENT or String(key) in visit().taken:
+	if room().kind != Generator.BOSS_GATE or not map.layout >= Generator.M3A or String(key) in visit().taken:
 		return false
 	var reward: int
 	if key == &"vault_speed" and speed_open():
@@ -180,13 +185,19 @@ func base_crystals() -> int:
 
 
 func _extras() -> Dictionary:
-	return {
+	var out: Dictionary = {
 		"arrival": arrival, "elite": elite_crystals, "bonus": bonus_crystals,
 		"poems": poems.duplicate(), "defeated": defeated.duplicate(),
 		"ranks": state.weapon_ranks.duplicate(), "affixes": _strings(state.weapon_mods),
 		"streak": state.streak, "best": state.best_streak, "stream": state.proc_roll,
 		"armor": state.armor_left, "coupon": state.coupon_used, "paper": state.paper_ready
 	}
+	if map.layout >= Generator.CURRENT or map.craft_v2:
+		out["weapon_synergies"] = [_strings(state.weapon_synergy_list(0)), _strings(state.weapon_synergy_list(1))]
+		out["gadget_synergies"] = [_strings(state.gadget_synergy_list(0)), _strings(state.gadget_synergy_list(1))]
+		out["scrolls"] = state.scrolls.duplicate()
+		out["reforge_count"] = state.reforge_count
+	return out
 
 
 func _restore_extras(extra: Dictionary) -> void:
@@ -195,6 +206,10 @@ func _restore_extras(extra: Dictionary) -> void:
 	bonus_crystals = int(extra.get("bonus", 0))
 	poems.assign(extra.get("poems", []))
 	defeated.assign(extra.get("defeated", [0,0,0,0,0,0,0]))
+	state.scrolls.assign([1, 1, 1])
+	state.weapon_synergies = [[], []]
+	state.gadget_synergies = [[], []]
+	state.reforge_count = 0
 	if extra.is_empty():
 		# Reconstruct the old per-species totals from the original spawn list.
 		for id: String in visits:
@@ -205,6 +220,18 @@ func _restore_extras(extra: Dictionary) -> void:
 		return
 	state.weapon_ranks.assign(extra.ranks)
 	state.weapon_mods.assign(extra.affixes)
+	if extra.has("scrolls"):
+		state.scrolls.assign([int(extra.scrolls[0]), int(extra.scrolls[1]), int(extra.scrolls[2])])
+	if extra.has("weapon_synergies"):
+		for slot: int in 2:
+			var w_syns: Array[StringName] = State._synergy_list(extra.weapon_synergies[slot])
+			state.weapon_synergies[slot] = Synergy.normalize_legacy_synergies(state.weapon_slots[slot], w_syns)
+	if extra.has("gadget_synergies"):
+		for slot: int in 2:
+			var g_syns: Array[StringName] = State._synergy_list(extra.gadget_synergies[slot])
+			# Free, deterministic, idempotent migration for legacy M3.5 gadget rolls.
+			state.gadget_synergies[slot] = Synergy.normalize_legacy_synergies(state.gadget_slots[slot], g_syns)
+	state.reforge_count = int(extra.get("reforge_count", 0))
 	state.streak = int(extra.streak)
 	state.best_streak = int(extra.best)
 	state.proc_roll = int(extra.stream)
@@ -234,12 +261,23 @@ func serialize() -> Dictionary:
 	}
 
 
+static func _is_m35_v2_layout(data: Dictionary) -> bool:
+	if int(data.get("layout_version", Generator.LEGACY)) != Generator.M3A:
+		return false
+	var rmap: Variant = data.get("room_map")
+	if not rmap is Dictionary or not (rmap as Dictionary).has(Generator.ENTRY):
+		return false
+	var entry: Variant = (rmap as Dictionary)[Generator.ENTRY]
+	return entry is Dictionary and (entry as Dictionary).has("biome")
+
+
 func restore(data: Dictionary) -> bool:
 	if not valid_data(data):
 		return false
 	run_seed = String(data.seed).to_int()
 	run_id = data.run_id
-	map.generate(run_seed, int(data.get("layout_version",Generator.LEGACY)))
+	var lv: int = int(data.get("layout_version", Generator.LEGACY))
+	map.generate(run_seed, lv, _is_m35_v2_layout(data))
 	current = data.room_id
 	visits.clear()
 	for id: String in data.explored_rooms:
@@ -261,6 +299,9 @@ func restore(data: Dictionary) -> bool:
 		progress.hazard_clock = float(record.get("hazard_clock",0))
 		progress.drops.assign(record.get("drops",[]).duplicate(true))
 		progress.trails.assign(record.get("trails",[]).duplicate(true))
+		progress.broken_slabs.clear()
+		for slab_idx: Variant in record.get("broken_slabs", []):
+			progress.broken_slabs.append(int(slab_idx))
 		for drop: Dictionary in progress.drops:
 			drop.value = int(drop.value)
 			drop.bounces = int(drop.bounces)
@@ -306,7 +347,7 @@ static func valid_data(data: Dictionary) -> bool:
 	if data.expedition_version == 1:
 		if data.has("extras") or data.has("layout_version"):
 			return false
-	elif data.get("layout_version") != Generator.LEGACY and data.get("layout_version") != Generator.CURRENT:
+	elif not _counter(data.get("layout_version")) or int(data.get("layout_version")) not in [Generator.LEGACY, Generator.M3A, Generator.CURRENT]:
 		return false
 	if not data.get("seed") is String or not data.seed.is_valid_int() or str(String(data.seed).to_int()) != data.seed:
 		return false
@@ -338,7 +379,7 @@ static func valid_data(data: Dictionary) -> bool:
 		return false
 	if not _pair(data.get("position")) or not _pair(data.get("velocity")) or not data.get("air_jump_used") is bool:
 		return false
-	if data.get("facing") not in [-1.0, 1.0] or data.position[0] < 16 or data.position[1] > Generator.FLOOR_Y + 1:
+	if data.get("facing") not in [-1.0, 1.0] or data.position[0] < 16:
 		return false
 	for key: String in HERO_TIMERS:
 		if not _number(data.timers.get(key)) or data.timers[key] < 0.0:
@@ -346,7 +387,9 @@ static func valid_data(data: Dictionary) -> bool:
 	if data.timers.energy > 100.0 or data.timers.lantern_left > Gadgets.LANTERN_DURATION or data.timers.skill_bonus > 4.0:
 		return false
 	var expected := Generator.new()
-	expected.generate(String(data.seed).to_int(), int(data.get("layout_version", Generator.LEGACY)))
+	var lv: int = int(data.get("layout_version", Generator.LEGACY))
+	var legacy_m35: bool = _is_m35_v2_layout(data)
+	expected.generate(String(data.seed).to_int(), lv, legacy_m35)
 	if not _same_layout(expected.serialize(), data.room_map) or data.progress.size() != data.explored_rooms.size():
 		return false
 	for id: String in data.explored_rooms:
@@ -356,8 +399,21 @@ static func valid_data(data: Dictionary) -> bool:
 		return false
 	var room_data: Generator.Room = expected.rooms[data.room_id]
 	var progress: Dictionary = data.progress[data.room_id]
-	if data.position[0] > room_data.width - 16 or data.position[1] < room_data.top() - 640 or absf(data.velocity[0]) > 10000 or absf(data.velocity[1]) > 10000:
+	if data.position[0] > room_data.width - 16 or data.position[1] < room_data.top() - 640 or data.position[1] > room_data.bottom_floor() + 1 or absf(data.velocity[0]) > 10000 or absf(data.velocity[1]) > 10000:
 		return false
+	if data.position[1] > Generator.FLOOR_Y + 4:
+		if not room_data.has_sunken():
+			return false
+		var broken_list: Array = progress.get("broken_slabs", [])
+		if broken_list.is_empty():
+			return false
+		var in_any_crypt: bool = false
+		for c: Rect2i in room_data.crypts:
+			if data.position[0] >= c.position.x and data.position[0] <= c.end.x and data.position[1] <= c.end.y + 1:
+				in_any_crypt = true
+				break
+		if not in_any_crypt:
+			return false
 	if not room_data.hidden_exit.is_empty() and progress.cracks < BREAK_HITS and data.position[0] >= room_data.wall_x():
 		return false
 	var equipped: int = int(data.drawn_slot)
@@ -388,10 +444,33 @@ static func _valid_extras(data: Dictionary, expected: Generator) -> bool:
 			return false
 	if not extra.get("coupon") is bool or not extra.get("paper") is bool or not _number(extra.get("armor")) or extra.armor < 0 or extra.armor > C.CHARM_ARMOR:
 		return false
+	var strict_synergy: bool = expected.layout >= Generator.CURRENT
+	if extra.has("scrolls"):
+		if not extra.scrolls is Array or extra.scrolls.size() != Synergy.SCHOOL_COUNT:
+			return false
+		for lv: Variant in extra.scrolls:
+			if not _counter(lv) or int(lv) < 1 or int(lv) > 50:
+				return false
+	if extra.has("weapon_synergies"):
+		if not extra.weapon_synergies is Array or extra.weapon_synergies.size() != 2:
+			return false
+		for slot: int in 2:
+			var ok_w: bool = Synergy.valid_item_synergies(StringName(data.weapons[slot]), extra.weapon_synergies[slot], 2) if strict_synergy else Synergy.valid_synergies(extra.weapon_synergies[slot], 2)
+			if not ok_w:
+				return false
+	if extra.has("gadget_synergies"):
+		if not extra.gadget_synergies is Array or extra.gadget_synergies.size() != 2:
+			return false
+		for slot: int in 2:
+			var ok_g: bool = Synergy.valid_item_synergies(StringName(data.skills[slot]), extra.gadget_synergies[slot], 2) if strict_synergy else Synergy.valid_synergies(extra.gadget_synergies[slot], 2)
+			if not ok_g:
+				return false
+	if extra.has("reforge_count") and (not _counter(extra.reforge_count) or int(extra.reforge_count) > 99):
+		return false
 	if not _number(extra.get("arrival")) or (extra.arrival < 0.0 and extra.arrival != -1.0) or extra.arrival > data.elapsed_seconds:
 		return false
 	var earned: int = 0
-	if data.progress.has(expected.gate_id) and expected.layout == Generator.CURRENT:
+	if data.progress.has(expected.gate_id) and expected.layout >= Generator.M3A:
 		var receipts: Array = data.progress[expected.gate_id].taken
 		if "vault_speed" in receipts:
 			if extra.arrival < 0.0 or extra.arrival > C.SPEED_TARGET:
@@ -437,6 +516,14 @@ static func _valid_field(record: Dictionary, area: Generator.Room) -> bool:
 	for patch: Variant in record.trails:
 		if not patch is Dictionary or not _pair(patch.get("pos")) or not _number(patch.get("left")) or patch.left <= 0 or patch.left > C.FIRE_PATH_TIME:
 			return false
+	if record.has("broken_slabs"):
+		if not record.broken_slabs is Array:
+			return false
+		var seen_slabs: Dictionary[int, bool] = {}
+		for idx: Variant in record.broken_slabs:
+			if not _counter(idx) or int(idx) >= area.slabs.size() or seen_slabs.has(int(idx)):
+				return false
+			seen_slabs[int(idx)] = true
 	return true
 
 
@@ -474,13 +561,17 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 		for key: String in FOE_VALUES:
 			if not _number(foe.get(key)) or foe[key] < 0:
 				return false
-		if foe.has("aim") or room_data.layout == Generator.CURRENT:
+		if foe.has("aim") or room_data.is_expanded():
 			if not _pair(foe.get("aim")) or not _pair(foe.get("dive_vector")) or not foe.get("reaper_push") is bool:
 				return false
 			if not _number(foe.get("ward")) or foe.ward != floorf(foe.ward) or foe.ward < -1 or foe.ward >= record.foes.size():
 				return false
 			for field: String in ["exposed","trap_left","trail_left"]:
 				if not _number(foe.get(field)) or foe[field] < 0 or foe[field] > C.EROSION_TIME:
+					return false
+		if foe.has("oil") or foe.has("ignite") or foe.has("frost"):
+			for s_key: String in ["oil", "ignite", "ignite_tick", "frost"]:
+				if foe.has(s_key) and (not _number(foe.get(s_key)) or foe[s_key] < 0):
 					return false
 		if not _counter(foe.marks) or foe.marks > 5 or (foe.marks > 0 and foe.pulse <= 0):
 			return false
@@ -507,7 +598,7 @@ static func _valid_claims(record: Dictionary, room_data: Generator.Room) -> bool
 		if site.kind == &"shop":
 			for item: StringName in Generator.shop_stock(site.item):
 				allowed.append("sold_" + String(item))
-		elif site.kind not in [&"poem", &"finish", &"spoils"]:
+		elif site.kind not in [&"poem", &"finish", &"spoils", &"reforge"]:
 			allowed.append("site_%d" % i)
 	if record.drop_x > 0:
 		allowed.append("elite_chest")

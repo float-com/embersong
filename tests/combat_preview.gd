@@ -72,6 +72,11 @@ func _deflect() -> bool:
 	await _ticks(9)
 	if not _player.parry_active() or not await _snap("guard"):
 		return false
+	# Start a fresh guard window for the projectile test so synchronous PNG disk I/O
+	# during _snap("guard") never consumes the final 2 active frames on catch-up ticks.
+	await _reset(false)
+	InputRouter.buffer_action(&"parry")
+	await _ticks(2)
 	var shot := _court.wisp.launch_wisp() as Projectile
 	shot.global_position = _player.combat_center() + Vector2(14, 0)
 	var damage: float = shot.damage

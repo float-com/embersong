@@ -99,14 +99,16 @@ func _check_maps() -> bool:
 	var min_population: int = 999
 	var max_population: int = 0
 	var waves: Dictionary[int, int] = {}
+	var slab_states: int = 0
 	for value: int in range(-RADIUS, RADIUS):
 		generator.generate(value)
 		if not generator.valid():
-			printerr("Invalid map at seed ", value, ": ", generator.serialize())
+			printerr("Invalid map at seed ", value, " (", generator.last_error, "): ", generator.serialize())
 			return false
 		var population: int = 0
 		for area: Gen.Room in generator.rooms.values():
 			population += area.spawns.size()
+			slab_states += 1 + area.slabs.size() + int(area.slabs.size() > 1)
 			if area.kind == Gen.AMBUSH:
 				var count: int = area.waves.size()
 				waves[count] = waves.get(count, 0) + 1
@@ -114,7 +116,7 @@ func _check_maps() -> bool:
 		max_population = maxi(max_population, population)
 		var size: int = generator.rooms.size()
 		sizes[size] = sizes.get(size, 0) + 1
-	print("M3A population %d-%d, ambush wave counts %s" % [min_population, max_population, str(waves)])
+	print("M3A/M3.5.1 population %d-%d, ambush wave counts %s, room-slab states verified %d" % [min_population, max_population, str(waves), slab_states])
 	if min_population < 45 or max_population > 65 or sizes.size() != 5 or waves.size() != 2:
 		return false
 	print("Graph and jump checks passed for %d seeds [%d, %d], rooms %s" % [

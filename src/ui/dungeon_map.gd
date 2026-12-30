@@ -104,7 +104,7 @@ static func paint(canvas: CanvasItem, run: Run, rect: Rect2, large: bool, live_c
 					canvas.draw_circle(marker,4,THREAT,true,-1,true)
 			else:
 				canvas.draw_rect(Rect2(marker-Vector2(2,1),Vector2(3,3)),JADE if clear else THREAT)
-		if room.kind == Gen.BOSS_GATE and room.layout == Gen.CURRENT:
+		if room.kind == Gen.BOSS_GATE and room.is_expanded():
 			for n: int in 2:
 				var center := p+Vector2((2*n-1)*(14 if large else 3),-size.y*0.5-(15 if large else 5))
 				var unlocked: bool = run.speed_open() if n==0 else run.chain_open()

@@ -30,7 +30,7 @@ func configure(run: Run, player: Player, actors: Array[Enemy]) -> void:
 
 
 func leave_embers(at: Vector2) -> void:
-	var p := Vector2(roundf(at.x),room.ground_below(at))
+	var p := Vector2(roundf(at.x),room.ground_below(at, visit.broken_slabs))
 	if not visit.trails.is_empty():
 		var previous: Array = visit.trails.back().pos
 		if absf(previous[0]-p.x) < 6 and p.y == previous[1]:

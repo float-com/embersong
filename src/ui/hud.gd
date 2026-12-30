@@ -477,6 +477,9 @@ func _on_damage(at: Vector2, amount: float, kind: StringName) -> void:
 		&"blossom":
 			tint = Color("#ff797c")
 			pixels = 17
+		&"burn":
+			tint = Color("#ff9d42")
+			pixels = 17
 		&"hurt":
 			message = "-%d" % roundi(amount)
 			tint = Color("#ff8f79")

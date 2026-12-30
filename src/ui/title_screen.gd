@@ -22,6 +22,7 @@ signal selected(index: int)
 var slot: int = 1
 var meta: Dictionary
 var data: Dictionary
+var slot_status: StringName = &"empty"
 var choice: int = 1
 var _clock: float = 0.0
 var _stick: bool = false
@@ -54,8 +55,9 @@ func _ready() -> void:
 func reload_slot(value: int) -> void:
 	_pad = InputRouter.active_device == &"gamepad"
 	slot = value
+	slot_status = SaveManager.slot_state(slot)
 	meta = SaveManager.load_meta(slot)
-	data = SaveManager.playable_run(slot)
+	data = SaveManager.playable_run(slot) if slot_status == &"playable" else {}
 	choice = 0 if can_continue() else 1
 	var outfit := Outfits.get_outfit(StringName(meta.equipped_outfit))
 	_palette = Pixel.palette_material(outfit.palette)
@@ -65,6 +67,8 @@ func reload_slot(value: int) -> void:
 
 
 func can_continue() -> bool:
+	if slot_status in [&"future", &"corrupted"]:
+		return false
 	return data.get("mode") == Run.MODE or (data.get("room_id") == "training_courtyard" and float(data.get("hp",0)) > 0)
 
 
@@ -236,11 +240,16 @@ func _options(base: Vector2) -> void:
 			_diamond(edge,4,Color(hue,0.75))
 		_text(NAMES[i],edge+Vector2(29,10),28,hue,Type.display_font())
 		var hint: String = ["暂无断点","无妄坡","自由试招",""][i]
-		if i == 0 and available:
-			if data.get("mode") == Run.MODE:
-				hint = "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]
-			else:
-				hint = "练功庭院"
+		if i == 0:
+			if slot_status == &"future":
+				hint = "新版存档（只读）"
+			elif slot_status == &"corrupted":
+				hint = "存档损坏（已保护）"
+			elif available:
+				if data.get("mode") == Run.MODE:
+					hint = "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]
+				else:
+					hint = "练功庭院"
 		if i == 3:
 			for j: int in 3:
 				var x := edge+Vector2(226+j*53, 0)

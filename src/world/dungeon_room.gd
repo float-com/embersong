@@ -5,6 +5,9 @@ extends "res://src/world/night_stage.gd"
 const C = preload("res://src/core/combat_constants.gd")
 const Spirit = preload("res://src/art/spirit_effect.gd")
 const Architecture = preload("res://src/art/night_architecture.gd")
+const BiomeArt = preload("res://src/art/biome_art.gd")
+const ClimbChain = preload("res://src/world/climb_chain.gd")
+const BreakableFloor = preload("res://src/world/breakable_floor.gd")
 const Vault = preload("res://src/art/vault_art.gd")
 const Field = preload("res://src/world/hazard_field.gd")
 const Pickup = preload("res://src/world/spirit_pickup.gd")
@@ -19,6 +22,7 @@ const Effect = preload("res://src/art/combat_effect.gd")
 const Trail = preload("res://src/entities/player/pixel_trail.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 
 signal reward_received(coins: int, crystals: int, elite: bool)
 signal passage_opened
@@ -36,6 +40,7 @@ class Point extends RefCounted:
 	var price: int
 	var rank: int = 0
 	var affix: StringName = &""
+	var synergies: Array[StringName] = []
 	var image: Sprite2D
 	var glow: PointLight2D
 	var used: bool = false
@@ -43,6 +48,9 @@ class Point extends RefCounted:
 
 var field: Field
 var pickups: Array[Pickup] = []
+var chains: Array[ClimbChain] = []
+var slabs: Array[BreakableFloor] = []
+var _sconce_lights: Array[PointLight2D] = []
 var _save_delay: float = 0
 var run: Run
 var room: Generator.Room
@@ -58,7 +66,7 @@ var _incense: Array[Vector2] = []
 func _ready() -> void:
 	room = run.room()
 	stage_width = room.width
-	if room.layout == Generator.CURRENT:
+	if room.is_expanded():
 		stage_bounds = Rect2(room.bounds())
 	elif room.kind == Generator.SHAFT:
 		ceiling = room.top() - 20
@@ -66,7 +74,7 @@ func _ready() -> void:
 	_scenery()
 	_masonry()
 	_spawn_hero()
-	if room.layout == Generator.CURRENT:
+	if room.is_expanded():
 		field = Field.new()
 		field.configure(run,player,foes)
 		add_child(field)
@@ -109,21 +117,45 @@ func _scenery() -> void:
 	_sky._panorama.flip_h = room.variant == 3
 	_sky.vertical = room.vertical()
 	_sky.travel_width = stage_width
+	var indoor: bool = false
+	if room.has_craft():
+		var biome_id: int = room.sub_biome()
+		indoor = biome_id == Generator.BIOME_INDOOR
+		_sky.configure_biome(biome_id, Rect2(room.bounds()), run.run_seed + room.variant * 41)
+		var ambient := get_node_or_null("NightAmbient") as CanvasModulate
+		var moon := get_node_or_null("Moonlight") as DirectionalLight2D
+		if ambient != null:
+			if indoor:
+				ambient.color = Color("#2e2944")
+			elif biome_id == Generator.BIOME_TOWER:
+				ambient.color = Color("#3c3756")
+			else:
+				ambient.color = Color("#4a4362")
+		if moon != null:
+			moon.energy = 0.24 if indoor else (0.50 if biome_id == Generator.BIOME_TOWER else 0.65)
 	_landmarks()
-	for x: int in range(22, room.width-39, 48):
-		var rail := _picture(_terrain, Props.railing(), Vector2(x,213))
-		rail.modulate = Color("#a88caf")
-		if (x + room.variant) % 5 != 1:
-			_picture(_terrain, Props.bushes(), Vector2(x-8,221), x % 4 == 2)
+	if indoor:
+		_indoor_sconces()
+		_weathered_details(true)
+	else:
+		for x: int in range(22, room.width-39, 48):
+			var rail := _picture(_terrain, Props.railing(), Vector2(x,213))
+			rail.modulate = Color("#a88caf")
+			if (x + room.variant) % 5 != 1:
+				_picture(_terrain, Props.bushes(), Vector2(x-8,221), x % 4 == 2)
+		if room.has_craft():
+			_weathered_details(false)
 	for x: int in [100, room.width-122]:
 		if x > 400 and not room.hidden_exit.is_empty():
+			continue
+		if indoor:
 			continue
 		var flip: bool = x > 320
 		_picture(_terrain, Props.lamp_post(), Vector2(x-9 if not flip else x-35,144),flip)
 		_hang_lantern(Vector2(x+(-23 if flip else 23),162),6)
 	if room.kind in [Generator.ALTAR, Generator.CURSED_CHEST, Generator.BOSS_GATE, Generator.ELITE, Generator.SHOP]:
 		_lantern_arc()
-		_add_light(_terrain,Vector2(318,195),tint,0.60,211)
+		_add_light(_terrain,Vector2(318,195),tint,0.52 if indoor else 0.60,211)
 	if room.vertical():
 		for i: int in range(1, 5):
 			var x: int = 21 if i % 2 == 0 else room.width-69
@@ -131,12 +163,42 @@ func _scenery() -> void:
 			strut.scale = Vector2(1.9,1.4)
 			strut.position.x -= 23.0 if x > 21 else 0.0
 			_hang_lantern(Vector2(x+24,92-i*65),9)
-	_add_light(_terrain, Vector2(154,196), Color("#bddaff"), 0.61, 193)
-	_add_light(_terrain, Vector2(447,183), Color("#78caba"), 0.46, 165)
+	if not indoor:
+		_add_light(_terrain, Vector2(154,196), Color("#bddaff"), 0.61, 193)
+		_add_light(_terrain, Vector2(447,183), Color("#78caba"), 0.46, 165)
+
+
+func _indoor_sconces() -> void:
+	var sconce_tex: CanvasTexture = BiomeArt.wall_sconce()
+	var step: float = 216.0 if room.width >= 900 else 184.0
+	var sx: float = 118.0
+	while sx < room.width - 96.0:
+		var holder := _picture(_terrain, sconce_tex, Vector2(roundf(sx - 10.0), 146.0))
+		holder.z_index = -3
+		var flame := _add_light(_terrain, Vector2(sx, 156.0), Color("#ff8a48"), 1.62, 168.0)
+		_sconce_lights.append(flame)
+		sx += step
+
+
+func _weathered_details(indoor: bool) -> void:
+	var stele_tex: CanvasTexture = BiomeArt.weathered_stele()
+	var moss_tex: CanvasTexture = BiomeArt.moss_clump()
+	var stride: int = 164 if room.width >= 900 else 148
+	var x: int = 86 + (room.variant * 23) % 44
+	var idx: int = 0
+	while x < room.width - 92:
+		if (idx + room.variant) % 2 == 0:
+			var stele := _picture(_terrain, stele_tex, Vector2(x, 240 - stele_tex.get_height()), idx % 3 == 0)
+			stele.z_index = -2
+			stele.modulate = Color("#8f9cb8") if indoor else Color("#a9b8cc")
+		var clump := _picture(_terrain, moss_tex, Vector2(x - 12, 232), idx % 2 == 1)
+		clump.z_index = 1
+		idx += 1
+		x += stride
 
 
 func _landmarks() -> void:
-	if room.layout == Generator.CURRENT:
+	if room.is_expanded():
 		_pavilions()
 	if room.kind == Generator.SECRET:
 		var glow := CanvasItemMaterial.new()
@@ -167,7 +229,7 @@ func _landmarks() -> void:
 			var x: int = 147 if side == 0 else room.width-147
 			if room.kind == Generator.BOSS_GATE:
 				x = 404 if side == 0 else 569
-				if room.layout == Generator.CURRENT:
+				if room.is_expanded():
 					x = 83 if side == 0 else 588
 			if room.kind != Generator.SECRET:
 				var post := _picture(_terrain,Decor.prop(&"watch"),Vector2(x-27,110))
@@ -179,7 +241,7 @@ func _landmarks() -> void:
 			flag.z_index = -1
 			_banners.append(flag)
 	if room.kind in [Generator.ALTAR, Generator.BOSS_GATE, Generator.CURSED_CHEST]:
-		for x: int in ([229,397] if room.kind != Generator.BOSS_GATE else [265,447] if room.layout == Generator.CURRENT else [296,369]):
+		for x: int in ([229,397] if room.kind != Generator.BOSS_GATE else [265,447] if room.is_expanded() else [296,369]):
 			var burner := _picture(_terrain,Decor.prop(&"votive"),Vector2(x-34,171))
 			burner.modulate = Color("#cbadc3")
 			burner.z_index = -1
@@ -251,30 +313,72 @@ func _drift_lights() -> void:
 
 
 func _masonry() -> void:
-	_solid(Rect2i(16,240,room.width-32,16), &"stone_edge", Layers.WORLD)
-	for row: int in 4:
-		for column: int in room.width/16:
-			var tile: Sprite2D = _tile(_terrain, &"stone", Vector2(column * 16, 256 + row * 16), column%3 == 0)
-			var v: float = 0.67 - row * 0.16
-			tile.modulate = Color(v * 0.84, v * 0.96, v)
+	if room.floor_segments.is_empty():
+		_solid(Rect2i(16,240,room.width-32,16), &"stone_edge", Layers.WORLD)
+		for row: int in 4:
+			for column: int in room.width/16:
+				var tile: Sprite2D = _tile(_terrain, &"stone", Vector2(column * 16, 256 + row * 16), column%3 == 0)
+				var v: float = 0.67 - row * 0.16
+				tile.modulate = Color(v * 0.84, v * 0.96, v)
+	else:
+		_build_sunken_floor()
 	var crown: int = mini(96, room.top() - 112)
-	if room.layout == Generator.CURRENT:
+	if room.is_expanded():
 		_solid(Rect2i(0,room.bounds().position.y,room.width,16),&"",Layers.WORLD)
 		crown = maxi(room.bounds().position.y, crown)
+	var wall_bottom: int = room.bounds().end.y if room.has_sunken() else 256
 	for x: int in [0, room.width - 16]:
-		_solid(Rect2i(x,crown,16,256-crown), &"wall", Layers.WORLD)
+		_solid(Rect2i(x,crown,16,wall_bottom-crown), &"wall", Layers.WORLD)
 		_solid(Rect2i(x,crown-480,16,480), &"", Layers.WORLD)
 		_picture(_terrain, Props.coping(), Vector2(x-4,crown-12))
 	for platform: Rect2i in room.platforms:
-		_solid(platform, &"platform", Layers.ONEWAY, true)
+		var is_terrace: bool = platform in room.terraces
+		var matching_slab: int = -1
+		for s_idx: int in room.slabs.size():
+			var s_rect: Rect2i = room.slabs[s_idx]
+			if s_rect.position.y == platform.position.y and s_rect.position.x >= platform.position.x and s_rect.end.x <= platform.end.x:
+				matching_slab = s_idx
+				break
+		if is_terrace:
+			_draw_terrace_support(platform, matching_slab >= 0)
+		if matching_slab >= 0:
+			var s_rect: Rect2i = room.slabs[matching_slab]
+			var left_w: int = s_rect.position.x - platform.position.x
+			var right_w: int = platform.end.x - s_rect.end.x
+			if left_w > 0:
+				_platform_segment(Rect2i(platform.position.x, platform.position.y, left_w, 16), is_terrace)
+			if right_w > 0:
+				_platform_segment(Rect2i(s_rect.end.x, platform.position.y, right_w, 16), is_terrace)
+			var slab_node := BreakableFloor.new()
+			slab_node.setup(matching_slab, s_rect, matching_slab in run.visit().broken_slabs, false)
+			slab_node.shattered.connect(_on_slab_shattered)
+			_terrain.add_child(slab_node)
+			slabs.append(slab_node)
+		else:
+			_platform_segment(platform, is_terrace)
 		var left := Vector2(platform.position)
 		var right := left + Vector2(platform.size.x,0)
-		_picture(_terrain,Props.bracket(),left)
-		_picture(_terrain,Props.bracket(),right-Vector2(25,0),true)
-		_picture(_terrain,Props.tassel(),left+Vector2(6,16))
-		_picture(_terrain,Props.tassel(),right+Vector2(-11,16))
+		if not is_terrace:
+			_picture(_terrain,Props.bracket(),left)
+			_picture(_terrain,Props.bracket(),right-Vector2(25,0),true)
+			_picture(_terrain,Props.tassel(),left+Vector2(6,16))
+			_picture(_terrain,Props.tassel(),right+Vector2(-11,16))
 		if platform.position.y >= 145 or room.vertical():
 			_hang_lantern(left+Vector2(28,8),5)
+	for st: Rect2i in room.steps:
+		_build_step(st)
+	for link: Vector3i in room.chains:
+		var slab_gate: int = -1
+		if link.z > Generator.FLOOR_Y:
+			for s_idx: int in room.slabs.size():
+				var s_rect: Rect2i = room.slabs[s_idx]
+				if s_rect.position.y == Generator.FLOOR_Y and link.x >= s_rect.position.x and link.x <= s_rect.end.x:
+					slab_gate = s_idx
+					break
+		var chain := ClimbChain.new()
+		chain.setup(float(link.x), float(link.y), float(link.z), slab_gate)
+		_terrain.add_child(chain)
+		chains.append(chain)
 	if not room.hidden_exit.is_empty():
 		_solid(Rect2i(room.wall_x(),-460,16,524), &"", Layers.WORLD)
 		_solid(Rect2i(room.wall_x(),64,16,80), &"wall", Layers.WORLD)
@@ -296,6 +400,88 @@ func _masonry() -> void:
 			_add_light(_wall, Vector2(0,49), Decor.JADE, 0.68, 76)
 
 
+func _build_sunken_floor() -> void:
+	# 1. Segmented solid main floor at Y=240
+	for seg: Rect2i in room.floor_segments:
+		_solid(seg, &"stone_edge", Layers.WORLD)
+	# 2. Solid WORLD cracked stone slabs sealing the crypt openings
+	for s_idx: int in room.slabs.size():
+		var s_rect: Rect2i = room.slabs[s_idx]
+		if s_rect.position.y != Generator.FLOOR_Y:
+			continue
+		var slab_node := BreakableFloor.new()
+		slab_node.setup(s_idx, s_rect, s_idx in run.visit().broken_slabs, true)
+		slab_node.shattered.connect(_on_slab_shattered)
+		_terrain.add_child(slab_node)
+		slabs.append(slab_node)
+	# 3. Subterranean foundation + real sunken crypt chambers (Y=256..320+)
+	var bottom_y: int = room.bounds().end.y
+	var cursor_x: int = 16
+	for crypt: Rect2i in room.crypts:
+		if crypt.position.x > cursor_x:
+			_solid(Rect2i(cursor_x, 256, crypt.position.x - cursor_x, bottom_y - 256), &"", Layers.WORLD)
+			_fill_stone_blocks(Rect2i(cursor_x, 256, crypt.position.x - cursor_x, bottom_y - 256))
+		# Sunken crypt interior masonry backdrop (shaded so sconces & Homa light it!)
+		var wall_tex: CanvasTexture = BiomeArt.crypt_wall()
+		var cols: int = ceili(float(crypt.size.x) / 64.0)
+		for c: int in cols:
+			var bx: int = crypt.position.x + c * 64
+			var tile := _picture(_terrain, wall_tex, Vector2(bx, crypt.position.y))
+			tile.z_index = -8
+			tile.region_enabled = true
+			tile.region_rect = Rect2(0, 0, mini(64, crypt.end.x - bx), mini(64, crypt.size.y))
+			tile.modulate = Color("#8f9cb8")
+		# Carved recessed archway & warm flickering bronze wall sconce inside the crypt
+		var arch_x: int = crypt.position.x + (crypt.size.x - 48) / 2
+		var arch := _picture(_terrain, BiomeArt.terrace_arch(), Vector2(arch_x, crypt.end.y - 48))
+		arch.z_index = -7
+		arch.modulate = Color("#9aa9c4")
+		var sconce_x: float = float(crypt.end.x - 34)
+		var sconce := _picture(_terrain, BiomeArt.wall_sconce(), Vector2(sconce_x - 10.0, float(crypt.position.y + 12)))
+		sconce.z_index = -6
+		var sconce_light := _add_light(_terrain, Vector2(sconce_x, float(crypt.position.y + 22)), Color("#ff9852"), 1.75, 162.0)
+		_sconce_lights.append(sconce_light)
+		var cool_glow := _add_light(_terrain, Vector2(float(crypt.position.x + 60), float(crypt.end.y - 22)), Color("#76f0d8"), 0.85, 128.0)
+		_sconce_lights.append(cool_glow)
+		# Walkable sunken crypt floor at Y = crypt.end.y (320) + solid bedrock underneath
+		_solid(Rect2i(crypt.position.x, crypt.end.y, crypt.size.x, 16), &"stone_edge", Layers.WORLD)
+		if bottom_y > crypt.end.y + 16:
+			_solid(Rect2i(crypt.position.x, crypt.end.y + 16, crypt.size.x, bottom_y - (crypt.end.y + 16)), &"", Layers.WORLD)
+			_fill_stone_blocks(Rect2i(crypt.position.x, crypt.end.y + 16, crypt.size.x, bottom_y - (crypt.end.y + 16)))
+		cursor_x = crypt.end.x
+	if cursor_x < room.width - 16:
+		_solid(Rect2i(cursor_x, 256, room.width - 16 - cursor_x, bottom_y - 256), &"", Layers.WORLD)
+		_fill_stone_blocks(Rect2i(cursor_x, 256, room.width - 16 - cursor_x, bottom_y - 256))
+
+
+func _fill_stone_blocks(area: Rect2i) -> void:
+	var cols: int = ceili(float(area.size.x) / 16.0)
+	var rows: int = ceili(float(area.size.y) / 16.0)
+	for row: int in rows:
+		var y: int = area.position.y + row * 16
+		var v: float = maxf(0.24, 0.67 - float(row) * 0.09)
+		for col: int in cols:
+			var x: int = area.position.x + col * 16
+			if x >= area.end.x or y >= area.end.y:
+				continue
+			var tile: Sprite2D = _tile(_terrain, &"stone", Vector2(x, y), (col + row) % 3 == 0)
+			tile.modulate = Color(v * 0.84, v * 0.96, v)
+
+
+func _build_step(st: Rect2i) -> void:
+	# Crypt return perch (y == 282) is one-way so Dive Slam falls cleanly through and jumps ascend cleanly.
+	var is_return_perch: bool = st.position.y > Generator.FLOOR_Y and st.position.y < Generator.CRYPT_Y - 24
+	_solid(st, &"", Layers.ONE_WAY if is_return_perch else Layers.WORLD, is_return_perch)
+	var cap: CanvasTexture = BiomeArt.terrace_cap()
+	var body: CanvasTexture = BiomeArt.terrace_body()
+	var cols: int = maxi(1, ceili(float(st.size.x) / 16.0))
+	for col: int in cols:
+		var px: int = mini(st.position.x + col * 16, st.end.x - 16)
+		_picture(_terrain, cap, Vector2(px, st.position.y), col % 2 == 1)
+		if not is_return_perch and st.size.y > 16:
+			_picture(_terrain, body, Vector2(px, st.position.y + 16), col % 2 == 0)
+
+
 func _spawn_hero() -> void:
 	player = Player.new()
 	player.name = "HuTao"
@@ -307,7 +493,7 @@ func _spawn_hero() -> void:
 	player._invulnerable_left = run.invulnerable
 	player._air_jump_used = run.air_jump_used
 	add_child(player)
-	if room.layout == Generator.CURRENT:
+	if room.is_expanded():
 		player._sprite.self_modulate = Color(1.23,1.17,1.17)
 		_add_light(player,Vector2(-7,-32),Color("#ffdbb0"),0.37,61)
 	player.snap_companion()
@@ -351,7 +537,7 @@ func wake_wardens() -> void:
 
 
 func floor_at(point: Vector2) -> float:
-	return room.ground_below(point)
+	return room.ground_below(point, run.visit().broken_slabs)
 
 
 func _physics_process(delta: float) -> void:
@@ -380,6 +566,8 @@ func _process(delta: float) -> void:
 	_drift_lights()
 	if not _incense.is_empty():
 		queue_redraw()
+	for i: int in _sconce_lights.size():
+		_sconce_lights[i].energy = 1.54 + 0.19 * sin(_clock * 6.4 + float(i) * 1.9) + 0.08 * sin(_clock * 13.7 - float(i))
 	for i: int in points.size():
 		var point: Point = points[i]
 		if point.glow != null:
@@ -443,6 +631,7 @@ func _build_points() -> void:
 		p.price = site.price
 		p.rank = site.rank
 		p.affix = site.affix
+		p.synergies = site.synergies.duplicate()
 		match p.type:
 			&"vault_speed": p.name = "疾行宝库门"
 			&"vault_chain": p.name = "无伤赤蝶门"
@@ -454,6 +643,9 @@ func _build_points() -> void:
 			&"heal": p.name = "梅花灯笼"
 			&"curse": p.name = "诅咒宝箱"
 			&"altar": p.name = "三生祭坛"
+			&"scroll": p.name = "威力卷轴"
+			&"scroll_dual": p.name = "双色卷轴"
+			&"reforge": p.name = "词缀重铸炉"
 			&"finish": p.name = "穿过无妄关"
 		_register(p)
 	if run.visit().drop_x > 0:
@@ -481,10 +673,12 @@ func _register(point: Point) -> void:
 	point.image = _picture(_terrain, texture, point.at)
 	point.image.centered = true
 	point.image.z_index = 2
-	var hue: Color = Decor.JADE if point.type in [&"arch",&"heal",&"gadget"] else Decor.GOLD
-	if point.type in [&"curse", &"finish"]:
-		hue = Decor.PLUM
-	point.glow = _add_light(_terrain,point.at-Vector2(0,texture.get_height()*0.48),hue,0.8,95)
+	var hue: Color = Decor.JADE if point.type in [&"arch",&"heal",&"gadget",&"scroll_dual"] else Decor.GOLD
+	if point.type in [&"curse", &"finish", &"reforge"]:
+		hue = Decor.PLUM if point.type != &"reforge" else Color("#ff8d4a")
+	elif point.type == &"scroll":
+		hue = Color("#d7a8ff")
+	point.glow = _add_light(_terrain,point.at-Vector2(0,texture.get_height()*0.48),hue,0.92 if point.type in [&"scroll",&"scroll_dual",&"reforge"] else 0.8,108 if point.type == &"reforge" else 95)
 	points.append(point)
 
 
@@ -492,9 +686,51 @@ func _point_art(point: Point, art: StringName) -> CanvasTexture:
 	if point.type in [&"vault_speed",&"vault_chain"]:
 		var chain: bool = point.type == &"vault_chain"
 		return Vault.gate(chain,run.chain_open() if chain else run.speed_open(),point.used)
+	if art == &"scroll":
+		return BiomeArt.scroll_pedestal(false)
+	if art == &"scroll_dual":
+		return BiomeArt.scroll_pedestal(true)
+	if art == &"reforge":
+		return BiomeArt.reforge_furnace()
 	if art in [&"cache",&"cursed_cache"]:
 		return Decor.prop(&"spoils")
 	return Decor.prop(art)
+
+
+func _platform_segment(rect: Rect2i, terrace: bool) -> void:
+	if not terrace:
+		_solid(rect, &"platform", Layers.ONEWAY, true)
+		return
+	_solid(rect, &"", Layers.ONEWAY, true)
+	var cap: CanvasTexture = BiomeArt.terrace_cap()
+	for col: int in maxi(1, rect.size.x / 16):
+		_picture(_terrain, cap, Vector2(rect.position.x + col * 16, rect.position.y), col % 3 == 1)
+
+
+func _draw_terrace_support(platform: Rect2i, has_slab: bool) -> void:
+	var body_tex: CanvasTexture = BiomeArt.terrace_body()
+	var arch_tex: CanvasTexture = BiomeArt.terrace_arch()
+	var pier_rows: int = maxi(1, (Generator.FLOOR_Y - (platform.position.y + 16)) / 16)
+	# Left and right stone masonry piers supporting the elevated terrace
+	for px: int in [platform.position.x, platform.end.x - 16]:
+		for row: int in pier_rows:
+			var block := _picture(_terrain, body_tex, Vector2(px, platform.position.y + 16 + row * 16), row % 2 == 1)
+			block.z_index = -5
+			block.modulate = Color("#8f9cb8")
+	# Dark recessed stone arch beneath the terrace (background depth only, never blocks movement)
+	var span_w: int = platform.size.x - 32
+	if span_w >= 48 and not has_slab:
+		var arch_x: int = platform.position.x + (platform.size.x - 48) / 2
+		var arch_y: int = maxi(platform.position.y + 16, Generator.FLOOR_Y - 48)
+		var arch := _picture(_terrain, arch_tex, Vector2(arch_x, arch_y))
+		arch.z_index = -6
+		arch.modulate = Color("#8592ad")
+
+
+func _on_slab_shattered(slab_index: int) -> void:
+	if slab_index not in run.visit().broken_slabs:
+		run.visit().broken_slabs.append(slab_index)
+	_save_delay = 0.20
 
 
 func refresh_points() -> void:
@@ -509,7 +745,7 @@ func refresh_points() -> void:
 		elif p.used:
 			match p.type:
 				&"altar": art = &"spent"
-				&"heal": p.image.modulate = Color("#52607a")
+				&"heal", &"scroll", &"scroll_dual": p.image.modulate = Color("#52607a")
 				_: art = &"empty"
 		p.image.texture = _point_art(p,art)
 		if p.type in [&"vault_speed",&"vault_chain"]:

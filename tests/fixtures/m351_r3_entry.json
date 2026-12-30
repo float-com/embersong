@@ -1,0 +1,2733 @@
+{
+	"air_jump_used": false,
+	"coins": 34,
+	"combat": {
+		"hero": {
+			"attack_frame": 0.0,
+			"cast": "idle",
+			"cast_duration": 0.0,
+			"cast_left": 0.0,
+			"clock": 0.03333333333333333,
+			"combo_left": 0.0,
+			"coyote_left": 0.0,
+			"critical": false,
+			"cut": false,
+			"dash_left": 0.0,
+			"dash_vfx_left": 0.0,
+			"dive": false,
+			"drop_left": 0.0,
+			"falling": false,
+			"hurt_left": 0.0,
+			"jump_buffer_left": 0.0,
+			"next": 1,
+			"opened": false,
+			"parry_left": 0.0,
+			"passes": [],
+			"stage": 0,
+			"swings": [],
+			"wall_lock_left": 0.0
+		},
+		"shots": []
+	},
+	"cooldowns": [
+		3.433333333333346,
+		6.283333333333195
+	],
+	"curse": 0,
+	"drawn_slot": 0,
+	"elapsed_seconds": 19.616666666666827,
+	"expedition_version": 2,
+	"explored_rooms": [
+		"r0",
+		"r1",
+		"r2",
+		"r3"
+	],
+	"extras": {
+		"affixes": [
+			"",
+			""
+		],
+		"armor": 0.0,
+		"arrival": -1.0,
+		"best": 6,
+		"bonus": 0,
+		"coupon": false,
+		"defeated": [
+			2,
+			3,
+			0,
+			2,
+			0,
+			0,
+			0
+		],
+		"elite": 0,
+		"gadget_synergies": [
+			[],
+			[
+				"coat_oil"
+			]
+		],
+		"paper": false,
+		"poems": [],
+		"ranks": [
+			0,
+			0
+		],
+		"reforge_count": 0,
+		"scrolls": [
+			1,
+			1,
+			1
+		],
+		"streak": 0,
+		"stream": 7727,
+		"weapon_synergies": [
+			[],
+			[]
+		]
+	},
+	"facing": 1.0,
+	"flask_limit": 1,
+	"flasks_remaining": 1,
+	"hp": 74.0,
+	"invulnerable": 0.3466666666666667,
+	"kills": 7,
+	"layout_version": 3,
+	"max_hp": 100.0,
+	"mode": "wuwang",
+	"outfit": "wangsheng_director",
+	"parries": 2,
+	"position": [
+		48.0,
+		239.999267578125
+	],
+	"progress": {
+		"r0": {
+			"cracks": 0,
+			"drop_x": 0,
+			"drops": [],
+			"foes": [],
+			"hazard_clock": 2.8499999999999948,
+			"taken": [
+				"site_1"
+			],
+			"trails": [],
+			"wave": 0,
+			"wave_left": 0.0
+		},
+		"r1": {
+			"cracks": 0,
+			"drop_x": 0,
+			"drops": [
+				{
+					"age": 2.33333333333333,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						198.91574096679688,
+						170.66000366210938
+					],
+					"pull": false,
+					"value": 3,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 2.33333333333333,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						178.6492156982422,
+						170.66000366210938
+					],
+					"pull": false,
+					"value": 2,
+					"vel": [
+						0.0,
+						0.0
+					]
+				}
+			],
+			"foes": [
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 6.0,
+					"clock": 1.2166666666666672,
+					"cooldown": 0.35,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"frost": 0.0,
+					"hp": 0.0,
+					"ignite": 0.0,
+					"ignite_tick": 0.0,
+					"lunge": 0.0,
+					"marks": 1,
+					"oil": 5.866666666666667,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						249.34600830078125,
+						239.9252166748047
+					],
+					"pulse": 1.5,
+					"push": 0.3,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 2.883333333333328,
+					"cooldown": 0.0,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"frost": 0.0,
+					"hp": 0.0,
+					"ignite": 0.0,
+					"ignite_tick": 0.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"oil": 5.033333333333337,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						456.93548583984375,
+						239.92526245117188
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.33,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 5.599999999999985,
+					"cooldown": 1.6333333333333364,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"frost": 0.0,
+					"hp": 0.0,
+					"ignite": 0.0,
+					"ignite_tick": 0.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"oil": 5.416666666666669,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						436.5035705566406,
+						138.82505798339844
+					],
+					"pulse": 0.0,
+					"push": 0.3,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						318.2225646972656,
+						97.92526245117188
+					],
+					"burn": 0.0,
+					"clock": 6.733333333333315,
+					"cooldown": 0.35,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": 1.0,
+					"frost": 0.0,
+					"hp": 0.0,
+					"ignite": 0.0,
+					"ignite_tick": 0.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"oil": 5.8500000000000005,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						265.0050048828125,
+						111.92526245117188
+					],
+					"pulse": 0.0,
+					"push": 0.3,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				}
+			],
+			"hazard_clock": 2.866666666666649,
+			"taken": [
+				"site_0"
+			],
+			"trails": [],
+			"wave": 0,
+			"wave_left": 0.0
+		},
+		"r2": {
+			"cracks": 0,
+			"drop_x": 0,
+			"drops": [
+				{
+					"age": 4.766666666666655,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						21.169910430908203,
+						58.65999984741211
+					],
+					"pull": false,
+					"value": 2,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 4.766666666666655,
+					"bounces": 3,
+					"elite": false,
+					"kind": "crystal",
+					"pos": [
+						33.31990051269531,
+						58.65999984741211
+					],
+					"pull": false,
+					"value": 1,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 4.149999999999991,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						77.38200378417969,
+						234.66000366210938
+					],
+					"pull": false,
+					"value": 3,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 4.149999999999991,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						223.92527770996094,
+						-5.340000152587891
+					],
+					"pull": false,
+					"value": 2,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 4.149999999999991,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						149.83863830566406,
+						234.66000366210938
+					],
+					"pull": false,
+					"value": 2,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 4.149999999999991,
+					"bounces": 3,
+					"elite": false,
+					"kind": "crystal",
+					"pos": [
+						242.11781311035156,
+						-5.340000152587891
+					],
+					"pull": false,
+					"value": 1,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 2.28333333333333,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						510.01373291015625,
+						234.66000366210938
+					],
+					"pull": false,
+					"value": 3,
+					"vel": [
+						0.0,
+						0.0
+					]
+				},
+				{
+					"age": 2.28333333333333,
+					"bounces": 3,
+					"elite": false,
+					"kind": "coin",
+					"pos": [
+						530.1726684570313,
+						234.66000366210938
+					],
+					"pull": false,
+					"value": 2,
+					"vel": [
+						0.0,
+						0.0
+					]
+				}
+			],
+			"foes": [
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 4.216666666666659,
+					"cooldown": 1.4666666666666703,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"frost": 0.0,
+					"hp": 0.0,
+					"ignite": 0.0,
+					"ignite_tick": 0.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"oil": 5.7666666666666675,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						449.8135070800781,
+						151.5420684814453
+					],
+					"pulse": 0.0,
+					"push": 0.3,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						61.46550750732422,
+						79.35737609863281
+					],
+					"burn": 0.0,
+					"clock": 1.7166666666666655,
+					"cooldown": 1.9233333333333331,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 0.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						62.0,
+						63.99925994873047
+					],
+					"pulse": 0.0,
+					"push": 0.3,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.33,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 2.366666666666665,
+					"cooldown": 1.5166666666666684,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"frost": 0.0,
+					"hp": 0.0,
+					"ignite": 0.0,
+					"ignite_tick": 0.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"oil": 5.983333333333333,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						193.86180114746094,
+						-2.133199691772461
+					],
+					"pulse": 0.0,
+					"push": 0.3,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				}
+			],
+			"hazard_clock": 0.3166666666666559,
+			"taken": [],
+			"trails": [],
+			"wave": 0,
+			"wave_left": 0.0
+		},
+		"r3": {
+			"cracks": 0,
+			"drop_x": 0,
+			"drops": [],
+			"foes": [
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 0.03333333333333333,
+					"cooldown": 0.8666666666666666,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 79.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						435.23333740234375,
+						319.9252624511719
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						-23.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 0.03333333333333333,
+					"cooldown": 0.8666666666666666,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 45.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						365.0,
+						127.999267578125
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.33,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 0.03333333333333333,
+					"cooldown": 1.1906666666666663,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 27.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						470.7250671386719,
+						123.60196685791016
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						80.16967010498047,
+						46.32870864868164
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 0.03333333333333333,
+					"cooldown": 1.2136666666666667,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 27.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						515.6114501953125,
+						97.28921508789063
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						-97.54374694824219,
+						38.124263763427734
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 0.03333333333333333,
+					"cooldown": 0.8666666666666666,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 122.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						646.0,
+						239.999267578125
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": -1,
+					"windup": 0.0
+				},
+				{
+					"aim": [
+						0.0,
+						0.0
+					],
+					"burn": 0.0,
+					"clock": 0.03333333333333333,
+					"cooldown": 0.8666666666666666,
+					"dive_vector": [
+						0.0,
+						1.0
+					],
+					"exposed": 0.0,
+					"facing": -1.0,
+					"hp": 67.0,
+					"lunge": 0.0,
+					"marks": 0,
+					"patrol": -1.0,
+					"poise": 100.0,
+					"position": [
+						773.0,
+						239.999267578125
+					],
+					"pulse": 0.0,
+					"push": 0.0,
+					"reaper_push": false,
+					"smash": true,
+					"stun": 0.0,
+					"swung": false,
+					"trail_left": 0.0,
+					"trap_left": 0.0,
+					"turn_delay": 0.0,
+					"velocity": [
+						0.0,
+						0.0
+					],
+					"wall_damage": 0.0,
+					"ward": 4,
+					"windup": 0.0
+				}
+			],
+			"hazard_clock": 0.03333333333333333,
+			"taken": [],
+			"trails": [],
+			"wave": 0,
+			"wave_left": 0.0
+		}
+	},
+	"relics": [],
+	"room_id": "r3",
+	"room_map": {
+		"r0": {
+			"biome": 0,
+			"cell": [
+				0,
+				0
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r1": [
+					592,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "START",
+			"offerings": [],
+			"platforms": [
+				[
+					128,
+					144,
+					112
+				],
+				[
+					416,
+					144,
+					112
+				]
+			],
+			"sites": [
+				[
+					"weapon",
+					213,
+					240,
+					"plum_fan",
+					0
+				],
+				[
+					"gadget",
+					347,
+					240,
+					"wisp_lantern",
+					0,
+					[
+						"coat_oil"
+					]
+				],
+				[
+					"poem",
+					462,
+					240,
+					"moon_ferry",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [],
+			"steps": [],
+			"terraces": [],
+			"variant": 2,
+			"waves": [],
+			"width": 640
+		},
+		"r1": {
+			"biome": 0,
+			"cell": [
+				1,
+				0
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r0": [
+					48,
+					240
+				],
+				"r12": [
+					320,
+					112
+				],
+				"r2": [
+					592,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "BAMBOO",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					176,
+					128
+				],
+				[
+					400,
+					176,
+					112
+				],
+				[
+					256,
+					112,
+					128
+				]
+			],
+			"sites": [
+				[
+					"weapon",
+					416,
+					240,
+					"butterfly_blades",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [
+				[
+					219,
+					239,
+					1
+				],
+				[
+					358,
+					239,
+					1
+				],
+				[
+					430,
+					133,
+					2
+				],
+				[
+					293,
+					111,
+					4
+				]
+			],
+			"steps": [],
+			"terraces": [],
+			"variant": 1,
+			"waves": [],
+			"width": 640
+		},
+		"r10": {
+			"biome": 0,
+			"cell": [
+				8,
+				-2
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r11": [
+					592,
+					240
+				],
+				"r9": [
+					48,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "SHOP",
+			"offerings": [],
+			"platforms": [
+				[
+					128,
+					144,
+					112
+				]
+			],
+			"sites": [
+				[
+					"shop",
+					260,
+					240,
+					"dragons_bane",
+					35
+				],
+				[
+					"heal",
+					405,
+					240,
+					"",
+					0
+				],
+				[
+					"reforge",
+					508,
+					240,
+					"reforge",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [],
+			"steps": [],
+			"terraces": [],
+			"variant": 0,
+			"waves": [],
+			"width": 640
+		},
+		"r11": {
+			"biome": 0,
+			"cell": [
+				9,
+				-2
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r10": [
+					48,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "BOSS_GATE",
+			"offerings": [
+				"ember_path",
+				"three_wisps",
+				"last_voucher"
+			],
+			"platforms": [],
+			"sites": [
+				[
+					"vault_speed",
+					184,
+					240,
+					"plum_fan",
+					0,
+					2,
+					"swift",
+					[
+						"inflict_frost",
+						"vs_behind"
+					]
+				],
+				[
+					"vault_chain",
+					360,
+					240,
+					"dragons_bane",
+					0,
+					2,
+					"sunder",
+					[
+						"inflict_frost",
+						"vs_blossom"
+					]
+				],
+				[
+					"finish",
+					537,
+					240,
+					"",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [],
+			"steps": [],
+			"terraces": [],
+			"variant": 2,
+			"waves": [],
+			"width": 640
+		},
+		"r12": {
+			"biome": 1,
+			"cell": [
+				1,
+				1
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r1": [
+					48,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "CURSED_CHEST",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					160,
+					112
+				],
+				[
+					448,
+					160,
+					112
+				]
+			],
+			"sites": [
+				[
+					"curse",
+					322,
+					240,
+					"",
+					0
+				],
+				[
+					"cursed_cache",
+					168,
+					160,
+					"soul_scythe",
+					0,
+					1,
+					"sunder",
+					[
+						"vs_oil"
+					]
+				],
+				[
+					"scroll_dual",
+					504,
+					160,
+					"1_2",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [
+				[
+					107,
+					239,
+					1
+				],
+				[
+					210,
+					239,
+					1
+				],
+				[
+					441,
+					239,
+					1
+				],
+				[
+					544,
+					239,
+					1
+				],
+				[
+					468,
+					134,
+					2
+				]
+			],
+			"steps": [],
+			"terraces": [
+				[
+					112,
+					160,
+					112
+				],
+				[
+					448,
+					160,
+					112
+				]
+			],
+			"variant": 1,
+			"waves": [],
+			"width": 640
+		},
+		"r13": {
+			"biome": 1,
+			"cell": [
+				2,
+				-2
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r3": [
+					48,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "SECRET",
+			"offerings": [],
+			"platforms": [
+				[
+					224,
+					144,
+					176
+				]
+			],
+			"sites": [
+				[
+					"poem",
+					291,
+					240,
+					"sea_lights",
+					0
+				],
+				[
+					"heal",
+					439,
+					240,
+					"",
+					0
+				],
+				[
+					"gadget",
+					158,
+					240,
+					"blossom_seal",
+					0,
+					[
+						"inflict_burn"
+					]
+				],
+				[
+					"cache",
+					312,
+					144,
+					"dragons_bane",
+					0,
+					2,
+					"petal",
+					[
+						"inflict_burn",
+						"vs_blossom"
+					]
+				],
+				[
+					"scroll",
+					232,
+					240,
+					"tri",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [],
+			"steps": [],
+			"terraces": [
+				[
+					224,
+					144,
+					176
+				]
+			],
+			"variant": 3,
+			"waves": [],
+			"width": 640
+		},
+		"r14": {
+			"biome": 1,
+			"cell": [
+				4,
+				-3
+			],
+			"chains": [
+				[
+					184,
+					128,
+					236
+				],
+				[
+					776,
+					128,
+					236
+				]
+			],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r6": [
+					48,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 368,
+			"hidden_exit": "",
+			"kind": "ELITE",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					288,
+					128,
+					144
+				],
+				[
+					432,
+					88,
+					144
+				],
+				[
+					672,
+					160,
+					144
+				]
+			],
+			"sites": [
+				[
+					"spoils",
+					480,
+					240,
+					"soul_scythe",
+					0,
+					2,
+					"cruel",
+					[
+						"inflict_frost",
+						"vs_blossom"
+					]
+				],
+				[
+					"scroll",
+					184,
+					240,
+					"tri",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [
+				[
+					480,
+					239,
+					3
+				]
+			],
+			"steps": [
+				[
+					136,
+					224,
+					36,
+					16
+				]
+			],
+			"terraces": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					672,
+					160,
+					144
+				]
+			],
+			"variant": 0,
+			"waves": [],
+			"width": 960
+		},
+		"r2": {
+			"biome": 2,
+			"cell": [
+				2,
+				0
+			],
+			"chains": [
+				[
+					128,
+					-68,
+					236
+				],
+				[
+					512,
+					-68,
+					236
+				]
+			],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r1": [
+					48,
+					240
+				],
+				"r3": [
+					400,
+					-48
+				]
+			},
+			"hazards": [],
+			"height": 512,
+			"hidden_exit": "",
+			"kind": "SHAFT",
+			"offerings": [],
+			"platforms": [
+				[
+					168,
+					192,
+					144
+				],
+				[
+					328,
+					144,
+					144
+				],
+				[
+					168,
+					96,
+					144
+				],
+				[
+					312,
+					48,
+					144
+				],
+				[
+					184,
+					0,
+					144
+				],
+				[
+					16,
+					152,
+					96
+				],
+				[
+					16,
+					64,
+					96
+				],
+				[
+					16,
+					-24,
+					96
+				],
+				[
+					528,
+					152,
+					96
+				],
+				[
+					528,
+					64,
+					96
+				],
+				[
+					528,
+					-24,
+					96
+				],
+				[
+					328,
+					-48,
+					144
+				]
+			],
+			"sites": [
+				[
+					"heal",
+					384,
+					48,
+					"",
+					0
+				],
+				[
+					"poem",
+					485,
+					240,
+					"bamboo_guest",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [
+				[
+					448,
+					158,
+					2
+				],
+				[
+					62,
+					63,
+					4
+				],
+				[
+					199,
+					1,
+					2
+				]
+			],
+			"steps": [],
+			"terraces": [],
+			"variant": 2,
+			"waves": [],
+			"width": 640
+		},
+		"r3": {
+			"biome": 0,
+			"cell": [
+				2,
+				-1
+			],
+			"chains": [
+				[
+					122,
+					128,
+					236
+				],
+				[
+					744,
+					112,
+					236
+				],
+				[
+					432,
+					204,
+					316
+				]
+			],
+			"crypts": [
+				[
+					352,
+					256,
+					192,
+					64
+				]
+			],
+			"depth": 96,
+			"floors": [
+				[
+					16,
+					240,
+					384
+				],
+				[
+					464,
+					240,
+					480
+				]
+			],
+			"gates": {
+				"r13": [
+					912,
+					240
+				],
+				"r2": [
+					48,
+					240
+				],
+				"r4": [
+					808,
+					240
+				]
+			},
+			"hazards": [
+				[
+					296,
+					240,
+					1
+				],
+				[
+					585,
+					240,
+					2
+				]
+			],
+			"height": 336,
+			"hidden_exit": "r13",
+			"kind": "BAMBOO_HALL",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					288,
+					128,
+					144
+				],
+				[
+					432,
+					88,
+					144
+				],
+				[
+					672,
+					160,
+					144
+				]
+			],
+			"sites": [
+				[
+					"gadget",
+					725,
+					160,
+					"wisp_lantern",
+					0,
+					[
+						"coat_oil"
+					]
+				],
+				[
+					"scroll",
+					508,
+					320,
+					"tri",
+					0
+				]
+			],
+			"slabs": [
+				[
+					400,
+					240,
+					64
+				]
+			],
+			"spawns": [
+				[
+					436,
+					319,
+					1
+				],
+				[
+					365,
+					127,
+					4
+				],
+				[
+					468,
+					122,
+					5
+				],
+				[
+					519,
+					96,
+					5
+				],
+				[
+					646,
+					239,
+					6
+				],
+				[
+					773,
+					239,
+					7
+				]
+			],
+			"steps": [
+				[
+					356,
+					224,
+					36,
+					16
+				],
+				[
+					352,
+					304,
+					32,
+					16
+				],
+				[
+					384,
+					282,
+					40,
+					16
+				]
+			],
+			"terraces": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					672,
+					160,
+					144
+				]
+			],
+			"variant": 1,
+			"waves": [],
+			"width": 960
+		},
+		"r4": {
+			"biome": 1,
+			"cell": [
+				3,
+				-1
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r3": [
+					48,
+					240
+				],
+				"r5": [
+					592,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "ALTAR",
+			"offerings": [
+				"blood_dance",
+				"five_petals",
+				"life_return"
+			],
+			"platforms": [],
+			"sites": [
+				[
+					"altar",
+					318,
+					240,
+					"",
+					0
+				],
+				[
+					"heal",
+					160,
+					240,
+					"",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [],
+			"steps": [],
+			"terraces": [],
+			"variant": 3,
+			"waves": [],
+			"width": 640
+		},
+		"r5": {
+			"biome": 2,
+			"cell": [
+				4,
+				-1
+			],
+			"chains": [
+				[
+					128,
+					-172,
+					236
+				],
+				[
+					608,
+					-172,
+					236
+				]
+			],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r4": [
+					48,
+					240
+				],
+				"r6": [
+					288,
+					-152
+				]
+			},
+			"hazards": [],
+			"height": 592,
+			"hidden_exit": "",
+			"kind": "PAGODA_TOWER",
+			"offerings": [],
+			"platforms": [
+				[
+					216,
+					184,
+					144
+				],
+				[
+					360,
+					128,
+					144
+				],
+				[
+					216,
+					72,
+					144
+				],
+				[
+					360,
+					16,
+					144
+				],
+				[
+					216,
+					-40,
+					144
+				],
+				[
+					360,
+					-96,
+					144
+				],
+				[
+					16,
+					152,
+					96
+				],
+				[
+					16,
+					64,
+					96
+				],
+				[
+					16,
+					-24,
+					96
+				],
+				[
+					16,
+					-112,
+					96
+				],
+				[
+					624,
+					152,
+					96
+				],
+				[
+					624,
+					64,
+					96
+				],
+				[
+					624,
+					-24,
+					96
+				],
+				[
+					624,
+					-112,
+					96
+				],
+				[
+					216,
+					-152,
+					144
+				]
+			],
+			"sites": [
+				[
+					"heal",
+					432,
+					16,
+					"",
+					0
+				],
+				[
+					"gadget",
+					74,
+					64,
+					"ghost_bomb",
+					0,
+					[
+						"coat_oil"
+					]
+				],
+				[
+					"scroll",
+					288,
+					72,
+					"tri",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [
+				[
+					293,
+					119,
+					5
+				],
+				[
+					347,
+					92,
+					5
+				],
+				[
+					402,
+					118,
+					5
+				],
+				[
+					672,
+					-25,
+					4
+				]
+			],
+			"steps": [],
+			"terraces": [],
+			"variant": 2,
+			"waves": [],
+			"width": 736
+		},
+		"r6": {
+			"biome": 0,
+			"cell": [
+				4,
+				-2
+			],
+			"chains": [
+				[
+					122,
+					128,
+					236
+				],
+				[
+					904,
+					112,
+					236
+				],
+				[
+					432,
+					204,
+					316
+				]
+			],
+			"crypts": [
+				[
+					352,
+					256,
+					192,
+					64
+				]
+			],
+			"depth": 96,
+			"floors": [
+				[
+					16,
+					240,
+					384
+				],
+				[
+					464,
+					240,
+					640
+				]
+			],
+			"gates": {
+				"r14": [
+					584,
+					88
+				],
+				"r5": [
+					48,
+					240
+				],
+				"r7": [
+					1072,
+					240
+				]
+			},
+			"hazards": [
+				[
+					296,
+					240,
+					1
+				],
+				[
+					665,
+					240,
+					2
+				]
+			],
+			"height": 336,
+			"hidden_exit": "",
+			"kind": "BAMBOO_HALL",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					288,
+					128,
+					144
+				],
+				[
+					512,
+					88,
+					144
+				],
+				[
+					832,
+					160,
+					144
+				],
+				[
+					656,
+					176,
+					128
+				],
+				[
+					704,
+					96,
+					160
+				],
+				[
+					336,
+					192,
+					128
+				]
+			],
+			"sites": [
+				[
+					"gadget",
+					885,
+					160,
+					"wisp_lantern",
+					0,
+					[
+						"vs_blossom"
+					]
+				],
+				[
+					"scroll_dual",
+					508,
+					320,
+					"0_2",
+					0
+				]
+			],
+			"slabs": [
+				[
+					400,
+					240,
+					64
+				]
+			],
+			"spawns": [
+				[
+					217,
+					239,
+					6
+				],
+				[
+					365,
+					127,
+					4
+				],
+				[
+					548,
+					122,
+					5
+				],
+				[
+					599,
+					96,
+					5
+				],
+				[
+					806,
+					239,
+					6
+				],
+				[
+					893,
+					159,
+					7
+				]
+			],
+			"steps": [
+				[
+					356,
+					224,
+					36,
+					16
+				],
+				[
+					352,
+					304,
+					32,
+					16
+				],
+				[
+					384,
+					282,
+					40,
+					16
+				]
+			],
+			"terraces": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					832,
+					160,
+					144
+				]
+			],
+			"variant": 0,
+			"waves": [],
+			"width": 1120
+		},
+		"r7": {
+			"biome": 1,
+			"cell": [
+				5,
+				-2
+			],
+			"chains": [
+				[
+					122,
+					128,
+					236
+				],
+				[
+					1064,
+					112,
+					236
+				],
+				[
+					528,
+					204,
+					316
+				]
+			],
+			"crypts": [
+				[
+					464,
+					256,
+					160,
+					64
+				]
+			],
+			"depth": 96,
+			"floors": [
+				[
+					16,
+					240,
+					480
+				],
+				[
+					560,
+					240,
+					704
+				]
+			],
+			"gates": {
+				"r6": [
+					48,
+					240
+				],
+				"r8": [
+					1232,
+					240
+				]
+			},
+			"hazards": [
+				[
+					296,
+					240,
+					1
+				],
+				[
+					745,
+					240,
+					2
+				]
+			],
+			"height": 368,
+			"hidden_exit": "",
+			"kind": "AMBUSH",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					288,
+					128,
+					144
+				],
+				[
+					592,
+					88,
+					144
+				],
+				[
+					992,
+					160,
+					144
+				],
+				[
+					736,
+					176,
+					128
+				],
+				[
+					784,
+					96,
+					160
+				],
+				[
+					336,
+					192,
+					128
+				],
+				[
+					464,
+					112,
+					112
+				],
+				[
+					896,
+					144,
+					96
+				]
+			],
+			"sites": [
+				[
+					"weapon",
+					640,
+					240,
+					"soul_scythe",
+					0
+				],
+				[
+					"heal",
+					592,
+					320,
+					"",
+					0
+				]
+			],
+			"slabs": [
+				[
+					496,
+					240,
+					64
+				]
+			],
+			"spawns": [
+				[
+					203,
+					239,
+					1
+				],
+				[
+					428,
+					239,
+					1
+				],
+				[
+					544,
+					157,
+					2
+				],
+				[
+					680,
+					136,
+					5
+				],
+				[
+					735,
+					120,
+					5
+				],
+				[
+					432,
+					239,
+					6
+				],
+				[
+					827,
+					239,
+					7
+				],
+				[
+					912,
+					239,
+					1
+				],
+				[
+					1052,
+					159,
+					4
+				],
+				[
+					647,
+					149,
+					5
+				],
+				[
+					700,
+					130,
+					5
+				]
+			],
+			"steps": [
+				[
+					580,
+					224,
+					36,
+					16
+				],
+				[
+					480,
+					282,
+					40,
+					16
+				]
+			],
+			"terraces": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					992,
+					160,
+					144
+				]
+			],
+			"variant": 1,
+			"waves": [
+				5,
+				6
+			],
+			"width": 1280
+		},
+		"r8": {
+			"biome": 1,
+			"cell": [
+				6,
+				-2
+			],
+			"chains": [],
+			"crypts": [],
+			"depth": 0,
+			"floors": [],
+			"gates": {
+				"r7": [
+					48,
+					240
+				],
+				"r9": [
+					592,
+					240
+				]
+			},
+			"hazards": [],
+			"height": 288,
+			"hidden_exit": "",
+			"kind": "ALTAR",
+			"offerings": [
+				"long_dance",
+				"twin_reflection",
+				"second_wind"
+			],
+			"platforms": [],
+			"sites": [
+				[
+					"altar",
+					318,
+					240,
+					"",
+					0
+				],
+				[
+					"heal",
+					160,
+					240,
+					"",
+					0
+				]
+			],
+			"slabs": [],
+			"spawns": [],
+			"steps": [],
+			"terraces": [],
+			"variant": 0,
+			"waves": [],
+			"width": 640
+		},
+		"r9": {
+			"biome": 0,
+			"cell": [
+				7,
+				-2
+			],
+			"chains": [
+				[
+					122,
+					128,
+					236
+				],
+				[
+					1064,
+					112,
+					236
+				],
+				[
+					432,
+					204,
+					316
+				]
+			],
+			"crypts": [
+				[
+					352,
+					256,
+					192,
+					64
+				]
+			],
+			"depth": 96,
+			"floors": [
+				[
+					16,
+					240,
+					384
+				],
+				[
+					464,
+					240,
+					800
+				]
+			],
+			"gates": {
+				"r10": [
+					1232,
+					240
+				],
+				"r8": [
+					48,
+					240
+				]
+			},
+			"hazards": [
+				[
+					296,
+					240,
+					1
+				],
+				[
+					745,
+					240,
+					2
+				]
+			],
+			"height": 384,
+			"hidden_exit": "",
+			"kind": "BAMBOO_HALL",
+			"offerings": [],
+			"platforms": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					288,
+					128,
+					144
+				],
+				[
+					592,
+					88,
+					144
+				],
+				[
+					992,
+					160,
+					144
+				],
+				[
+					736,
+					176,
+					128
+				],
+				[
+					784,
+					96,
+					160
+				],
+				[
+					336,
+					192,
+					128
+				],
+				[
+					464,
+					112,
+					112
+				],
+				[
+					896,
+					144,
+					96
+				]
+			],
+			"sites": [
+				[
+					"gadget",
+					1045,
+					160,
+					"wisp_lantern",
+					0,
+					[
+						"vs_behind"
+					]
+				],
+				[
+					"heal",
+					508,
+					320,
+					"",
+					0
+				]
+			],
+			"slabs": [
+				[
+					400,
+					240,
+					64
+				]
+			],
+			"spawns": [
+				[
+					217,
+					239,
+					1
+				],
+				[
+					365,
+					127,
+					4
+				],
+				[
+					628,
+					122,
+					5
+				],
+				[
+					679,
+					96,
+					5
+				],
+				[
+					966,
+					239,
+					6
+				],
+				[
+					1093,
+					239,
+					7
+				]
+			],
+			"steps": [
+				[
+					356,
+					224,
+					36,
+					16
+				],
+				[
+					352,
+					304,
+					32,
+					16
+				],
+				[
+					384,
+					282,
+					40,
+					16
+				]
+			],
+			"terraces": [
+				[
+					112,
+					176,
+					144
+				],
+				[
+					992,
+					160,
+					144
+				]
+			],
+			"variant": 2,
+			"waves": [],
+			"width": 1280
+		}
+	},
+	"run_id": "7726-1798597013170000-4195585",
+	"schema_version": 1,
+	"seed": "7726",
+	"skills": [
+		"ghost_bomb",
+		"wisp_lantern"
+	],
+	"soul_crystals": 5,
+	"timers": {
+		"dash_cd": 0.0,
+		"energy": 100.0,
+		"lantern_left": 4.283333333333301,
+		"parry_cd": 0.0,
+		"parry_crit_left": 0.0,
+		"rally": 13.0,
+		"rally_left": 1.433333333333338,
+		"shot_left": 0.0,
+		"skill_bonus": 0.0,
+		"skill_cd": 0.0,
+		"skill_left": 0.0
+	},
+	"velocity": [
+		0.0,
+		0.0
+	],
+	"weapons": [
+		"butterfly_blades",
+		"wangsheng_umbrella"
+	]
+}

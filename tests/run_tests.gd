@@ -31,8 +31,10 @@ func _run() -> void:
 	])
 	var legacy: int = total
 	var original: int = 0
-	for name: String in ["dungeon", "armory", "expedition", "m3a_core", "m3a_combat", "m3a_field"]:
-		var scope: String = "M3A" if name.begins_with("m3a_") else "M2"
+	var m3a_total: int = 0
+	var m35_total: int = 0
+	for name: String in ["dungeon", "armory", "expedition", "m3a_core", "m3a_combat", "m3a_field", "m35_core", "m35_combat", "m35_field", "m351_save", "m351_crypt_input", "m351_synergy"]:
+		var scope: String = "M3.5.1" if name.begins_with("m351_") else ("M3.5" if name.begins_with("m35_") else ("M3A" if name.begins_with("m3a_") else "M2"))
 		var script := load("res://tests/%s_checks.gd" % name) as Script
 		if script == null or not script.can_instantiate():
 			push_error(scope+" suite could not load " + name)
@@ -49,16 +51,24 @@ func _run() -> void:
 		for failure: String in report.failures:
 			printerr("FAIL %s: %s" % [name, failure])
 			failures.append(failure)
-		print("%s %s: %d/%d" % [scope,name.trim_prefix("m3a_"),int(report.assertions)-report.failures.size(),report.assertions])
+		print("%s %s: %d/%d" % [scope,name.trim_prefix("m3a_").trim_prefix("m351_").trim_prefix("m35_"),int(report.assertions)-report.failures.size(),report.assertions])
 		total += int(report.assertions)
 		if name == "expedition":
 			original = total
 			print("Embersong M2: %d/%d assertions passed (%d M1-M1.6, %d M2)." % [
 				original-failures.size(),original,legacy,original-legacy])
-	if legacy < 604 or original-legacy < 435 or total-original < 150:
+		elif name == "m3a_field":
+			m3a_total = total
+			print("Embersong M3A: %d/%d assertions passed (%d M1-M2, %d M3A)." % [
+				m3a_total-failures.size(),m3a_total,original,m3a_total-original])
+		elif name == "m35_field":
+			m35_total = total
+			print("Embersong M3.5: %d/%d assertions passed (%d M1-M3A, %d M3.5)." % [
+				m35_total-failures.size(),m35_total,m3a_total,m35_total-m3a_total])
+	if legacy < 604 or original-legacy < 435 or m3a_total-original < 150 or m35_total-m3a_total < 150 or total-m35_total < 80:
 		push_error("Missing milestone tests")
 		quit(1)
 		return
-	print("Embersong M3A: %d/%d assertions passed (%d M1-M2, %d M3A)." % [
-		total-failures.size(),total,original,total-original])
+	print("Embersong M3.5.1: %d/%d assertions passed (%d M1-M3A, %d M3.5, %d M3.5.1)." % [
+		total-failures.size(),total,m3a_total,m35_total-m3a_total,total-m35_total])
 	quit(0 if failures.is_empty() else 1)

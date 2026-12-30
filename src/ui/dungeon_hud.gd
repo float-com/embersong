@@ -9,6 +9,8 @@ const Gen = preload("res://src/core/dungeon_generator.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Relics = preload("res://src/core/relic_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
+const BiomeArt = preload("res://src/art/biome_art.gd")
 const Charms = preload("res://src/art/relic_art.gd")
 const Gear = preload("res://src/art/armory_art.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
@@ -86,14 +88,14 @@ func _draw_title(_at: Vector2) -> void:
 	draw_line(pos+Vector2(12,36),pos+Vector2(box.size.x-12,36),Color("#7c5043"))
 	Atlas.paint(self,run,Rect2(pos+Vector2(7,39),Vector2(box.size.x-14,box.size.y-45)),false,
 		int(level.foes.size() == level.room.spawns.size() and level.enemies_left() == 0))
-	if run.map.layout == Gen.CURRENT:
+	if run.map.layout >= Gen.M3A:
 		_badge(box)
 	var pause := pause_box()
 	_panel(pause,BORDER)
 	for x: int in [-5,4]:
 		draw_rect(Rect2(pause.get_center()+Vector2(x-1,-7),Vector2(3,14)),GOLD)
 	var ribbon := safe.position + Vector2(36,128)
-	if run.map.layout == Gen.CURRENT:
+	if run.map.layout >= Gen.M3A:
 		draw_rect(Rect2(ribbon-Vector2(10,22),Vector2(283 if _reward_left <= 0 else 435,28)),Color("#111827b0"))
 	var flask: String = "饮药" if touch else ("↑" if pad else "R")
 	_label("%s  血瓶 %d/%d" % [flask,run.state.flasks_remaining,run.state.flask_limit], ribbon,16,JADE)
@@ -104,6 +106,9 @@ func _draw_title(_at: Vector2) -> void:
 	if _reward_left > 0.0:
 		_label(_reward,ribbon+Vector2(280,0),15,Color(GOLD,minf(1.0,_reward_left*2)))
 	var status := ribbon + Vector2(0,26)
+	if level.room.has_craft():
+		_draw_scroll_badges(ribbon + Vector2(-10, 12))
+		status.y += 34
 	if run.state.curse > 0:
 		_label("诅咒  ·  受击即死    还需击杀 %d 名敌人" % run.state.curse,status,17,Atlas.THREAT)
 		status.y += 24
@@ -112,7 +117,7 @@ func _draw_title(_at: Vector2) -> void:
 		if not level.room.waves.is_empty():
 			threat = "伏魂阵    %d / %d 波    " % [run.visit().wave+1, level.room.waves.size()]
 			threat += ("鬼火将落  %.1f" % run.visit().wave_left if run.visit().wave_left > 0.0 else "余敌 %d" % level.enemies_left())
-		if level.room.layout==Gen.CURRENT:
+		if level.room.is_expanded():
 			_wave_edges(safe)
 		_label(threat,status,16,Atlas.THREAT)
 		status.y += 24
@@ -244,6 +249,12 @@ func _draw_points(safe: Rect2) -> void:
 		var tint: Color = GOLD if not door else Atlas.tint(run.map.rooms[point.dest].kind)
 		if point.type == &"curse":
 			tint = Atlas.THREAT
+		elif point.type == &"scroll":
+			tint = Color("#d9a8ff")
+		elif point.type == &"scroll_dual":
+			tint = JADE
+		elif point.type == &"reforge":
+			tint = Color("#ff9d57")
 		var label: String = point.name
 		if door and level.locked():
 			label = "封锁"
@@ -257,6 +268,10 @@ func _draw_points(safe: Rect2) -> void:
 					label += "  +%d  %s" % [point.rank,Weapons.MOD_NAMES[point.affix]]
 			elif point.type == &"gadget":
 				label = "查看 " + Gadgets.NAMES[point.item]
+			elif point.type in [&"scroll", &"scroll_dual"]:
+				label = "研读 " + point.name
+			elif point.type == &"reforge":
+				label = "重铸词缀（%d 魂币）" % run.state.reforge_price()
 			label = axis + "   " + label
 			var width := _measure(label,17) + 36.0
 			at.x = clampf(at.x,safe.position.x+width*0.5+12,safe.end.x-width*0.5-12)
@@ -295,11 +310,17 @@ func _draw_abilities(at: Vector2) -> void:
 				_label(Weapons.MOD_NAMES[run.state.weapon_mods[i]],pos+Vector2(cell-5,46),12,accent,HORIZONTAL_ALIGNMENT_RIGHT)
 			if id == run.state.drawn_weapon():
 				draw_line(pos+Vector2(9,59),pos+Vector2(cell-9,59),GOLD,2)
+			_draw_school_pips(pos + Vector2(cell - 10, 12), Synergy.weapon_schools(id))
+			if not run.state.weapon_synergy_list(i).is_empty():
+				draw_rect(Rect2(pos + Vector2(10, 48), Vector2(5, 5)), Color("#78f2dc"))
 		elif i < 4:
 			var slot: int = i-2
 			var id: StringName = run.state.gadget_slots[slot]
 			var cd: float = run.state.gadget_cds[slot]
 			_ability(pos,&"",Gadgets.SHORT[id],&"gadget_1" if slot == 0 else &"gadget_2",cd,maxf(cd,run.state.cooldown(slot)),Gear.icon(id))
+			_draw_school_pips(pos + Vector2(cell - 10, 12), Synergy.gadget_schools(id))
+			if not run.state.gadget_synergy_list(slot).is_empty():
+				draw_rect(Rect2(pos + Vector2(10, 48), Vector2(5, 5)), Color("#78f2dc"))
 		elif i == 4:
 			_ability(pos,&"dash_icon","化蝶",&"dash",run.state.dash_cd,Constants.DASH_COOLDOWN)
 		else:
@@ -308,4 +329,22 @@ func _draw_abilities(at: Vector2) -> void:
 		var keys: String = "F  互动      X  换手      空格  跳跃      Tab  舆图      Esc  暂停      F9  触控"
 		if InputRouter.active_device == &"gamepad":
 			keys = "左摇杆按下  互动     右摇杆按下  换手     View  舆图     Menu  暂停"
-		_label(keys, Vector2(at.x,start.y+79 if run.map.layout == Gen.CURRENT else start.y-12),14,TEXT,HORIZONTAL_ALIGNMENT_CENTER)
+		_label(keys, Vector2(at.x,start.y+79 if run.map.layout >= Gen.M3A else start.y-12),14,TEXT,HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_scroll_badges(origin: Vector2) -> void:
+	for s: int in Synergy.SCHOOL_COUNT:
+		var pill := Rect2(origin + Vector2(s * 96.0, 0.0), Vector2(88.0, 26.0))
+		var tint: Color = Synergy.SCHOOL_COLORS[s]
+		draw_rect(pill, Color("#111727d8"))
+		draw_rect(pill, Color(tint, 0.72), false, 1.0)
+		draw_rect(Rect2(pill.position, Vector2(3.0, pill.size.y)), tint)
+		draw_texture_rect(BiomeArt.school_icon(s), Rect2(pill.position + Vector2(7.0, 3.0), Vector2(20.0, 20.0)), false)
+		_label(Synergy.SCHOOL_NAMES[s], pill.position + Vector2(31.0, 18.0), 13, tint)
+		_label(str(run.state.scrolls[s]), pill.position + Vector2(80.0, 19.0), 16, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, _numbers)
+
+
+func _draw_school_pips(right_top: Vector2, schools: Array[int]) -> void:
+	for idx: int in schools.size():
+		var pip := Rect2(right_top - Vector2(float(idx) * 9.0 + 6.0, 0.0), Vector2(6.0, 6.0))
+		draw_rect(pip, Synergy.SCHOOL_COLORS[schools[idx]])

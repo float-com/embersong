@@ -16,7 +16,10 @@ const DUNGEON_CUES: Dictionary[StringName, float] = {
 	&"needle": 0.17, &"slice": 0.15, &"petal_hit": 0.20, &"cleave": 0.38,
 	&"bomb": 0.37, &"seal": 0.38, &"loot": 0.44, &"gate": 0.53,
 	&"clang": 0.29, &"chime": 0.20, &"streak": 0.69, &"screech": 0.29,
-	&"draw_bow": 0.50, &"arrow": 0.22, &"rupture": 0.35, &"eruption": 0.58
+	&"draw_bow": 0.50, &"arrow": 0.22, &"rupture": 0.35, &"eruption": 0.58,
+	&"step_stone": 0.075, &"step_wood": 0.085, &"chain": 0.12,
+	&"slab_break": 0.44, &"oil_ignite": 0.38, &"frost_shatter": 0.34,
+	&"scroll": 0.56, &"reforge": 0.46
 }
 var _coins: Array[AudioStreamPlayer] = []
 var _last_take: int = -1000000
@@ -106,6 +109,22 @@ func _synthesize(cue: StringName, duration: float, seed_offset: int) -> AudioStr
 
 func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> float:
 	match cue:
+		&"step_stone":
+			return (_tone(t, 215.0, 0.016) * 0.26 + noise * exp(-85.0 * t) * 0.34 + soft * exp(-42.0 * t) * 0.22) * 0.72
+		&"step_wood":
+			return (_tone(t, 142.0, 0.026) * 0.36 + _tone(t, 294.0, 0.018) * 0.18 + soft * exp(-34.0 * t) * 0.32) * 0.78
+		&"chain":
+			return (_bell(t, 1680.0, 0.042) * 0.34 + _bell(t - 0.028, 2410.0, 0.036) * 0.24 + noise * exp(-72.0 * t) * 0.28) * 0.78
+		&"slab_break":
+			return _sweep(t, 44.0, 118.0, 0.14) * 0.88 + soft * exp(-10.5 * t) * 0.92 + noise * exp(-18.0 * t) * 0.68 + _tone(t - 0.06, 98.0, 0.09) * 0.34
+		&"oil_ignite":
+			return _sweep(t, 76.0, 295.0, 0.13) * 0.74 + soft * exp(-7.5 * t) * 1.05 + noise * exp(-14.0 * t) * 0.45
+		&"frost_shatter":
+			return _bell(t, 1980.0, 0.11) * 0.68 + _bell(t - 0.032, 3120.0, 0.095) * 0.48 + _bell(t - 0.068, 2560.0, 0.08) * 0.34 + noise * exp(-52.0 * t) * 0.42
+		&"scroll":
+			return _bell(t, 587.3, 0.24) * 0.48 + _bell(t - 0.08, 880.0, 0.22) * 0.46 + _bell(t - 0.16, 1174.7, 0.26) * 0.52
+		&"reforge":
+			return _bell(t, 920.0, 0.21) * 0.76 + _bell(t, 2145.0, 0.15) * 0.44 + soft * exp(-11.0 * t) * 0.42 + noise * exp(-28.0 * t) * 0.36
 		&"clang":
 			return _bell(t,870,0.107) + _bell(t,2063,0.092)*0.63 + noise*exp(-68.0*t)*0.78
 		&"chime":

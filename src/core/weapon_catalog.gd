@@ -129,6 +129,10 @@ static func get_weapon(id: StringName) -> Weapon:
 	return _catalog.get(id)
 
 
+static func _universal_dive() -> FrameData.Attack:
+	return FrameData.Attack.new(6, 5, 11, 1.35, 42.0, 26.0, Vector2(98.0, -90.0), 0.0, 32.0)
+
+
 static func _create(id: StringName) -> Weapon:
 	match id:
 		BANE:
@@ -137,7 +141,7 @@ static func _create(id: StringName) -> Weapon:
 				FrameData.Attack.new(3, 2, 6, 1.05, 39, 24, Vector2(41, -18), 136, 10),
 				FrameData.Attack.new(4, 3, 6, 1.16, 42, 30, Vector2(54, -94), 120, 13),
 				FrameData.Attack.new(5, 3, 9, 1.52, 48, 28, Vector2(213, -42), 183, 22)
-			], null, null, 10.5, [1, 3, 2, 1], &"sting", &"dragon")
+			], _universal_dive(), null, 10.5, [1, 3, 2, 1], &"sting", &"dragon")
 		BLADES:
 			return Weapon.new(BLADES, "幽冥双蝶刃", "双匕滑步，五段近身乱舞。", "从敌人背后出手必暴。", [
 				FrameData.Attack.new(2, 2, 5, 1.00, 25, 29, Vector2(32, -16), 186, 8),
@@ -145,18 +149,18 @@ static func _create(id: StringName) -> Weapon:
 				FrameData.Attack.new(3, 2, 5, 1.08, 27, 32, Vector2(46, -41), 200, 9),
 				FrameData.Attack.new(2, 3, 5, 1.10, 29, 35, Vector2(60, -79), 184, 9),
 				FrameData.Attack.new(4, 3, 8, 1.64, 34, 36, Vector2(226, -66), 215, 20)
-			], null, null, 8.5, [2, 1, 3, 2, 1], &"twin", &"butterfly")
+			], _universal_dive(), null, 8.5, [2, 1, 3, 2, 1], &"twin", &"butterfly")
 		FAN:
 			return Weapon.new(FAN, "赤梅折扇", "三段飞梅，穿敌折返，可边退边打。", "贴身三瓣全中或回程命中必暴。", [
 				FrameData.Attack.new(5, 3, 12, 1.00, 114, 26, Vector2(13, -9), 0, 7),
 				FrameData.Attack.new(6, 3, 12, 1.10, 126, 31, Vector2(16, -11), 0, 8),
 				FrameData.Attack.new(8, 4, 15, 1.40, 150, 38, Vector2(28, -18), 0, 10)
-			], null, null, 8.0, [1, 2, 3], &"flutter", &"petal")
+			], _universal_dive(), null, 8.0, [1, 2, 3], &"flutter", &"petal")
 		SCYTHE:
 			return Weapon.new(SCYTHE, "往生镇魂镰", "横扫收拢，重劈破韧并击飞。", "目标眩晕或生命不高于 40% 时必暴。", [
 				FrameData.Attack.new(11, 6, 16, 1.00, 68, 46, Vector2(-185, -58), 65, 32),
 				FrameData.Attack.new(16, 6, 23, 1.87, 78, 65, Vector2(398, -138), 94, 90)
-			], null, null, 28.0, [2, 3], &"reap", &"harvest")
+			], _universal_dive(), null, 28.0, [2, 3], &"reap", &"harvest")
 		MAIN_ID:
 			var attacks: Array[FrameData.Attack] = [
 				FrameData.get_attack(1), FrameData.get_attack(2), FrameData.get_attack(3),

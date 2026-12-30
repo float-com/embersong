@@ -88,19 +88,71 @@ func has_run(slot: int) -> bool:
 	return not load_run(slot).is_empty()
 
 
+func _has_future_layer(slot: int, layer: StringName) -> bool:
+	if not _valid_slot(slot):
+		return false
+	var path: String = _layer_path(slot, layer)
+	return _future_schema(_read_json(path)) or _future_schema(_read_json(path + ".bak"))
+
+
 func has_newer_save(slot: int) -> bool:
 	# A valid older backup can be inspected without being able to write
 	# either layer. Avoid starting a game that can never be settled.
-	for layer: StringName in [META,RUN]:
-		var path := _layer_path(slot,layer)
-		if _future_schema(_read_json(path)) or _future_schema(_read_json(path + ".bak")):
-			return true
-	return false
+	return _has_future_layer(slot, META) or _has_future_layer(slot, RUN)
+
+
+func has_layer_files(slot: int, layer: StringName) -> bool:
+	if not _valid_slot(slot):
+		return false
+	var path: String = _layer_path(slot, layer)
+	return FileAccess.file_exists(path) or FileAccess.file_exists(path + ".bak")
+
+
+func has_unreadable_layer(slot: int, layer: StringName) -> bool:
+	if not has_layer_files(slot, layer) or has_newer_save(slot):
+		return false
+	var path: String = _layer_path(slot, layer)
+	return not _valid_schema(_read_json(path), layer) and not _valid_schema(_read_json(path + ".bak"), layer)
+
+
+func has_unreadable_save(slot: int) -> bool:
+	return has_unreadable_layer(slot, RUN) or has_unreadable_layer(slot, META)
+
+
+func slot_state(slot: int) -> StringName:
+	if not _valid_slot(slot):
+		return &"empty"
+	if has_newer_save(slot):
+		return &"future"
+	if has_unreadable_save(slot):
+		return &"corrupted"
+	if not playable_run(slot).is_empty():
+		return &"playable"
+	return &"empty"
+
+
+func clear_unreadable_slot(slot: int) -> Error:
+	# Only callable after explicit player opt-in; never deletes future versions.
+	if not _valid_slot(slot):
+		return ERR_INVALID_PARAMETER
+	if has_newer_save(slot):
+		return ERR_FILE_UNRECOGNIZED
+	for layer: StringName in [RUN, META]:
+		if has_unreadable_layer(slot, layer):
+			var path: String = _layer_path(slot, layer)
+			for candidate: String in [path + ".bak", path]:
+				if FileAccess.file_exists(candidate):
+					var err: Error = DirAccess.remove_absolute(candidate)
+					if err != OK:
+						return err
+	return OK
 
 
 func settle(slot: int, run: Expedition, cleared: bool) -> Error:
 	# Write the award and its receipt together, *then* remove the checkpoint.
 	# If deletion is interrupted, retrying never pays out the run twice.
+	if has_newer_save(slot):
+		return ERR_FILE_UNRECOGNIZED
 	var checkpoint: Dictionary = load_run(slot)
 	var meta: Dictionary = load_meta(slot)
 	var paid: bool = meta.get("settled_run", "") == run.run_id and not run.run_id.is_empty()
@@ -129,7 +181,9 @@ func playable_run(slot: int) -> Dictionary:
 	var data: Dictionary = load_run(slot)
 	if data.get("mode") == Expedition.MODE and data.get("run_id") == load_meta(slot).get("settled_run"):
 		# A previous terminal write succeeded but shutdown preceded deletion.
-		clear_run(slot)
+		# Never remove or rotate any files on a future-protected slot.
+		if not has_newer_save(slot):
+			clear_run(slot)
 		return {}
 	return data
 
@@ -137,9 +191,9 @@ func playable_run(slot: int) -> Dictionary:
 func clear_run(slot: int) -> Error:
 	if not _valid_slot(slot):
 		return ERR_INVALID_PARAMETER
-	var path: String = _layer_path(slot, RUN)
-	if _future_schema(_read_json(path)) or _future_schema(_read_json(path + ".bak")):
+	if has_newer_save(slot):
 		return ERR_FILE_UNRECOGNIZED
+	var path: String = _layer_path(slot, RUN)
 	# Removing the backup first avoids exposing a deleted checkpoint on a later load.
 	for candidate: String in [path + ".bak", path]:
 		if FileAccess.file_exists(candidate):
@@ -168,7 +222,7 @@ func _load(slot: int, layer: StringName) -> Dictionary:
 	if not _valid_schema(backup, layer):
 		return {}
 	# A newer game can still use its original checkpoint after a downgrade.
-	if not _future_schema(current):
+	if not _has_future_layer(slot, layer):
 		_atomic_write(path, JSON.stringify(backup, "\t", true, true))
 	_emit(&"save_recovered", slot, layer)
 	return backup
@@ -177,13 +231,13 @@ func _load(slot: int, layer: StringName) -> Dictionary:
 func _save(slot: int, layer: StringName, data: Dictionary) -> Error:
 	if not _valid_slot(slot) or not _valid_schema(data, layer):
 		return ERR_INVALID_PARAMETER
+	if _has_future_layer(slot, layer) or (layer == RUN and has_newer_save(slot)):
+		return ERR_FILE_UNRECOGNIZED
 	var result: Error = DirAccess.make_dir_recursive_absolute(_save_directory)
 	if result != OK:
 		return result
 	var path: String = _layer_path(slot, layer)
 	var current: Dictionary = _read_json(path)
-	if _future_schema(current) or _future_schema(_read_json(path + ".bak")):
-		return ERR_FILE_UNRECOGNIZED
 	if _valid_schema(current, layer):
 		# Rotate only a valid primary into the recovery file.
 		result = _atomic_write(path + ".bak", JSON.stringify(current, "\t", true, true))
