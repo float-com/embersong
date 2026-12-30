@@ -1,22 +1,42 @@
 extends Node
-## One active world at a time. Choosing practice never replaces a dungeon save.
+## One active world at a time: Title, Wangsheng Hub, Wuwang Dungeon,
+## Boss Arena (Wuwang Shadow), or Training Courtyard.
+## Choosing practice or browsing Hub never replaces an existing expedition save.
 
 const Title = preload("res://src/ui/title_screen.gd")
 const Menu = preload("res://src/ui/field_menu.gd")
+const SettingsPanel = preload("res://src/ui/settings_panel.gd")
+const SaveSlotMenu = preload("res://src/ui/save_slot_menu.gd")
+const AchievementToast = preload("res://src/ui/achievement_toast.gd")
 const Generator = preload("res://src/core/dungeon_generator.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
+const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const Dungeon = preload("res://src/world/dungeon_builder.gd")
+const HubScript = preload("res://src/world/wangsheng_hub.gd")
+const HubScene = preload("res://src/world/wangsheng_hub.tscn")
+const BossArenaScript = preload("res://src/world/boss_arena.gd")
+const BossArenaScene = preload("res://src/world/boss_arena.tscn")
 const Training = preload("res://src/world/training_courtyard.gd")
 const Courtyard = preload("res://src/world/training_courtyard.tscn")
 
 var title: Title
 var menu: Menu
+var settings_panel: SettingsPanel
+var save_slots: SaveSlotMenu
+var toast_overlay: AchievementToast
+var hub: HubScript
 var dungeon: Dungeon
+var boss_arena: BossArenaScript
 var practice: Training
+
 var layout_version: int = Generator.CURRENT
+var expedition_version: int = Run.VERSION
 var fixed_seed: String = ""
+
 var _dialog: StringName = &""
 var _pending_action: int = -1
+var _practice_from_hub: bool = false
+var _settings_return: StringName = &"title"
 
 
 func _ready() -> void:
@@ -45,15 +65,31 @@ func _ready() -> void:
 	menu = Menu.new()
 	overlay.add_child(menu)
 	menu.chosen.connect(_respond)
+	settings_panel = SettingsPanel.new()
+	overlay.add_child(settings_panel)
+	settings_panel.closed.connect(_on_settings_closed)
+	save_slots = SaveSlotMenu.new()
+	overlay.add_child(save_slots)
+	save_slots.closed.connect(_on_slots_closed)
+
+	var toast_layer := CanvasLayer.new()
+	toast_layer.layer = 55
+	add_child(toast_layer)
+	toast_overlay = AchievementToast.new()
+	toast_layer.add_child(toast_overlay)
+
+
+func _uses_hub_flow() -> bool:
+	return expedition_version >= Run.VERSION and layout_version >= Generator.CURRENT
 
 
 func _select(index: int) -> void:
-	if not title.visible or menu.visible:
+	if not title.visible or menu.visible or settings_panel.visible or save_slots.visible:
 		return
-	if index in [0,1] and SaveManager.has_newer_save(title.slot):
+	if index in [0, 1] and SaveManager.has_newer_save(title.slot):
 		_problem("本槽位含有新版存档，已保持只读保护，请切换槽位或使用新版游戏。")
 		return
-	if index in [0,1] and SaveManager.has_unreadable_save(title.slot):
+	if index in [0, 1] and SaveManager.has_unreadable_save(title.slot):
 		_pending_action = index
 		_corrupted_dialog()
 		return
@@ -64,22 +100,38 @@ func _select(index: int) -> void:
 			if title.data.get("mode") == Run.MODE:
 				var run := Run.new()
 				if run.restore(title.data):
-					_play(run)
+					if run.stage == "boss_arena":
+						_enter_boss_arena(run)
+					else:
+						_play(run)
 				else:
 					_problem("读取失败，已保留原断点。")
 			else:
-				_practice()
+				_practice(false)
 		1:
 			if title.data.is_empty():
-				_start()
+				if _uses_hub_flow():
+					_enter_hub()
+				else:
+					_start(0)
 			else:
 				_dialog = &"overwrite"
 				menu.present("重新启程？", "无妄坡    /    存档 %d" % title.slot,
 					"本槽位的断点将被替换，未结算的魂晶会丢失。\n永久装束、魂晶和碑文都会保留。", [
 						Menu.Option.new("保留断点"),
-						Menu.Option.new("新开一局","替换当前断点",null,Menu.RED)])
-		2: _practice()
-		3: title.reload_slot(1 + title.slot % 3)
+						Menu.Option.new("新开一局", "前往前厅重新出发" if _uses_hub_flow() else "替换当前断点", null, Menu.RED)])
+		2:
+			_practice(false)
+		3:
+			title.reload_slot(1 + title.slot % 3)
+		4:
+			# Direct browse of Wangsheng Hub NEVER clears an active run!
+			_enter_hub()
+		5:
+			save_slots.open_for_slot(title.slot)
+		6:
+			_settings_return = &"title"
+			settings_panel.open_panel()
 
 
 func _corrupted_dialog() -> void:
@@ -107,16 +159,24 @@ func _corrupted_dialog() -> void:
 
 func _problem(message: String) -> void:
 	_dialog = &"notice"
-	menu.present("未能启程","存档 %d" % title.slot,message,[Menu.Option.new("返回标题")])
+	menu.present("未能启程", "存档 %d" % title.slot, message, [Menu.Option.new("返回标题")])
 
 
-func _start() -> void:
-	var run := Run.new()
-	run.start(randi() if fixed_seed.is_empty() else fixed_seed.to_int(), title.meta, layout_version)
-	if not run.map.valid() or SaveManager.save_run(title.slot,run.serialize()) != OK:
-		_problem("无法写入新断点，请检查存储空间和存档版本。")
-		return
-	_play(run)
+func _clear_active_world() -> void:
+	if is_instance_valid(practice):
+		practice.free()
+		practice = null
+	if is_instance_valid(dungeon):
+		dungeon.free()
+		dungeon = null
+	if is_instance_valid(boss_arena):
+		boss_arena.free()
+		boss_arena = null
+	if is_instance_valid(hub):
+		hub.free()
+		hub = null
+	HitstopManager.clear()
+	InputRouter.clear()
 
 
 func _leave_title() -> void:
@@ -126,16 +186,96 @@ func _leave_title() -> void:
 	HitstopManager.clear()
 
 
+func _enter_hub() -> void:
+	_clear_active_world()
+	_leave_title()
+	# Perform one-time legacy cumulative achievement backfill (only provable stats!)
+	if not SaveManager.is_slot_protected(title.slot):
+		AchievementService.check_cumulative(title.slot, true, true)
+	hub = HubScene.instantiate() as HubScript
+	hub.save_slot = title.slot
+	hub.expedition_requested.connect(_on_hub_depart, CONNECT_DEFERRED)
+	hub.training_requested.connect(_on_hub_training, CONNECT_DEFERRED)
+	hub.title_requested.connect(_home, CONNECT_DEFERRED)
+	hub.settings_requested.connect(_on_hub_settings)
+	add_child(hub)
+
+
+func _on_hub_depart(heat: int) -> void:
+	var meta: Dictionary = SaveManager.load_meta(title.slot)
+	var max_heat: int = clampi(int(meta.get("highest_heat", 0)), 0, MetaUpgrades.MAX_HEAT)
+	if heat < 0 or heat > max_heat:
+		if is_instance_valid(hub):
+			hub.hud.notice("该劫数尚未解锁，请先通关 %d 劫" % max_heat)
+		return
+	if SaveManager.is_slot_protected(title.slot):
+		if is_instance_valid(hub):
+			hub.hud.notice("受保护槽位无法新开局，请先切换槽位")
+		return
+	_start(heat)
+
+
+func _on_hub_training() -> void:
+	_practice(true)
+
+
+func _on_hub_settings() -> void:
+	_settings_return = &"hub"
+	settings_panel.open_panel()
+
+
+func _start(heat: int = 0) -> void:
+	var meta: Dictionary = SaveManager.load_meta(title.slot)
+	var max_heat: int = clampi(int(meta.get("highest_heat", 0)), 0, MetaUpgrades.MAX_HEAT)
+	if expedition_version >= Run.VERSION and (heat < 0 or heat > max_heat):
+		_problem("所选劫数尚未解锁。")
+		return
+	var run := Run.new()
+	run.start(randi() if fixed_seed.is_empty() else fixed_seed.to_int(), meta, layout_version, heat, expedition_version)
+	if not run.map.valid() or SaveManager.save_run(title.slot, run.serialize()) != OK:
+		_problem("无法写入新断点，请检查存储空间和存档版本。")
+		return
+	_play(run)
+
+
 func _play(run: Run) -> void:
+	_clear_active_world()
 	_leave_title()
 	dungeon = Dungeon.new()
 	dungeon.save_slot = title.slot
 	dungeon.run = run
 	dungeon.returned_to_title.connect(_home, CONNECT_DEFERRED)
+	dungeon.returned_to_hub.connect(_enter_hub, CONNECT_DEFERRED)
+	dungeon.boss_arena_requested.connect(_enter_boss_arena, CONNECT_DEFERRED)
+	dungeon.settings_requested.connect(_on_dungeon_settings)
 	add_child(dungeon)
 
 
-func _practice() -> void:
+func _on_dungeon_settings() -> void:
+	_settings_return = &"dungeon"
+	settings_panel.open_panel()
+
+
+func _enter_boss_arena(run: Run) -> void:
+	_clear_active_world()
+	_leave_title()
+	boss_arena = BossArenaScene.instantiate() as BossArenaScript
+	boss_arena.save_slot = title.slot
+	boss_arena.run = run
+	boss_arena.returned_to_hub.connect(_enter_hub, CONNECT_DEFERRED)
+	boss_arena.returned_to_title.connect(_home, CONNECT_DEFERRED)
+	boss_arena.settings_requested.connect(_on_boss_settings)
+	add_child(boss_arena)
+
+
+func _on_boss_settings() -> void:
+	_settings_return = &"boss"
+	settings_panel.open_panel()
+
+
+func _practice(from_hub: bool = false) -> void:
+	_practice_from_hub = from_hub
+	_clear_active_world()
 	_leave_title()
 	practice = Courtyard.instantiate() as Training
 	practice.save_slot = title.slot
@@ -144,9 +284,8 @@ func _practice() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if practice == null or event.is_echo() or not event.is_pressed():
+	if practice == null or event.is_echo() or not event.is_pressed() or settings_panel.visible:
 		return
-	# Start is still the M1 reset button in practice.
 	if (event is InputEventKey and event.is_action_pressed(&"pause")) or (
 			event is InputEventJoypadButton and event.is_action_pressed(&"map")):
 		get_viewport().set_input_as_handled()
@@ -157,10 +296,17 @@ func _pause_practice() -> void:
 	_dialog = &"practice"
 	practice.touch.set_modal(true)
 	var hint := "按 F 可保存练功断点，返回时保留上次保存的进度。"
-	if not title.data.is_empty() and title.data.get("room_id") != Training.ROOM:
-		hint = "已为你保留闯关断点，可在标题页继续。"
-	menu.present("练功庭院","无妄坡    /    存档 %d" % title.slot,hint,[
-		Menu.Option.new("继续练功"), Menu.Option.new("返回标题")])
+	if SaveManager.is_slot_protected(title.slot):
+		hint = "本槽位为受保护存档，练功期间仅临时试穿，不会写入原文件。"
+	elif not SaveManager.playable_run(title.slot).is_empty() and SaveManager.playable_run(title.slot).get("room_id") != Training.ROOM:
+		hint = "已为你保留闯关断点，练功不会覆盖它。"
+	var opts: Array[Menu.Option] = [
+		Menu.Option.new("继续练功"),
+		Menu.Option.new("返回往生堂前厅" if _practice_from_hub else "返回标题"),
+	]
+	if _practice_from_hub:
+		opts.append(Menu.Option.new("返回标题"))
+	menu.present("练功庭院", "无妄坡    /    存档 %d" % title.slot, hint, opts)
 
 
 func _respond(index: int) -> void:
@@ -168,7 +314,10 @@ func _respond(index: int) -> void:
 	match _dialog:
 		&"overwrite":
 			if index == 1:
-				_start()
+				if _uses_hub_flow():
+					_enter_hub()
+				else:
+					_start(0)
 		&"corrupted":
 			if index == 0:
 				title.reload_slot(1 + title.slot % 3)
@@ -191,7 +340,10 @@ func _respond(index: int) -> void:
 									Menu.Option.new("返回标题")
 								])
 					else:
-						_start()
+						if _uses_hub_flow():
+							_enter_hub()
+						else:
+							_start(0)
 				else:
 					_problem("无法清理损坏文件，原文件已保留。")
 		&"keep_run":
@@ -199,18 +351,38 @@ func _respond(index: int) -> void:
 				_select(0)
 		&"practice":
 			if index == 1:
+				if _practice_from_hub:
+					_enter_hub.call_deferred()
+				else:
+					_home.call_deferred()
+			elif index == 2:
 				_home.call_deferred()
 			else:
 				practice.touch.set_modal(false)
 
 
+func _on_settings_closed() -> void:
+	match _settings_return:
+		&"hub":
+			if is_instance_valid(hub):
+				hub.resume_from_settings()
+		&"dungeon":
+			if is_instance_valid(dungeon):
+				dungeon.resume_from_settings()
+		&"boss":
+			if is_instance_valid(boss_arena):
+				boss_arena.resume_from_settings()
+		_:
+			if is_instance_valid(title):
+				title.queue_redraw()
+
+
+func _on_slots_closed(chosen_slot: int) -> void:
+	title.reload_slot(chosen_slot)
+
+
 func _home() -> void:
-	if practice != null:
-		practice.free()
-	if dungeon != null:
-		dungeon.free()
-	HitstopManager.clear()
-	InputRouter.clear()
+	_clear_active_world()
 	title.reload_slot(title.slot)
 	title.set_process(true)
 	title.show()

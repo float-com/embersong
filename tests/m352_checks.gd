@@ -730,6 +730,48 @@ func _p1_solid_geometry_reachability_and_climb() -> void:
 	r3.crypts = orig_crypts
 	_check(Gen.valid_room_states(r3) and gen.valid(), "restored r3 passes after multi-crypt check")
 
+	# 6E. M3B/2.1 Low beam clearance boundary (h=26,27,28 rejected vs h=29,30 passable)
+	for h: int in [26, 27, 28, 29, 30]:
+		r3.steps.append(Rect2i(464, 240, 24, 80 - h))
+		var expect_ok: bool = h >= 29
+		var beam_diag: String = Gen.valid_room_states_diag(r3)
+		var r_ok: bool = Gen.valid_room_states(r3)
+		var g_ok: bool = gen.valid()
+		if expect_ok:
+			_check(r_ok and g_ok and beam_diag.is_empty(),
+				"low beam with %dpx clearance passes room & map validation" % h)
+		else:
+			_check(not r_ok and not g_ok and gen.last_error.contains("seed=7726")
+				and beam_diag.contains("room=r3") and beam_diag.contains("broken=[0]")
+				and beam_diag.contains("blocker="),
+				"low beam with %dpx clearance rejected with blocker diagnostic: %s" % [h, gen.last_error])
+		r3.steps.pop_back()
+	_check(Gen.valid_room_states(r3) and gen.valid(), "restored r3 passes after low beam sweep")
+
+	# 6F. M3B/2.1 Equivalent solid expressed via floor_segments (both segment orders) & thick low-clearance floor
+	r3.floor_segments = [orig_seg0, Rect2i(488, 240, 456, 16), Rect2i(464, 240, 24, 80)]
+	var fext_diag: String = Gen.valid_room_states_diag(r3)
+	_check(not Gen.valid_room_states(r3) and not gen.valid() and fext_diag.contains("unreachable_crypt") and fext_diag.contains("blocker="),
+		"thick floor_segments pillar rejected: " + fext_diag)
+	r3.floor_segments = [Rect2i(464, 240, 24, 80), orig_seg0, Rect2i(488, 240, 456, 16)]
+	_check(not Gen.valid_room_states(r3) and not gen.valid(),
+		"thick floor_segments pillar rejected identically regardless of segment order")
+	r3.floor_segments = [orig_seg0, Rect2i(488, 240, 456, 16), Rect2i(464, 240, 24, 52)] # 28px clearance via floor_segments
+	_check(not Gen.valid_room_states(r3) and not gen.valid(),
+		"thick floor_segments low beam (28px clearance) rejected")
+	r3.floor_segments = [orig_seg0, Rect2i(488, 240, 456, 16), Rect2i(464, 240, 24, 51)] # 29px clearance via floor_segments
+	_check(Gen.valid_room_states(r3) and gen.valid(),
+		"thick floor_segments with 29px clearance passes")
+	r3.floor_segments = [orig_seg0, orig_seg1]
+	# Continuous vertical passage check: S-bend (left slice open top 34px, right slice open bottom 30px, 0 overlap!)
+	r3.steps.append(Rect2i(464, 290, 12, 30))
+	r3.steps.append(Rect2i(476, 240, 12, 50))
+	_check(not Gen.valid_room_states(r3) and not gen.valid(),
+		"non-continuous S-bend obstacle (each slice >=30px, 0 vertical overlap) rejected")
+	r3.steps.pop_back()
+	r3.steps.pop_back()
+	_check(Gen.valid_room_states(r3) and gen.valid(), "restored r3 passes after floor_segments & S-bend checks")
+
 	# 7. Real 60Hz physics verification of crypt chain exit: W-only falls back, release & re-grab works, W -> W+D exits cleanly, stone stair route works
 	var trip := Run.new()
 	trip.start(7726, {}, Gen.CURRENT)
@@ -811,22 +853,35 @@ func _p2_reforge_and_general_modal_bounds() -> void:
 	vp.add_child(game)
 	await _ticks(2)
 
-	# 1. Reforge modal at 1280x720, 540x720, and ultra-narrow 420x720:
-	# verify description wrapping, outer boxes, AND exact per-row glyph bounds (zero label/detail/price overlap!)
-	for size_vec: Vector2i in [Vector2i(1280, 720), Vector2i(540, 720), Vector2i(420, 720)]:
+	# 1. Reforge modal at 1280, 760, 540, 500, and ultra-narrow 420 x 720:
+	# verify eyebrow/return clearance, description wrapping (no orphan punctuation), outer boxes, AND exact per-row glyph bounds!
+	for size_vec: Vector2i in [Vector2i(1280, 720), Vector2i(760, 720), Vector2i(540, 720), Vector2i(500, 720), Vector2i(420, 720)]:
 		vp.size = size_vec
 		game._reforge_modal()
 		var m := game.menu
 		var panel: Rect2 = m._panel()
+		var hdr: Dictionary = m.header_bounds()
+		var hdr_lines: PackedStringArray = hdr.lines
+		var hdr_rects: Array[Rect2] = hdr.rects
+		var back: Rect2 = hdr.back_rect
+		var back_text: Rect2 = hdr.back_text_rect
+		var hdr_ok: bool = not hdr_lines.is_empty() and panel.encloses(back) and float(hdr.clearance_to_back_box) >= 8.0 and float(hdr.clearance_to_back_text) >= 24.0
+		var joined_hdr: String = " ".join(hdr_lines)
+		hdr_ok = hdr_ok and joined_hdr.contains("260") and joined_hdr.contains("85") and joined_hdr.contains("魂币")
+		for hr: Rect2 in hdr_rects:
+			if not panel.encloses(hr) or hr.intersects(back) or hr.intersects(back_text):
+				hdr_ok = false
 		var lines: PackedStringArray = m.description_lines()
 		var font: Font = UiType.font()
 		var all_inside: bool = not lines.is_empty()
 		for line: String in lines:
 			if font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x > panel.size.x - 48.0:
 				all_inside = false
-		var desc_bottom: float = panel.position.y + 137.0 + float(maxi(0, lines.size() - 1)) * 25.0 + 6.0
+			if line.length() == 1 and line in ["。", "，", "、"]:
+				all_inside = false
+		var header_extra: float = float(hdr.extra_h)
+		var desc_bottom: float = panel.position.y + 137.0 + header_extra + float(maxi(0, lines.size() - 1)) * 25.0 + 6.0
 		var opt0: Rect2 = m._item_rect(0)
-		var back: Rect2 = m._back_rect()
 		var opts_ok: bool = m.options.size() == 4 and desc_bottom < opt0.position.y - 8.0 and panel.encloses(back)
 		var glyphs_ok: bool = true
 		for i: int in m.options.size():
@@ -845,14 +900,33 @@ func _p2_reforge_and_general_modal_bounds() -> void:
 			if prect.size.x > 0.0:
 				if not r.encloses(prect) or lrect.intersects(prect) or drect.intersects(prect):
 					glyphs_ok = false
-		if size_vec.x == 1280:
-			glyphs_ok = glyphs_ok and not bool(m.option_text_bounds(0).stacked)
+		if size_vec.x >= 760:
+			glyphs_ok = glyphs_ok and not bool(m.option_text_bounds(0).stacked) and String(hdr.mode) == "centered"
 		elif size_vec.x <= 420:
 			glyphs_ok = glyphs_ok and bool(m.option_text_bounds(0).stacked)
-		_check(all_inside and opts_ok and glyphs_ok and m.description.contains(Synergy.UMBRELLA_RULE_HINT),
-			"Reforge modal description, 4 rows, and exact glyph bounds have zero overlap at %dx%d (lines=%d, stacked=%s)" % [
-				size_vec.x, size_vec.y, lines.size(), str(m.option_text_bounds(0).stacked)])
-		game._choice(-1)
+		_check(hdr_ok and all_inside and opts_ok and glyphs_ok and m.description.contains(Synergy.UMBRELLA_RULE_HINT),
+			"Reforge modal header(%s, gap=%.1f), description, 4 rows, and glyph bounds clean at %dx%d" % [
+				String(hdr.mode), float(hdr.clearance_to_back_box), size_vec.x, size_vec.y])
+		# Verify BOTH mouse click AND touch tap on Return button dismiss cleanly without spending coins!
+		var coins_before: int = trip.state.coins
+		var back_center: Vector2 = back.get_center()
+		var mouse_ev := InputEventMouseButton.new()
+		mouse_ev.button_index = MOUSE_BUTTON_LEFT
+		mouse_ev.pressed = true
+		mouse_ev.position = back_center
+		vp.push_input(mouse_ev, true)
+		await _ticks(1)
+		_check(not m.visible and trip.state.coins == coins_before,
+			"mouse click on Return closes Reforge without spending coins at %dx%d" % [size_vec.x, size_vec.y])
+		game._reforge_modal()
+		var touch_ev := InputEventScreenTouch.new()
+		touch_ev.index = 0
+		touch_ev.pressed = true
+		touch_ev.position = back_center
+		vp.push_input(touch_ev, true)
+		await _ticks(1)
+		_check(not m.visible and trip.state.coins == coins_before,
+			"touch tap on Return closes Reforge without spending coins at %dx%d" % [size_vec.x, size_vec.y])
 
 	# 2. General FieldMenu regression: Scroll (cards), Shop, Weapon Offer (Umbrella 4-line desc), Pause
 	vp.size = Vector2i(1280, 720)

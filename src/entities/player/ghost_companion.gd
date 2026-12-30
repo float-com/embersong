@@ -7,6 +7,8 @@ const CombatEffect := preload("res://src/art/combat_effect.gd")
 
 var bow_color: Color = Color.WHITE
 var wake_color: Color = Color("#ffc9a0")
+var accessory_id: StringName = &""
+var _slacking: bool = false
 var _player: Node2D
 var _sprite: Sprite2D
 var _ribbon: ShaderMaterial
@@ -68,14 +70,21 @@ func set_pose(facing: float, dashing: bool, long_hair: bool = false) -> void:
 	_follow = Vector2(-34, -43) if long_hair else Vector2(-27, -33)
 
 
-func set_colors(bow: Color, wake: Color) -> void:
+func set_colors(bow: Color, wake: Color, accessory: StringName = &"") -> void:
 	bow_color = bow
 	wake_color = wake
+	accessory_id = accessory
 	if _ribbon != null:
 		_ribbon.set_shader_parameter(&"slot_5", bow)
 		_ribbon.set_shader_parameter(&"slot_1", bow.lightened(0.25))
 		if _ult_age < 0.0:
 			_light.color = wake.lerp(Color.WHITE, 0.32)
+	queue_redraw()
+
+
+func set_slacking(active: bool) -> void:
+	_slacking = active
+	queue_redraw()
 
 
 func show_parry() -> void:
@@ -154,6 +163,45 @@ func _process(delta: float) -> void:
 	if _dash and _trail_left <= 0.0:
 		_leave_wake()
 		_trail_left = 0.048
+	if accessory_id != &"" or _slacking:
+		queue_redraw()
+
+
+func _draw() -> void:
+	if _ult_age >= 0.0:
+		return
+	var dir: float = -1.0 if _facing < 0.0 else 1.0
+	match accessory_id:
+		&"sleep_cap":
+			# Cozy nightcap + dangling pom-pom on top of the little ghost!
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(-5.0 * dir, -7.0), Vector2(5.0 * dir, -7.0),
+				Vector2(7.0 * dir, -12.0), Vector2(-2.0 * dir, -13.0)
+			]), Color("#8c5e44"))
+			draw_rect(Rect2(-6.0, -8.0, 12.0, 2.0), Color("#f6e0bc"))
+			draw_circle(Vector2(8.0 * dir, -11.0 + sin(_clock * 5.0) * 0.8), 2.2, Color("#fff2d6"))
+		&"jingle_bell":
+			# Golden winter bell beneath chin + warm holly dot
+			draw_circle(Vector2(2.0 * dir, 3.0), 2.4, Color("#ffd868"))
+			draw_rect(Rect2(1.0 * dir, 2.5, 2.0, 1.0), Color("#7a4618"))
+			draw_circle(Vector2(-3.0 * dir, -8.0), 1.8, Color("#e8424c"))
+			draw_circle(Vector2(0.0, -9.0), 1.8, Color("#4ea468"))
+		&"wisp_halo":
+			var pulse: float = 0.65 + 0.35 * sin(_clock * 6.0)
+			draw_arc(Vector2(0, -10), 5.0, 0.0, TAU, 16, Color(wake_color, 0.85 * pulse), 1.2)
+		&"lantern_spark":
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(0, -13), Vector2(2.5, -10.5), Vector2(0, -8), Vector2(-2.5, -10.5)
+			]), Color("#ffe07a"))
+		&"eclipse_crest":
+			draw_arc(Vector2(0, -10), 4.0, -PI * 0.7, PI * 0.7, 12, Color("#ff3b52"), 1.6)
+		&"shrine_petal":
+			draw_rect(Rect2(-4.0, -9.0, 3.0, 2.0), Color("#ff9eb6"))
+			draw_rect(Rect2(2.0, -10.0, 3.0, 2.0), Color("#ffd6df"))
+	if _slacking:
+		var bob: float = sin(_clock * 3.0) * 2.0
+		draw_circle(Vector2(9.0 * dir, -12.0 + bob), 1.6, Color("#fff3d9", 0.85))
+		draw_circle(Vector2(13.0 * dir, -16.0 + bob * 1.2), 2.2, Color("#ffcf83", 0.75))
 
 
 func _leave_wake() -> void:

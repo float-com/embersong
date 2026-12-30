@@ -8,6 +8,8 @@ const Props = preload("res://src/art/courtyard_props.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 const Type = preload("res://src/ui/ui_type.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
+const Achievements = preload("res://src/core/achievement_catalog.gd")
+const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const Gen = preload("res://src/core/dungeon_generator.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
 
@@ -17,6 +19,8 @@ const JADE := Color("#a8e8df")
 const DUSK := Color("#101021")
 const MIST := Color("#b4bbc9")
 const NAMES: Array[String] = ["继续闯关", "新开一局", "练功庭院", "切换存档槽"]
+const UTILITY_NAMES: Array[String] = ["往生堂前厅", "存档管理", "系统设置"]
+const TOTAL_ITEMS: int = 7
 
 signal selected(index: int)
 var slot: int = 1
@@ -55,11 +59,12 @@ func _ready() -> void:
 func reload_slot(value: int) -> void:
 	_pad = InputRouter.active_device == &"gamepad"
 	slot = value
+	AchievementService.set_active_slot(slot)
 	slot_status = SaveManager.slot_state(slot)
 	meta = SaveManager.load_meta(slot)
 	data = SaveManager.playable_run(slot) if slot_status == &"playable" else {}
 	choice = 0 if can_continue() else 1
-	var outfit := Outfits.get_outfit(StringName(meta.equipped_outfit))
+	var outfit := Outfits.get_outfit(MetaUpgrades.formal_outfit_for_meta(meta))
 	_palette = Pixel.palette_material(outfit.palette)
 	_ghost.material = _palette
 	_aura.self_modulate = Color(outfit.palette[6], 0.60)
@@ -96,11 +101,14 @@ func _process(delta: float) -> void:
 
 
 func item_rect(index: int) -> Rect2:
-	return Rect2(_origin()+Vector2(104,293+index*67),Vector2(402,58))
+	if index < 4:
+		return Rect2(_origin()+Vector2(104,293+index*67),Vector2(402,58))
+	var col: int = index - 4
+	return Rect2(_origin() + Vector2(104.0 + float(col) * 138.0, 560.0), Vector2(128.0, 36.0))
 
 
 func _point(at: Vector2, click: bool) -> void:
-	for i: int in 4:
+	for i: int in TOTAL_ITEMS:
 		if item_rect(i).has_point(at) and (i > 0 or can_continue()):
 			choice = i
 			if click:
@@ -143,13 +151,17 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed(&"move_up") or event.is_action_pressed(&"move_down"):
 		var delta: int = 1 if event.is_action_pressed(&"move_down") else -1
-		choice = posmod(choice + delta,4)
+		choice = posmod(choice + delta, TOTAL_ITEMS)
 		if choice == 0 and not can_continue():
-			choice = posmod(choice+delta,4)
+			choice = posmod(choice + delta, TOTAL_ITEMS)
 	elif event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"jump") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"attack"):
 		selected.emit(choice)
 	elif event.is_action_pressed(&"move_left") or event.is_action_pressed(&"move_right"):
-		reload_slot(1 + posmod(slot - 1 + (1 if event.is_action_pressed(&"move_right") else -1),3))
+		if choice >= 4:
+			var step_u: int = 1 if event.is_action_pressed(&"move_right") else -1
+			choice = 4 + posmod(choice - 4 + step_u, 3)
+		else:
+			reload_slot(1 + posmod(slot - 1 + (1 if event.is_action_pressed(&"move_right") else -1),3))
 
 
 func _draw() -> void:
@@ -247,7 +259,11 @@ func _options(base: Vector2) -> void:
 				hint = "存档损坏（已保护）"
 			elif available:
 				if data.get("mode") == Run.MODE:
-					hint = "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]
+					var ex: Variant = data.get("extras")
+					if ex is Dictionary and String((ex as Dictionary).get("stage", "dungeon")) == "boss_arena":
+						hint = "血月竞技场 · 无妄煞影"
+					else:
+						hint = "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]
 				else:
 					hint = "练功庭院"
 		if i == 3:
@@ -259,10 +275,25 @@ func _options(base: Vector2) -> void:
 				_text(str(j+1),x+Vector2(-5,7),20,GOLD if slot == j+1 else MIST,Type.numeric_font())
 		else:
 			_text(hint,edge+Vector2(206,6),17,JADE if i == 0 and available else Color(hue,0.83))
+	# Utility strip: Hub / Save Slots / Settings (indices 4, 5, 6)
+	for ui_idx: int in 3:
+		var idx: int = 4 + ui_idx
+		var ub: Rect2 = item_rect(idx)
+		var sel: bool = idx == choice
+		draw_rect(ub, Color("#3e202c", 0.92) if sel else Color("#151a2cd4"))
+		draw_rect(ub, GOLD if sel else Color("#7d6456", 0.65), false, 1.5 if sel else 1.0)
+		var lbl: String = UTILITY_NAMES[ui_idx]
+		var lw: float = Type.font().get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		_text(lbl, Vector2(ub.get_center().x - lw * 0.5, ub.get_center().y + 5.0), 15, GOLD if sel else CREAM)
 	var stats: Dictionary = meta.lifetime_stats
-	var footer := base + Vector2(116,606)
+	var footer := base + Vector2(116, 628)
 	draw_texture_rect(Decor.prop(&"crystal"),Rect2(footer-Vector2(4,22),Vector2(27,27)),false)
-	_text("%d     ·     已过关 %d 次     ·     碑文 %d / 3" % [int(meta.soul_crystals),int(stats.clears),meta.discovered_lore.size()],footer+Vector2(32,0),16,MIST)
+	var ach_n: int = Achievements.unlocked_count(meta)
+	var out_n: int = (meta.get("unlocked_outfits", []) as Array).size()
+	var heat_n: int = int(meta.get("highest_heat", 0))
+	_text("%d 魂晶  ·  通关 %d  ·  最高 %d 劫  ·  装束 %d/8  ·  成就 %d/18  ·  碑文 %d/3" % [
+		int(meta.soul_crystals), int(stats.clears), heat_n, out_n, ach_n, meta.discovered_lore.size()
+	], footer + Vector2(32, 0), 14, MIST)
 
 
 func _footer(base: Vector2) -> void:

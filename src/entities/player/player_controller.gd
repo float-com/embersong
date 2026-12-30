@@ -24,6 +24,7 @@ const Spirit := preload("res://src/art/spirit_effect.gd")
 const Snapshot := preload("res://src/core/combat_snapshot.gd")
 
 signal fire_step(at: Vector2)
+signal player_damaged(lost: float, coupon_saved: bool)
 signal swing_opened(origin: Vector2, direction: float, reach: float, height: float)
 
 const _COMBO_CHAIN_TIME: float = 0.34
@@ -133,7 +134,7 @@ func _ready() -> void:
 	_ghost = Ghost.new()
 	_ghost.bind_player(self)
 	add_child(_ghost)
-	_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color)
+	_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color, _outfit.accessory_id)
 	tactics = Tactics.new()
 	tactics.state = state
 	add_child(tactics)
@@ -169,6 +170,7 @@ func reset_training_state() -> void:
 	_invulnerable_left = 0.0
 	_dash_vfx_left = 0.0
 	_parry_left = 0.0
+	_parry_whiff_armed = false
 	_hurt_left = 0.0
 	_cast_left = 0.0
 	_wall_sliding = false
@@ -198,7 +200,7 @@ func set_outfit(id: StringName) -> void:
 	_outfit = next_outfit
 	if _pal_material != null:
 		Pixel.set_palette(_pal_material, _outfit.palette)
-		_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color)
+		_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color, _outfit.accessory_id)
 		_flare.color = _outfit.palette[6]
 	GameEvents.outfit_changed.emit(state.outfit_id)
 
@@ -231,11 +233,15 @@ func parry_active() -> bool:
 	return _parry_left > recovery_time + _TIMER_EPSILON
 
 
+var _parry_whiff_armed: bool = false
+
+
 func begin_parry() -> bool:
 	if not _action_available() or state.parry_cd > 0.0 or not state.weapon_slots.has(Weapons.OFF_ID):
 		return false
 	_cast_left = 0.0
 	_parry_left = _umbrella.guard.duration()
+	_parry_whiff_armed = true
 	state.parry_cd = C.PARRY_COOLDOWN
 	return true
 
@@ -393,9 +399,10 @@ func begin_ultimate() -> bool:
 	_ghost.sweep(facing,_ultimate_reach())
 	GameEvents.combat_bubble.emit(global_position + Vector2(0.0, -46.0), "一路走好～")
 	var origin: Vector2 = combat_center()
+	var pre_hp_fraction: float = state.hp / maxf(state.max_hp, 1.0)
 	var lower_hp: bool = state.is_low_hp()
 	var damage: float = Math.ultimate_damage(C.ULTIMATE_BASE_DAMAGE, lower_hp) * state.ultimate_scroll_scale()
-	var hits: int = 0
+	var hit_targets: Dictionary[Enemy, bool] = {}
 	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
 		var target := node as Enemy
 		if target == null or not target.is_alive():
@@ -407,7 +414,8 @@ func begin_ultimate() -> bool:
 			continue
 		var actual: float = target.receive_player_hit(damage, Vector2(facing * 219.0, -85.0), false, self, &"normal",18,&"spell")
 		if actual > 0.0:
-			hits += 1
+			hit_targets[target] = true
+	var hits: int = hit_targets.size()
 	var healed: float = state.activate_ultimate(hits)
 	if healed > 0.0:
 		GameEvents.damage_number.emit(origin, healed, &"heal")
@@ -416,6 +424,11 @@ func begin_ultimate() -> bool:
 	else:
 		GameEvents.shockwave_requested.emit(origin, 0.75)
 	SfxSynth.play(&"ultimate")
+	GameEvents.ultimate_cast_detail.emit({
+		"pre_hp_fraction": pre_hp_fraction,
+		"unique_hits": hits,
+		"in_dungeon": in_dungeon,
+	})
 	return true
 
 
@@ -436,10 +449,14 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 		_invulnerable_left = 0.3
 		return false
 	if not used and state.coupon_used:
+		_parry_whiff_armed = false
 		_redeem_coupon()
+		player_damaged.emit(lost, true)
+		GameEvents.coupon_triggered.emit({"player": self, "in_dungeon": in_dungeon})
 		return true
 	if lost <= 0.0:
 		return false
+	_parry_whiff_armed = false
 	var direction: float = -1.0 if from_position.x >= global_position.x else 1.0
 	if state.armor_left <= 0.0 or state.hp <= 0.0:
 		_detach_chain(true)
@@ -454,6 +471,7 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 	CombatEffect.new().play(get_parent(), combat_center(), &"hurt", direction, Color("#e34450"))
 	_update_visuals()
 	GameEvents.damage_number.emit(combat_center(), lost, &"hurt")
+	player_damaged.emit(lost, false)
 	if state.hp <= 0.0:
 		GameEvents.player_defeated.emit()
 	HitstopManager.impact(&"light", Vector2(direction, 0), combat_center())
@@ -594,8 +612,9 @@ func _advance_frame(delta: float) -> void:
 		_attack_frame = last+(scaled-last+first*0.1)/0.9
 
 
-func confirm_enemy_defeat() -> void:
+func confirm_enemy_defeat(killed_enemy: Node2D = null) -> void:
 	var before: float = state.hp
+	var pre_hp_fraction: float = before / maxf(state.max_hp, 1.0)
 	var lifting: bool = state.curse == 1
 	state.on_kill()
 	if state.streak in [10,20,C.CHAIN_TARGET]:
@@ -608,8 +627,18 @@ func confirm_enemy_defeat() -> void:
 	if lifting:
 		GameEvents.combat_bubble.emit(global_position, "五魂归去，咒解啦！")
 		SfxSynth.play(&"loot")
+		GameEvents.curse_lifted.emit({"player": self, "in_dungeon": in_dungeon})
 	if state.hp > before:
 		GameEvents.damage_number.emit(combat_center(), state.hp - before, &"heal")
+	var is_boss_target: bool = killed_enemy != null and killed_enemy.has_method(&"is_boss") and bool(killed_enemy.call(&"is_boss"))
+	var is_elite_target: bool = killed_enemy != null and not is_boss_target and ("kind" in killed_enemy) and int(killed_enemy.get("kind")) == Enemy.GOLEM
+	GameEvents.enemy_killed_detail.emit({
+		"enemy": killed_enemy,
+		"pre_hp_fraction": pre_hp_fraction,
+		"in_dungeon": in_dungeon,
+		"is_elite": is_elite_target,
+		"is_boss": is_boss_target,
+	})
 
 
 func blossom_limit() -> int:
@@ -763,7 +792,11 @@ func _tick_timers(delta: float) -> void:
 	_drop_left = _down(_drop_left, delta)
 	_rebound_left = _down(_rebound_left,delta)
 	_invulnerable_left = _down(_invulnerable_left, delta)
+	var had_parry: bool = _parry_left > 0.0
 	_parry_left = _down(_parry_left, delta)
+	if had_parry and _parry_left <= 0.0 and _parry_whiff_armed:
+		_parry_whiff_armed = false
+		GameEvents.parry_whiffed.emit({"player": self, "in_dungeon": in_dungeon})
 	_hurt_left = _down(_hurt_left, delta)
 	_cast_left = _down(_cast_left, delta)
 	_combo_left = _down(_combo_left, delta)
@@ -1105,6 +1138,7 @@ func _clear_attack() -> void:
 
 func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 	_parry_left = 0.0
+	_parry_whiff_armed = false
 	var before: float = state.hp
 	state.perfect_parry()
 	if state.relics.has(Relics.TRINITY):
@@ -1115,9 +1149,16 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 		Spirit.new().play(get_parent(),combat_center(),&"crystal")
 	if state.hp > before:
 		GameEvents.damage_number.emit(combat_center(), state.hp - before, &"heal")
+	var is_proj: bool = false
 	if is_instance_valid(source):
 		if source.has_method(&"parry_reflect"):
+			is_proj = true
 			source.call(&"parry_reflect", self, C.PARRY_REFLECT_MULTIPLIER)
+		elif source.has_method(&"on_parried_melee"):
+			source.call(&"on_parried_melee", self)
+			var off_slot_b: int = state.weapon_slots.find(Weapons.OFF_ID)
+			if off_slot_b >= 0 and source is Enemy:
+				_apply_synergy_triggers(source as Enemy, state.weapon_synergy_list(off_slot_b), &"heavy")
 		elif source.has_method(&"parry_stun"):
 			source.call(&"parry_stun", C.PARRY_STUN)
 			var off_slot: int = state.weapon_slots.find(Weapons.OFF_ID)
@@ -1139,6 +1180,12 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 	GameEvents.combat_bubble.emit(global_position + Vector2(0, -46), "还给你啦！")
 	GameEvents.damage_number.emit(combat_center(), 0.0, &"parry")
 	GameEvents.perfect_parry.emit()
+	GameEvents.parry_resolved.emit({
+		"source": source,
+		"source_id": source.get_instance_id() if is_instance_valid(source) else 0,
+		"is_projectile": is_proj,
+		"in_dungeon": in_dungeon,
+	})
 	HitstopManager.impact(&"parry", direction, point if guard != null and not guard.parasol_anchors.is_empty() else combat_center() + direction * 18.0)
 	SfxSynth.play(&"parry")
 

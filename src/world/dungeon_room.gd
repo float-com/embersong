@@ -23,6 +23,7 @@ const Trail = preload("res://src/entities/player/pixel_trail.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Synergy = preload("res://src/core/synergy_catalog.gd")
+const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 
 signal reward_received(coins: int, crystals: int, elite: bool)
 signal passage_opened
@@ -469,8 +470,8 @@ func _fill_stone_blocks(area: Rect2i) -> void:
 
 
 func _build_step(st: Rect2i) -> void:
-	# Crypt return perch (y == 282) is one-way so Dive Slam falls cleanly through and jumps ascend cleanly.
-	var is_return_perch: bool = st.position.y > Generator.FLOOR_Y and st.position.y < Generator.CRYPT_Y - 24
+	# Crypt return perch (y == 282, thin 16px ledge) is one-way so Dive Slam falls cleanly through and jumps ascend cleanly.
+	var is_return_perch: bool = Generator._is_return_perch(st)
 	_solid(st, &"", Layers.ONE_WAY if is_return_perch else Layers.WORLD, is_return_perch)
 	var cap: CanvasTexture = BiomeArt.terrace_cap()
 	var body: CanvasTexture = BiomeArt.terrace_body()
@@ -504,18 +505,25 @@ func _spawn_enemies() -> void:
 	var sealed: bool = room.kind == Generator.CURSED_CHEST and not visit.taken.has("site_0")
 	if not room.waves.is_empty() and visit.foes.is_empty() and visit.wave_left <= 0:
 		visit.wave_left = C.WAVE_WARNING
-	var count: int = 0 if sealed else room.wave_end(visit.wave-int(visit.wave_left>0))
+	var effective: Array[Vector3i] = run.effective_spawns(room)
+	var count: int = 0 if sealed else (effective.size() if room.waves.is_empty() else room.wave_end(visit.wave-int(visit.wave_left>0)))
 	_spawn_to(count,true)
 	for enemy: Enemy in foes:
 		enemy.restore_ward(foes)
 
 
 func _spawn_to(count: int, restoring: bool) -> void:
+	var effective: Array[Vector3i] = run.effective_spawns(room)
 	for index: int in range(foes.size(),count):
-		var spot: Vector3i = room.spawns[index]
+		var spot: Vector3i = effective[index]
 		var enemy := Enemy.new()
 		enemy.kind = spot.z
 		enemy.in_dungeon = true
+		if run.expedition_version >= 3 and run.heat > 0:
+			enemy.hp_scale = MetaUpgrades.heat_hp_scale(run.heat)
+			enemy.atk_scale = MetaUpgrades.heat_atk_scale(run.heat)
+			if enemy.kind == Enemy.GOLEM:
+				enemy.elite_affix = MetaUpgrades.elite_affix_for(run.run_seed, run.heat, index)
 		enemy.position = Vector2(spot.x,spot.y)
 		add_child(enemy)
 		if restoring and index < run.visit().foes.size():
@@ -646,17 +654,21 @@ func _build_points() -> void:
 			&"scroll": p.name = "威力卷轴"
 			&"scroll_dual": p.name = "双色卷轴"
 			&"reforge": p.name = "词缀重铸炉"
-			&"finish": p.name = "穿过无妄关"
+			&"finish": p.name = "挑战无妄煞影" if run.uses_boss_arena() else "穿过无妄关"
 		_register(p)
-	if run.visit().drop_x > 0:
-		_elite_chest()
+	var is_dual_elite: bool = run.expedition_version >= 3 and run.heat >= 2 and room.kind == Generator.ELITE
+	if is_dual_elite and not run.visit().drop_positions.is_empty():
+		for di: int in run.visit().drop_positions.size():
+			_elite_chest(di, run.visit().drop_positions[di])
+	elif run.visit().drop_x > 0:
+		_elite_chest(-1, run.visit().drop_x)
 	refresh_points()
 
 
-func _elite_chest() -> void:
+func _elite_chest(dual_index: int = -1, chest_x: int = 0) -> void:
 	var chest := Point.new()
 	chest.type = &"spoils"
-	chest.key = "elite_chest"
+	chest.key = "elite_chest" if dual_index < 0 else ("elite_chest_%d" % dual_index)
 	chest.item = Weapons.SCYTHE
 	for site: Generator.Site in room.sites:
 		if site.kind == &"spoils":
@@ -665,8 +677,17 @@ func _elite_chest() -> void:
 			chest.affix = site.affix
 			chest.synergies = site.synergies.duplicate()
 			break
-	chest.at = Vector2(run.visit().drop_x,Generator.FLOOR_Y)
-	chest.name = "石魁宝匣"
+	if dual_index >= 1:
+		# Independent deterministic roll for second elite chest in Heat 2
+		var rng := RandomNumberGenerator.new()
+		rng.seed = (run.run_seed ^ 0x4E17E2) + dual_index * 919
+		chest.item = Weapons.MAINS[rng.randi_range(0, Weapons.MAINS.size() - 1)]
+		chest.rank = 2
+		chest.affix = Weapons.AFFIXES[rng.randi_range(0, Weapons.AFFIXES.size() - 1)]
+		chest.synergies = Synergy.roll_weapon_synergies(rng, 2, chest.item)
+	var px: int = chest_x if chest_x > 0 else run.visit().drop_x
+	chest.at = Vector2(px, Generator.FLOOR_Y)
+	chest.name = "石魁宝匣" if dual_index < 0 else ("石魁宝匣 %d" % (dual_index + 1))
 	_register(chest)
 
 
@@ -786,8 +807,20 @@ func _on_kill(enemy: Enemy) -> void:
 	var crystals: int = 6 if elite else 1
 	run.count_kill(enemy.kind)
 	if elite:
-		run.visit().drop_x = clampi(roundi(enemy.position.x),Generator.DROP_MIN,room.width-72)
-		_elite_chest()
+		var is_dual_elite: bool = run.expedition_version >= 3 and run.heat >= 2 and room.kind == Generator.ELITE
+		var cx: int = clampi(roundi(enemy.position.x), Generator.DROP_MIN, room.width - 72)
+		if is_dual_elite:
+			for prev_x: int in run.visit().drop_positions:
+				if absi(cx - prev_x) < 48:
+					cx = clampi(prev_x + (56 if prev_x + 56 <= room.width - 72 else -56), Generator.DROP_MIN, room.width - 72)
+			var di: int = run.visit().drop_positions.size()
+			run.visit().drop_positions.append(cx)
+			if run.visit().drop_x == 0:
+				run.visit().drop_x = cx
+			_elite_chest(di, cx)
+		else:
+			run.visit().drop_x = cx
+			_elite_chest(-1, cx)
 	if room.layout == Generator.LEGACY:
 		_classic_rewards(enemy,coins,crystals,elite)
 	else:

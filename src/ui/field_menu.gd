@@ -9,6 +9,9 @@ const Bestiary = preload("res://src/art/night_bestiary.gd")
 const Golem = preload("res://src/art/golem_art.gd")
 const Atlas = preload("res://src/ui/dungeon_map.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
+const Outfits = preload("res://src/core/outfit_catalog.gd")
+const Achievements = preload("res://src/core/achievement_catalog.gd")
+const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
 const JADE := Color("#99e3ce")
@@ -40,6 +43,7 @@ var cards: bool = false
 var choice: int = 0
 var run_map: Run
 var report: Run
+var report_summary: Dictionary = {}
 var victory: bool
 var lore_line: String
 var allow_back: bool
@@ -67,6 +71,7 @@ func present(heading: String, section: String, message: String, actions: Array[O
 	emblem = icon
 	run_map = null
 	report = null
+	report_summary = {}
 	_pad = InputRouter.active_device == &"gamepad"
 	choice = 0
 	for i: int in options.size():
@@ -84,11 +89,30 @@ func show_report(run: Run, won: bool, note: String, lore: String) -> void:
 		Option.new("返回标题","已入账   +%d 幽冥魂晶" % run.state.crystals,Decor.prop(&"crystal"),JADE)
 	],false,false)
 	report = run
+	report_summary = {}
+	lore_line = lore
+	victory = won
+
+
+func show_m3b_report(run: Run, won: bool, note: String, lore: String, summary: Dictionary) -> void:
+	var bill: Dictionary = summary.get("bill", {})
+	var total_crystals: int = int(bill.get("total", run.state.crystals))
+	var heat_label: String = MetaUpgrades.HEAT_NAMES[clampi(run.heat, 0, MetaUpgrades.MAX_HEAT)]
+	var heading: String = "无妄煞影已斩" if (won and run.boss_defeated) else ("无妄关已至" if won else "灯火暂歇")
+	present(heading, "%s    /    夜行结算" % heat_label, note, [
+		Option.new("回到往生堂前厅", "入账 +%d 魂晶（余额 %d → %d）" % [total_crystals, int(bill.get("before", 0)), int(bill.get("after", total_crystals))], Decor.prop(&"crystal"), JADE),
+		Option.new("返回标题", "保存永久成长并回到主界面", null, GOLD),
+	], false, false)
+	report = run
+	report_summary = summary.duplicate(true)
 	lore_line = lore
 	victory = won
 
 
 func _score(plate: Rect2) -> void:
+	if not report_summary.is_empty():
+		_score_m3b(plate)
+		return
 	var x: float = plate.get_center().x
 	var y: float = plate.position.y
 	var left: float = plate.position.x+64
@@ -134,6 +158,78 @@ func _score(plate: Rect2) -> void:
 	_center(description,Vector2(x,y+489),16,tint)
 
 
+func _score_m3b(plate: Rect2) -> void:
+	var x: float = plate.get_center().x
+	var y: float = plate.position.y
+	var left: float = plate.position.x + 56.0
+	var right: float = plate.end.x - 56.0
+	var tint: Color = GOLD if victory else RED
+	var badge := Vector2(left + 58.0, y + 162.0)
+	_gem(badge, 56, Color(tint, 0.14))
+	_gem(badge, 51, tint)
+	_gem(badge, 49, Color("#392636"))
+	_gem(badge, 42, Color("#201c2a"))
+	_center(String(report_summary.get("rating", report.rating() if victory else "B")), badge + Vector2(0, 17), 48, tint, true)
+	var honor: String = String(report_summary.get("title", ""))
+	if not honor.is_empty():
+		var h_tint: Color = Color("#ffe388") if bool(report_summary.get("no_hit_boss", false)) else tint
+		_center("称号 · " + honor, Vector2(badge.x, y + 234.0), 15, h_tint, true)
+	var breaks: int = int(report_summary.get("parry_breaks", 0))
+	var values: Array[String] = [
+		"%02d:%02d" % [int(report.elapsed) / 60, int(report.elapsed) % 60],
+		"%d / %d" % [report.visits.size(), report.map.rooms.size()],
+		str(report.state.best_streak),
+		str(report.kills),
+		"%d 次" % breaks if report.boss_defeated else ("无伤" if bool(report_summary.get("no_hit_boss", false)) else "%d 劫" % report.heat),
+	]
+	var captions: Array[String] = ["用时", "探索房间", "最高无伤连杀", "击败敌人", "煞影破防" if report.boss_defeated else "当前劫数"]
+	for i: int in values.size():
+		var pos := Vector2(lerpf(left + 144.0, right - 10.0, (i + 0.5) / float(values.size())), y + 158.0)
+		_center(values[i], pos, 27, PAPER, true)
+		_center(captions[i], pos + Vector2(0, 26), 14, SMOKE)
+	if bool(report_summary.get("no_hit_boss", false)):
+		_center("★ Boss 战零受击达成 · 获授金色称号「零伤赤蝶」 ★", Vector2(x + 52.0, y + 224.0), 15, Color("#ffe388"))
+	draw_line(Vector2(left, y + 252.0), Vector2(right, y + 252.0), Color("#654448"))
+	var bill: Dictionary = report_summary.get("bill", {})
+	var bill_parts := PackedStringArray([
+		"基础 %d" % int(bill.get("base", 0)),
+		"精英 %d" % int(bill.get("elite", 0)),
+		"宝库 %d" % int(bill.get("vaults", 0)),
+	])
+	if int(bill.get("boss", 0)) > 0:
+		bill_parts.append("煞影 %d" % int(bill.get("boss", 0)))
+	if int(bill.get("heat_bonus", 0)) > 0:
+		bill_parts.append("劫数加成 +%d (%.2f×)" % [int(bill.get("heat_bonus", 0)), float(bill.get("heat_mult", 1.0))])
+	if int(bill.get("retained", 0)) > 0:
+		bill_parts.append("遗财折算 +%d" % int(bill.get("retained", 0)))
+	_center("幽冥魂晶入账  +%d   （%d → %d）" % [int(bill.get("total", 0)), int(bill.get("before", 0)), int(bill.get("after", 0))], Vector2(x, y + 286.0), 21, JADE, true)
+	_center("  +  ".join(bill_parts), Vector2(x, y + 316.0), 15, PAPER)
+	draw_line(Vector2(left, y + 334.0), Vector2(right, y + 334.0), Color("#654448"))
+	var reward_lines := PackedStringArray()
+	var unlocked_heat: int = int(report_summary.get("unlocked_heat", -1))
+	if unlocked_heat > 0:
+		reward_lines.append("解锁新难度：" + MetaUpgrades.HEAT_NAMES[clampi(unlocked_heat, 0, MetaUpgrades.MAX_HEAT)])
+	var new_outfits: Array = report_summary.get("new_outfits", [])
+	if not new_outfits.is_empty():
+		var o_names := PackedStringArray()
+		for oid: Variant in new_outfits:
+			o_names.append(Outfits.get_outfit(StringName(oid)).display_name)
+		reward_lines.append("新装束：" + "、".join(o_names))
+	var new_achs: Array = report_summary.get("new_achievements", [])
+	if not new_achs.is_empty():
+		var a_names := PackedStringArray()
+		for aid: Variant in new_achs:
+			var ent := Achievements.get_entry(StringName(aid))
+			if ent != null:
+				a_names.append("「" + ent.title + "」")
+		reward_lines.append("新成就：" + "、".join(a_names))
+	if reward_lines.is_empty():
+		reward_lines.append("碑文：" + lore_line)
+	for ri: int in mini(3, reward_lines.size()):
+		_center(reward_lines[ri], Vector2(x, y + 368.0 + float(ri) * 26.0), 16, GOLD if ri == 0 else PAPER)
+	_center(description, Vector2(x, y + 452.0), 15, tint)
+
+
 func atlas(expedition: Run) -> void:
 	present("无妄坡", "舆  图     /     已探 %d 间" % expedition.visits.size(), "", [])
 	run_map = expedition
@@ -152,6 +248,9 @@ func _panel_width(safe: Rect2) -> float:
 	return minf(width, safe.size.x - 58.0)
 
 
+const _NO_LINE_START := "。，、！？：；）》」】…"
+
+
 static func _wrapped_lines(text: String, max_width: float, font_size: int = 18) -> PackedStringArray:
 	var out := PackedStringArray()
 	if text.is_empty():
@@ -166,13 +265,157 @@ static func _wrapped_lines(text: String, max_width: float, font_size: int = 18) 
 			var ch: String = para[idx]
 			var candidate: String = current + ch
 			if not current.is_empty() and font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > max_width:
-				out.append(current.strip_edges(false, true))
-				current = ch.strip_edges(true, false)
+				if _NO_LINE_START.contains(ch) and current.length() >= 2:
+					var carried: String = current[current.length() - 1]
+					out.append(current.substr(0, current.length() - 1).strip_edges(false, true))
+					current = carried + ch
+				else:
+					out.append(current.strip_edges(false, true))
+					current = ch.strip_edges(true, false)
 			else:
 				current = candidate
 		if not current.is_empty():
 			out.append(current)
 	return out
+
+
+static func _compact_eyebrow(text: String) -> String:
+	var parts: PackedStringArray = text.split("/")
+	if parts.size() <= 1:
+		return text.strip_edges()
+	var cleaned := PackedStringArray()
+	for p: String in parts:
+		var s: String = p.strip_edges()
+		if not s.is_empty():
+			cleaned.append(s)
+	return " / ".join(cleaned)
+
+
+func _back_rect_for(panel: Rect2) -> Rect2:
+	return Rect2(panel.end.x - 86.0, panel.position.y + 13.0, 72.0, 44.0)
+
+
+func _header_layout(panel_width: float, panel_pos: Vector2 = Vector2.ZERO) -> Dictionary:
+	var font: Font = Type.font()
+	var back_box := Rect2(panel_pos.x + panel_width - 86.0, panel_pos.y + 13.0, 72.0, 44.0)
+	var back_w: float = font.get_string_size("返回", HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var back_text_rect := Rect2(back_box.get_center().x - back_w * 0.5, back_box.get_center().y - 11.0, back_w, 18.0)
+	var left_limit: float = panel_pos.x + 20.0
+	var right_limit: float = (back_box.position.x - 10.0) if allow_back else (panel_pos.x + panel_width - 20.0)
+	var mid_x: float = panel_pos.x + panel_width * 0.5
+	var empty_res: Dictionary = {
+		"lines": PackedStringArray(),
+		"rects": [] as Array[Rect2],
+		"baselines": [] as Array[Vector2],
+		"font_size": 15,
+		"extra_h": 0.0,
+		"mode": "empty",
+		"back_rect": back_box,
+		"back_text_rect": back_text_rect,
+		"clearance_to_back_box": INF,
+		"clearance_to_back_text": INF,
+	}
+	if eyebrow.is_empty():
+		return empty_res
+	var full_w: float = font.get_string_size(eyebrow, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	if mid_x - full_w * 0.5 >= left_limit and mid_x + full_w * 0.5 <= right_limit:
+		var x0: float = roundf(mid_x - full_w * 0.5)
+		var r0 := Rect2(x0, panel_pos.y + 25.0, full_w, 18.0)
+		return {
+			"lines": PackedStringArray([eyebrow]),
+			"rects": [r0] as Array[Rect2],
+			"baselines": [Vector2(x0, panel_pos.y + 40.0)] as Array[Vector2],
+			"font_size": 15,
+			"extra_h": 0.0,
+			"mode": "centered",
+			"back_rect": back_box,
+			"back_text_rect": back_text_rect,
+			"clearance_to_back_box": back_box.position.x - r0.end.x,
+			"clearance_to_back_text": back_text_rect.position.x - r0.end.x,
+		}
+	var compact: String = _compact_eyebrow(eyebrow)
+	var compact_w: float = font.get_string_size(compact, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	if mid_x - compact_w * 0.5 >= left_limit and mid_x + compact_w * 0.5 <= right_limit:
+		var x1: float = roundf(mid_x - compact_w * 0.5)
+		var r1 := Rect2(x1, panel_pos.y + 25.0, compact_w, 18.0)
+		return {
+			"lines": PackedStringArray([compact]),
+			"rects": [r1] as Array[Rect2],
+			"baselines": [Vector2(x1, panel_pos.y + 40.0)] as Array[Vector2],
+			"font_size": 15,
+			"extra_h": 0.0,
+			"mode": "centered_compact",
+			"back_rect": back_box,
+			"back_text_rect": back_text_rect,
+			"clearance_to_back_box": back_box.position.x - r1.end.x,
+			"clearance_to_back_text": back_text_rect.position.x - r1.end.x,
+		}
+	var avail: float = maxf(96.0, right_limit - left_limit)
+	for px: int in [15, 14]:
+		var cw: float = font.get_string_size(compact, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+		if cw <= avail:
+			var lx: float = roundf(left_limit)
+			var rl := Rect2(lx, panel_pos.y + 25.0, cw, float(px) + 3.0)
+			return {
+				"lines": PackedStringArray([compact]),
+				"rects": [rl] as Array[Rect2],
+				"baselines": [Vector2(lx, panel_pos.y + 40.0)] as Array[Vector2],
+				"font_size": px,
+				"extra_h": 0.0,
+				"mode": "left_compact",
+				"back_rect": back_box,
+				"back_text_rect": back_text_rect,
+				"clearance_to_back_box": back_box.position.x - rl.end.x,
+				"clearance_to_back_text": back_text_rect.position.x - rl.end.x,
+			}
+	# Multi-line wrap keeping slash-delimited currency/price phrases intact and legible (14px).
+	var wrap_px: int = 14
+	var segments: PackedStringArray = compact.split(" / ")
+	var lines := PackedStringArray()
+	var current: String = ""
+	for seg: String in segments:
+		var cand: String = seg if current.is_empty() else (current + " / " + seg)
+		if not current.is_empty() and font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, wrap_px).x > avail:
+			lines.append(current)
+			current = seg
+		else:
+			current = cand
+	if not current.is_empty():
+		lines.append(current)
+	var final_lines := PackedStringArray()
+	for ln: String in lines:
+		if font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, wrap_px).x > avail:
+			final_lines.append_array(_wrapped_lines(ln, avail, wrap_px))
+		else:
+			final_lines.append(ln)
+	var rects: Array[Rect2] = []
+	var baselines: Array[Vector2] = []
+	var max_end_x: float = left_limit
+	for i: int in final_lines.size():
+		var lw: float = font.get_string_size(final_lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, wrap_px).x
+		var bx: float = roundf(left_limit)
+		var by: float = panel_pos.y + 33.0 + 20.0 * float(i)
+		var lr := Rect2(bx, by - float(wrap_px), lw, float(wrap_px) + 3.0)
+		rects.append(lr)
+		baselines.append(Vector2(bx, by))
+		max_end_x = maxf(max_end_x, lr.end.x)
+	return {
+		"lines": final_lines,
+		"rects": rects,
+		"baselines": baselines,
+		"font_size": wrap_px,
+		"extra_h": 20.0 * float(maxi(0, final_lines.size() - 1)),
+		"mode": "wrapped",
+		"back_rect": back_box,
+		"back_text_rect": back_text_rect,
+		"clearance_to_back_box": back_box.position.x - max_end_x,
+		"clearance_to_back_text": back_text_rect.position.x - max_end_x,
+	}
+
+
+func header_bounds() -> Dictionary:
+	var plate: Rect2 = _panel()
+	return _header_layout(plate.size.x, plate.position)
 
 
 func description_lines() -> PackedStringArray:
@@ -276,19 +519,21 @@ func _list_total_height(panel_width: float) -> float:
 func _panel() -> Rect2:
 	var safe: Rect2 = Type.safe_rect(get_viewport())
 	var width: float = _panel_width(safe)
+	var header_extra: float = float(_header_layout(width).extra_h)
 	var lines: int = description_lines().size()
-	var height: float = 576.0 if run_map != null else (493.0 + 25.0 * float(maxi(0, lines - 2)) if cards else 240.0 + _list_total_height(width) + 25.0 * float(maxi(0, lines - 1)))
+	var height: float = 576.0 if run_map != null else (493.0 + header_extra + 25.0 * float(maxi(0, lines - 2)) if cards else 240.0 + header_extra + _list_total_height(width) + 25.0 * float(maxi(0, lines - 1)))
 	if report != null:
-		height = 624.0
+		height = (652.0 if not report_summary.is_empty() else 624.0) + header_extra
 	var extent := Vector2(width, minf(height, safe.size.y - 38.0))
 	return Rect2((safe.get_center() - extent * 0.5).round(), extent)
 
 
 func _item_rect(i: int) -> Rect2:
 	var panel := _panel()
+	var header_extra: float = float(_header_layout(panel.size.x, panel.position).extra_h)
 	if cards:
 		var w: float = (panel.size.x - 80.0) / options.size()
-		var top_y: float = 191.0 + 25.0 * float(maxi(0, description_lines().size() - 2))
+		var top_y: float = 191.0 + header_extra + 25.0 * float(maxi(0, description_lines().size() - 2))
 		return Rect2(panel.position + Vector2(46.0 + i * w, top_y), Vector2(w - 12.0, maxf(120.0, panel.size.y - top_y - 54.0)))
 	var pad: float = _side_pad(panel.size.x)
 	var box_w: float = panel.size.x - pad * 2.0
@@ -322,8 +567,7 @@ func option_text_bounds(index: int) -> Dictionary:
 
 
 func _back_rect() -> Rect2:
-	var panel := _panel()
-	return Rect2(panel.end.x-86,panel.position.y+13,72,44)
+	return _back_rect_for(_panel())
 
 
 func _point(at: Vector2, pressed: bool) -> void:
@@ -418,17 +662,23 @@ func _draw() -> void:
 		for y: float in [plate.position.y+7, plate.end.y-7]:
 			_gem(Vector2(x,y),6,GOLD)
 			_gem(Vector2(x,y),3,Color("#802b39"))
-	_center(eyebrow, mid + Vector2(0,40), 15, GOLD)
+	var hdr: Dictionary = _header_layout(plate.size.x, plate.position)
+	var header_extra: float = float(hdr.extra_h)
+	var hdr_lines: PackedStringArray = hdr.lines
+	var hdr_baselines: Array[Vector2] = hdr.baselines
+	var hdr_px: int = int(hdr.font_size)
+	for hi: int in hdr_lines.size():
+		draw_string(Type.font(), hdr_baselines[hi], hdr_lines[hi], HORIZONTAL_ALIGNMENT_LEFT, -1, hdr_px, GOLD)
 	var shift: float = -14 if emblem != null else 0
 	var text_width := Type.display_font().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT,-1,37).x
 	if emblem != null:
-		draw_texture_rect(emblem, Rect2(mid + Vector2(-text_width*0.5-40, 47),Vector2(50,50)), false)
-	_center(title, mid+Vector2(-shift,84),37,PAPER,true)
-	_rule(mid+Vector2(0,105),minf(plate.size.x*0.36,295),GOLD)
+		draw_texture_rect(emblem, Rect2(mid + Vector2(-text_width*0.5-40, 47 + header_extra),Vector2(50,50)), false)
+	_center(title, mid+Vector2(-shift,84 + header_extra),37,PAPER,true)
+	_rule(mid+Vector2(0,105 + header_extra),minf(plate.size.x*0.36,295),GOLD)
 	if allow_back:
 		_center("返回",_back_rect().get_center()+Vector2(0,5),16,SMOKE)
 	if run_map != null:
-		var view := Rect2(plate.position+Vector2(48,129),Vector2(plate.size.x-96,plate.size.y-217))
+		var view := Rect2(plate.position+Vector2(48,129 + header_extra),Vector2(plate.size.x-96,plate.size.y-217 - header_extra))
 		Atlas.paint(self, run_map, view, true)
 		_center("金框  所在地      碧勾  已清      红点  余敌      ？  未探索      ·      轻触或按地图键收起",Vector2(mid.x,plate.end.y-48),16,SMOKE)
 		return
@@ -437,7 +687,7 @@ func _draw() -> void:
 	else:
 		var lines: PackedStringArray = description_lines()
 		for i: int in lines.size():
-			_center(lines[i], mid + Vector2(0, 137 + i * 25), 18, SMOKE)
+			_center(lines[i], mid + Vector2(0, 137 + header_extra + i * 25), 18, SMOKE)
 	for i: int in options.size():
 		_option(i)
 	var hint: String = "方向键选择     1 – %d  或  F 确认" % options.size()

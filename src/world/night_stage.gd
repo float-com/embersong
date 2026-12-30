@@ -118,9 +118,12 @@ func _apply_shake(delta: float) -> void:
 
 
 func _shake(direction: Vector2, strength: float) -> void:
-	if strength >= _shake_strength or _shake_left <= 0.06:
+	var scaled: float = strength * SettingsManager.shake_scale
+	if scaled <= 0.01:
+		return
+	if scaled >= _shake_strength or _shake_left <= 0.06:
 		_shake_direction = direction if not direction.is_zero_approx() else Vector2.RIGHT
-		_shake_strength = strength
+		_shake_strength = scaled
 	_shake_left = 0.20
 
 

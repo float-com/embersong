@@ -31,7 +31,7 @@ func _enter(id: String, value: int = 7726) -> void:
 		game.free()
 	HitstopManager.clear()
 	trip = Run.new()
-	trip.start(value,{})
+	trip.start(value, {}, Gen.CURRENT, 0, Run.LEGACY_V2)
 	trip.current = id
 	trip.visits[id] = Run.Visit.new()
 	game = Builder.new()

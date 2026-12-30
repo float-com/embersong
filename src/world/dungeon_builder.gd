@@ -18,6 +18,9 @@ const Synergy = preload("res://src/core/synergy_catalog.gd")
 const BiomeArt = preload("res://src/art/biome_art.gd")
 const Charms = preload("res://src/art/relic_art.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
+const Outfits = preload("res://src/core/outfit_catalog.gd")
+const Achievements = preload("res://src/core/achievement_catalog.gd")
+const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const POEMS: Dictionary[StringName, String] = {
 	&"moon_ferry": "月亮掉进渡头湾，捞来捞去缺一弯。\n谁把小船拴树上？原来竹影也贪玩。",
 	&"bamboo_guest": "竹节空空住了谁？半夜敲门问几回。\n小鬼探头说借宿，还把秋风当棉被。",
@@ -28,12 +31,15 @@ const POEM_TITLES: Dictionary[StringName, String] = {
 }
 
 signal returned_to_title
+signal returned_to_hub
+signal boss_arena_requested(run: Run)
+signal settings_requested
 var run: Run
 var save_slot: int = 1
 var level: Stage
 var hud: Hud
 var menu: Menu
-var touch_enabled: bool = OS.has_feature("mobile")
+var touch_enabled: bool = false
 var ended: bool = false
 var cleared: bool = false
 var last_save: Error = OK
@@ -47,13 +53,16 @@ var _scroll_schools: Array[int] = []
 var _stock: Array[StringName] = []
 var _cost: int
 var _transitioning: bool = false
+var _last_parry_sig: String = ""
 
 
 func _ready() -> void:
 	process_mode = PROCESS_MODE_PAUSABLE
+	touch_enabled = SettingsManager.default_touch_visible()
 	if run == null:
 		run = Run.new()
 		run.start(randi(), SaveManager.load_meta(save_slot))
+	AchievementService.set_active_slot(save_slot)
 	var overlay := CanvasLayer.new()
 	overlay.layer = 25
 	add_child(overlay)
@@ -63,6 +72,22 @@ func _ready() -> void:
 	_enter()
 	GameEvents.player_defeated.connect(_defeat)
 	GameEvents.perfect_parry.connect(_parry)
+	GameEvents.parry_resolved.connect(_on_parry_resolved)
+	GameEvents.parry_whiffed.connect(_on_parry_whiffed)
+	GameEvents.enemy_killed_detail.connect(_on_enemy_killed_detail)
+	GameEvents.seal_detonated.connect(_on_seal_detonated)
+	GameEvents.ultimate_cast_detail.connect(_on_ultimate_cast_detail)
+	GameEvents.wall_slam_triggered.connect(_on_wall_slam_triggered)
+	GameEvents.coupon_triggered.connect(_on_coupon_triggered)
+	GameEvents.curse_lifted.connect(_on_curse_lifted)
+	SettingsManager.settings_changed.connect(_on_settings_changed)
+	if run.expedition_version >= 3 and run.state.weapon_slots.has(Weapons.MAIN_ID):
+		AchievementService.unlock(save_slot, Achievements.FIRST_HOMA)
+
+
+func _on_settings_changed() -> void:
+	if is_instance_valid(level) and is_instance_valid(level.touch) and is_instance_valid(hud):
+		_show_touch(SettingsManager.default_touch_visible())
 
 
 func _enter() -> void:
@@ -78,6 +103,7 @@ func _enter() -> void:
 	level.wave_changed.connect(_wave)
 	level.pickups_settled.connect(_after_pickup)
 	level.passage_opened.connect(_passage)
+	level.player.player_damaged.connect(_on_player_damaged)
 	var layer := CanvasLayer.new()
 	layer.layer = 5
 	level.add_child(layer)
@@ -97,15 +123,25 @@ func _enter() -> void:
 				hud.notice("伏兵现身，清除守卫后开门")
 		Gen.ELITE:
 			if level.enemies_left() > 0:
-				hud.notice("赤面石魁    红砸化蝶穿背    金扫开伞破韧")
+				var elite_msg: String = "赤面石魁    红砸化蝶穿背    金扫开伞破韧"
+				if run.expedition_version >= 3 and run.heat >= 2:
+					elite_msg = "2 劫双精英 · 双赤面石魁齐至！"
+				elif run.expedition_version >= 3 and run.heat >= 1:
+					elite_msg = "1 劫精英 · 附带词缀，留意光环！"
+				hud.notice(elite_msg)
 		Gen.SHAFT, Gen.PAGODA_TOWER:
 			hud.notice("跳上悬灯木栈，从高处的门离开")
-		Gen.SECRET: hud.notice("发现海灯密室")
+		Gen.SECRET:
+			hud.notice("发现海灯密室")
+			if run.expedition_version >= 3:
+				AchievementService.unlock_outfit(save_slot, Outfits.LANTERN_ID)
 		Gen.BAMBOO_HALL:
 			if run.map.rooms[run.current].spawns.size() > 0:
 				hud.notice("跳过地刺    ·    化蝶穿盾    ·    先斩术士")
 		Gen.BOSS_GATE:
-			if run.map.layout >= Gen.M3A:
+			if run.uses_boss_arena():
+				hud.notice("金门应约而开，整备后直面「无妄煞影」")
+			elif run.map.layout >= Gen.M3A:
 				hud.notice("金门应约而开，穿过朱门结算本局")
 		Gen.START: hud.notice("靠近宝匣和石门，按互动键查看")
 	_transitioning = false
@@ -121,6 +157,8 @@ func _physics_process(delta: float) -> void:
 	if _transitioning or ended:
 		return
 	run.elapsed += delta
+	if run.coupon_window > 0.0:
+		run.coupon_window = maxf(0.0, run.coupon_window - delta)
 	if InputRouter.consume(&"toggle_touch"):
 		_show_touch(not touch_enabled)
 	if InputRouter.consume(&"toggle_bubbles"):
@@ -168,6 +206,74 @@ func _passage() -> void:
 
 func _parry() -> void:
 	run.parries += 1
+
+
+func _on_parry_resolved(payload: Dictionary) -> void:
+	if ended or not bool(payload.get("in_dungeon", false)):
+		return
+	var sig: String = "%d:%d" % [int(payload.get("source_id", 0)), Engine.get_physics_frames()]
+	if sig == _last_parry_sig:
+		return
+	_last_parry_sig = sig
+	run.parry_streak += 1
+	if run.expedition_version >= 3:
+		AchievementService.unlock(save_slot, Achievements.FIRST_PARRY)
+		if run.parry_streak >= 5:
+			AchievementService.unlock(save_slot, Achievements.GOLDEN_SHIELD_5)
+
+
+func _on_parry_whiffed(payload: Dictionary) -> void:
+	if not ended and bool(payload.get("in_dungeon", false)):
+		run.parry_streak = 0
+
+
+func _on_player_damaged(_lost: float, _coupon_saved: bool) -> void:
+	run.parry_streak = 0
+
+
+func _on_coupon_triggered(payload: Dictionary) -> void:
+	if not ended and bool(payload.get("in_dungeon", false)):
+		run.coupon_window = 10.0
+
+
+func _on_curse_lifted(payload: Dictionary) -> void:
+	if not ended and bool(payload.get("in_dungeon", false)) and run.expedition_version >= 3:
+		AchievementService.unlock(save_slot, Achievements.CONQUER_CURSE)
+
+
+func _on_seal_detonated(payload: Dictionary) -> void:
+	if not ended and bool(payload.get("in_dungeon", false)) and int(payload.get("carriers", 0)) >= 1 and run.expedition_version >= 3:
+		AchievementService.unlock(save_slot, Achievements.FIRST_SEAL)
+
+
+func _on_wall_slam_triggered(_payload: Dictionary) -> void:
+	if ended:
+		return
+	run.wall_slams += 1
+	if run.expedition_version >= 3 and run.wall_slams >= 10:
+		AchievementService.unlock(save_slot, Achievements.WALL_GHOST_10)
+
+
+func _on_ultimate_cast_detail(payload: Dictionary) -> void:
+	if ended or not bool(payload.get("in_dungeon", false)) or run.expedition_version < 3:
+		return
+	if float(payload.get("pre_hp_fraction", 1.0)) <= 0.5001 and int(payload.get("unique_hits", 0)) >= 4:
+		AchievementService.unlock(save_slot, Achievements.DESPERATE_SOOTHER)
+
+
+func _on_enemy_killed_detail(payload: Dictionary) -> void:
+	if ended or not bool(payload.get("in_dungeon", false)) or run.expedition_version < 3:
+		return
+	var is_elite: bool = bool(payload.get("is_elite", false))
+	var is_boss: bool = bool(payload.get("is_boss", false))
+	var pre_hp: float = float(payload.get("pre_hp_fraction", 1.0))
+	if is_elite:
+		AchievementService.unlock(save_slot, Achievements.DEFEAT_GOLEM)
+	if (is_elite or is_boss) and pre_hp > 0.0 and pre_hp <= 0.1501:
+		AchievementService.unlock(save_slot, Achievements.EDGE_OF_DEATH)
+	if run.coupon_window > 0.0:
+		AchievementService.unlock(save_slot, Achievements.HALF_OFF_COFFIN)
+		run.coupon_window = 0.0
 
 
 func _reward(coins: int, crystals: int, elite: bool) -> void:
@@ -232,9 +338,15 @@ func interact() -> bool:
 		&"poem": _poem(point.item)
 		&"finish":
 			_prepare(&"finish")
-			menu.present("无妄关","无妄坡    /    终点","穿过关门将结算本局，尚有岔路可回头探索。",[
-				Menu.Option.new("穿门结算","%d 魂晶" % run.state.crystals, Decor.prop(&"crystal")),
-				Menu.Option.new("再逛逛")])
+			if run.uses_boss_arena():
+				menu.present("无妄关 · 煞影门","无妄坡    /    %s" % MetaUpgrades.HEAT_NAMES[run.heat],
+					"跨过朱门将直面双阶段 Boss「无妄煞影」，击败后结算本局。\n入场前仍可回头领取金门宝库或探索余下房间。",[
+						Menu.Option.new("踏入竞技场","直面无妄煞影", Decor.prop(&"crystal"), Menu.RED),
+						Menu.Option.new("再整备片刻")])
+			else:
+				menu.present("无妄关","无妄坡    /    终点","穿过关门将结算本局，尚有岔路可回头探索。",[
+					Menu.Option.new("穿门结算","%d 魂晶" % run.state.crystals, Decor.prop(&"crystal")),
+					Menu.Option.new("再逛逛")])
 	return true
 
 
@@ -274,33 +386,46 @@ func _cross(destination: String) -> void:
 
 func pause_run() -> void:
 	_prepare(&"pause")
-	var summary: String = "%s   ·   已探 %d 间   ·   击杀 %d   ·   %02d:%02d" % [
-		Gen.NAMES[run.room().kind], run.visits.size(), run.kills, int(run.elapsed)/60, int(run.elapsed)%60]
+	var heat_tag: String = ("   ·   " + MetaUpgrades.HEAT_NAMES[run.heat]) if run.expedition_version >= 3 else ""
+	var summary: String = "%s%s   ·   已探 %d 间   ·   击杀 %d   ·   %02d:%02d" % [
+		Gen.NAMES[run.room().kind], heat_tag, run.visits.size(), run.kills, int(run.elapsed)/60, int(run.elapsed)%60]
 	var relics: PackedStringArray = []
 	for id: StringName in run.state.relics:
 		relics.append("%s · %s" % [Relics.NAMES[id], Relics.DETAILS[id]])
 	if not relics.is_empty():
 		summary += "\n" + "\n".join(relics)
-	menu.present("夜行小憩", "无妄坡    /    存档 %d" % save_slot, summary, [
+	var opts: Array[Menu.Option] = [
 		Menu.Option.new("继续闯关","返回 " + Gen.NAMES[run.room().kind]),
 		Menu.Option.new("查看舆图","已探 %d 间" % run.visits.size()),
-		Menu.Option.new("保存并返回标题","槽位 %d" % save_slot, null, Menu.JADE)
-	])
+		Menu.Option.new("保存并返回标题","保留断点 · 槽位 %d" % save_slot, null, Menu.JADE),
+	]
+	if run.expedition_version >= 3:
+		opts.append(Menu.Option.new("系统设置", "音量 / 震屏 / 触控 / FPS"))
+		opts.append(Menu.Option.new("放弃本局", "清除当前断点 · 不结算魂晶", null, Menu.RED))
+	menu.present("夜行小憩", "无妄坡    /    存档 %d" % save_slot, summary, opts)
 
 
 func _shop() -> void:
 	_prepare(&"shop")
-	_stock = Gen.shop_stock(_selected.item)
+	var rerolls_used: int = run.visit().shop_reroll_count
+	_stock = Gen.shop_stock_for(_selected.item, run.run_seed, run.current, rerolls_used)
 	var rows: Array[Menu.Option] = []
 	for id: StringName in _stock:
 		var weapon := Weapons.get_weapon(id)
 		var price: int = _price(id)
 		var owned: bool = run.state.weapon_slots.has(id) or run.state.gadget_slots.has(id)
 		var sold: bool = "sold_" + String(id) in run.visit().taken
+		var roll_info: Dictionary = Gen.shop_item_roll(id, run.run_seed, run.current, rerolls_used)
+		var rank_tag: String = (" +%d" % int(roll_info.rank)) if int(roll_info.rank) > 0 else ""
 		var detail: String = "已售" if sold else ("已装备" if owned else "%d 魂币" % price)
-		var label: String = weapon.display_name if weapon != null else Gadgets.NAMES[id]
+		var label: String = (weapon.display_name + rank_tag) if weapon != null else Gadgets.NAMES[id]
 		rows.append(Menu.Option.new(label,detail,Gear.icon(id),Gear.COLORS[id],not sold and not owned))
-	menu.present("往生行商","夜行市    /    持有 %d 魂币" % run.state.coins, "先比一比兵器，选定槽位后才付钱。",rows)
+	if run.expedition_version >= 3 and run.shop_rerolls_left > 0:
+		rows.append(Menu.Option.new("刷新货架", "消耗刷新券（余 %d 次）" % run.shop_rerolls_left, Decor.prop(&"crystal"), Menu.JADE, true))
+	var sub: String = "夜行市    /    持有 %d 魂币" % run.state.coins
+	if rerolls_used > 0:
+		sub += "    /    已刷新 %d 次" % rerolls_used
+	menu.present("往生行商", sub, "先比一比兵器，选定槽位后才付钱。", rows)
 
 
 func _price(id: StringName) -> int:
@@ -476,7 +601,10 @@ func _poem(id: StringName) -> void:
 	var message: String = "旧碑重读"
 	if not String(id) in meta.discovered_lore:
 		meta.discovered_lore.append(String(id))
-		message = "碑文已收录" if SaveManager.save_meta(save_slot, meta) == OK else "写入失败，请重读"
+		var saved: Error = SaveManager.save_meta(save_slot, meta)
+		message = "碑文已收录" if saved == OK else "写入失败，请重读"
+		if saved == OK and run.expedition_version >= 3:
+			AchievementService.check_cumulative(save_slot)
 	if String(id) not in run.poems:
 		run.poems.append(String(id))
 		checkpoint()
@@ -510,15 +638,62 @@ func _choice(index: int) -> void:
 			elif index == 1:
 				_mode = &"map"
 				menu.atlas(run)
+			elif index == 3:
+				_mode = &"settings_wait"
+				menu.dismiss()
+				settings_requested.emit()
+			elif index == 4:
+				_mode = &"abandon_confirm"
+				menu.present("放弃本局？", "无妄坡    /    存档 %d" % save_slot,
+					"将直接清除当前局内断点，不会发放本局魂晶与遗财留存。\n确定要放弃并回到前厅吗？", [
+						Menu.Option.new("取消，继续闯关"),
+						Menu.Option.new("确认放弃本局", "不发放结算奖励", null, Menu.RED),
+					])
+			else:
+				_resume()
+		&"abandon_confirm":
+			if index == 1:
+				ended = true
+				SaveManager.clear_run(save_slot)
+				menu.dismiss()
+				HitstopManager.clear()
+				returned_to_hub.emit()
 			else:
 				_resume()
 		&"finish":
 			if index == 0:
-				_settle(true)
+				if run.uses_boss_arena():
+					_transitioning = true
+					level.capture()
+					checkpoint()
+					if run.enter_boss_arena():
+						last_save = SaveManager.save_run(save_slot, run.serialize())
+						menu.dismiss()
+						HitstopManager.clear()
+						boss_arena_requested.emit(run)
+					else:
+						_transitioning = false
+						_resume()
+				else:
+					_settle(true)
 			else:
 				_resume()
 		&"shop":
-			_offer_item(_stock[index], _price(_stock[index]))
+			if index == _stock.size() and run.expedition_version >= 3 and run.shop_rerolls_left > 0:
+				run.shop_rerolls_left -= 1
+				run.visit().shop_reroll_count += 1
+				var kept: Array[String] = []
+				for key: String in run.visit().taken:
+					if not key.begins_with("sold_"):
+						kept.append(key)
+				run.visit().taken = kept
+				SfxSynth.play(&"reforge")
+				checkpoint()
+				_shop()
+			elif index < _stock.size():
+				var picked: StringName = _stock[index]
+				var roll_info: Dictionary = Gen.shop_item_roll(picked, run.run_seed, run.current, run.visit().shop_reroll_count)
+				_offer_item(picked, _price(picked), int(roll_info.rank), StringName(roll_info.affix), roll_info.synergies)
 		&"scroll":
 			if index < _scroll_schools.size():
 				var school: int = _scroll_schools[index]
@@ -548,6 +723,10 @@ func _choice(index: int) -> void:
 				run.state.coins -= _cost
 				if _offer not in Gadgets.ALL:
 					level.player.refresh_equipment()
+					if run.expedition_version >= 3:
+						AchievementService.unlock_weapon(save_slot, _offer)
+						if _offer == Weapons.MAIN_ID:
+							AchievementService.unlock(save_slot, Achievements.FIRST_HOMA)
 				_claim("sold_" + String(_offer) if _cost > 0 else _selected.key)
 		&"bonus":
 			if index < level.room.offerings.size() and run.grant_vault(&"vault_chain",level.room.offerings[index]):
@@ -570,9 +749,20 @@ func _choice(index: int) -> void:
 				checkpoint()
 			else:
 				_resume()
-		&"result": _return()
+		&"result":
+			if index == 0 and run.expedition_version >= 3 and returned_to_hub.get_connections().size() > 0:
+				menu.dismiss()
+				HitstopManager.clear()
+				returned_to_hub.emit()
+			else:
+				_return()
 		&"retry": _settle(cleared)
 		_: _resume()
+
+
+func resume_from_settings() -> void:
+	if _mode == &"settings_wait":
+		_resume()
 
 
 func _defeat() -> void:
@@ -596,7 +786,11 @@ func _settle(won: bool) -> void:
 		var lore := PackedStringArray()
 		for id: String in run.poems:
 			lore.append("《" + POEM_TITLES[StringName(id)] + "》")
-		menu.show_report(run,won,note,"  ".join(lore) if not lore.is_empty() else "未拾碑文")
+		var summary: Dictionary = SaveManager.last_settlement_result
+		if run.expedition_version >= 3 and not summary.is_empty():
+			menu.show_m3b_report(run, won, note, "  ".join(lore) if not lore.is_empty() else "未拾碑文", summary)
+		else:
+			menu.show_report(run,won,note,"  ".join(lore) if not lore.is_empty() else "未拾碑文")
 		return
 	var report: String = "已探 %d 间    击杀 %d    魂币 %d    用时 %02d:%02d" % [
 		run.visits.size(),run.kills,run.state.coins,int(run.elapsed)/60,int(run.elapsed)%60]

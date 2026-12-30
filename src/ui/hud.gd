@@ -30,6 +30,9 @@ class Floater extends RefCounted:
 
 var player: Player
 var dummy: Enemy
+var custom_header: String = ""
+var custom_subline: String = ""
+var hide_training_hints: bool = false
 var _font: Font
 var _display: Font
 var _numbers: Font
@@ -62,16 +65,28 @@ func _ready() -> void:
 	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_portrait.size = Vector2(96, 96)
 	add_child(_portrait)
+	_bubbles_enabled = SettingsManager.combat_bubbles
 	_on_outfit(player.state.outfit_id)
 	GameEvents.outfit_changed.connect(_on_outfit)
 	GameEvents.damage_number.connect(_on_damage)
 	GameEvents.combat_bubble.connect(_on_bubble)
 	GameEvents.shockwave_requested.connect(_on_wave)
 	GameEvents.achievement_unlocked.connect(_on_achievement)
+	SettingsManager.settings_changed.connect(_sync_settings)
+
+
+func _sync_settings() -> void:
+	_bubbles_enabled = SettingsManager.combat_bubbles
+	if not _bubbles_enabled:
+		for i: int in range(_floaters.size() - 1, -1, -1):
+			if _floaters[i].bubble:
+				_floaters.remove_at(i)
+	queue_redraw()
 
 
 func toggle_bubbles() -> void:
 	_bubbles_enabled = not _bubbles_enabled
+	SettingsManager.set_value(&"combat_bubbles", _bubbles_enabled)
 	if not _bubbles_enabled:
 		for i: int in range(_floaters.size() - 1, -1, -1):
 			if _floaters[i].bubble:
@@ -97,6 +112,7 @@ func _on_outfit(id: StringName) -> void:
 		_outfit_preview = 1.5
 	_outfit = OutfitCatalog.get_outfit(id)
 	_portrait.texture = Art.portrait(_outfit.portrait_id)
+	_portrait.modulate = _outfit.portrait_tint
 	_portrait.material = null
 	if _portrait.texture.get_width() == Art.PLAYER_DRAW_SIZE.x:
 		_portrait.material = Art.palette_material(_outfit.palette)
@@ -148,6 +164,10 @@ func _draw() -> void:
 		var width: float = _measure(_notice_text, 17) + 44.0
 		_panel(Rect2(at.x - width * 0.5, at.y, width, 37), GOLD)
 		_label(_notice_text, Vector2(at.x, at.y + 24), 17, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	if SettingsManager.show_fps:
+		var fps_text: String = "%d FPS" % Engine.get_frames_per_second()
+		var fps_pos := Vector2(safe.position.x + 28.0, safe.end.y - 12.0)
+		_label(fps_text, fps_pos, 13, JADE, HORIZONTAL_ALIGNMENT_LEFT, _numbers)
 	if player.state.hp <= 0.0 and not player.in_dungeon:
 		var at: Vector2 = safe.get_center()
 		_panel(Rect2(at.x - 155, at.y - 44, 310, 89), GOLD)
@@ -266,7 +286,7 @@ func _draw_title(at: Vector2) -> void:
 		var legend: String = "返回" if touch else ("Back  返回" if InputRouter.active_device == &"gamepad" else "Esc  返回")
 		_panel(back, GOLD)
 		_label(legend, back.get_center() + Vector2(0,5), 15, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	var title: String = "无妄坡 · 练功庭院"
+	var title: String = custom_header if not custom_header.is_empty() else "无妄坡 · 练功庭院"
 	var end: Vector2 = at - Vector2(6, 0)
 	var b: Vector2 = end + Vector2(-304, 0)
 	var bottom: float = 65.0 if touch else 90.0
@@ -276,6 +296,12 @@ func _draw_title(at: Vector2) -> void:
 	_label(title, end + Vector2(0, 25), 25, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, _display)
 	draw_line(end + Vector2(-225, 36), end + Vector2(-6, 36), Color("#f5c083b4"), 1.0)
 	_diamond(end + Vector2(-1, 36), 3.5, GOLD)
+	if hide_training_hints:
+		var line2: String = custom_subline if not custom_subline.is_empty() else _outfit.display_name
+		_label(line2, end + Vector2(0, 58), 15, GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+		if not touch:
+			_label("Esc  暂停     F9  触控     B  气泡", end + Vector2(0, 81), 13, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+		return
 	var change: String = "C  换装"
 	if InputRouter.active_device == &"gamepad":
 		change = _gamepad(&"outfit") + "  换装"

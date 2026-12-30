@@ -29,6 +29,7 @@ const OFFSETS: Array[Vector2] = [
 
 @export_range(0.72, 1.35, 0.01) var control_scale: float = 1.0
 @export_range(0.20, 1.0, 0.01) var control_opacity: float = 0.80
+var layout_preset: String = "phone"
 
 var _wanted: bool = false
 var _modal: bool = false
@@ -48,7 +49,16 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_font = UiType.font()
 	resized.connect(queue_redraw)
+	SettingsManager.settings_changed.connect(_sync_settings)
+	_sync_settings()
 	hide()
+
+
+func _sync_settings() -> void:
+	control_scale = SettingsManager.touch_scale
+	control_opacity = SettingsManager.touch_opacity
+	layout_preset = SettingsManager.touch_preset
+	queue_redraw()
 
 
 func set_overlay(enabled: bool) -> void:
@@ -280,11 +290,15 @@ func _cancel_all() -> void:
 
 func _layout_scale(safe: Rect2) -> float:
 	var aspect: float = safe.size.x / maxf(safe.size.y, 1.0)
-	return control_scale * (0.90 if aspect > 1.72 else 1.10)
+	var base: float = 0.90 if aspect > 1.72 else 1.10
+	if layout_preset == "tablet":
+		base *= 1.08
+	return control_scale * base
 
 
 func _button_center(index: int, safe: Rect2, k: float) -> Vector2:
-	var offset: Vector2 = OFFSETS[index] * k
+	var spread: float = 1.16 if layout_preset == "tablet" else 1.0
+	var offset: Vector2 = OFFSETS[index] * k * spread
 	if index >= 9:
 		if player.in_dungeon:
 			return Vector2(safe.end.x + offset.x, safe.position.y + 224.0 + 15.0 * k)

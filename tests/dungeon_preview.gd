@@ -33,6 +33,7 @@ func capture(directory: String) -> bool:
 	SaveManager.configure_directory(scratch)
 	app = Scene.instantiate() as App
 	app.layout_version = App.Generator.LEGACY
+	app.expedition_version = Run.LEGACY_V2
 	app.fixed_seed = "7726"
 	add_child(app)
 	var complete: bool = await _sequence()

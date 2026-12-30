@@ -19,7 +19,10 @@ const DUNGEON_CUES: Dictionary[StringName, float] = {
 	&"draw_bow": 0.50, &"arrow": 0.22, &"rupture": 0.35, &"eruption": 0.58,
 	&"step_stone": 0.075, &"step_wood": 0.085, &"chain": 0.12,
 	&"slab_break": 0.44, &"oil_ignite": 0.38, &"frost_shatter": 0.34,
-	&"scroll": 0.56, &"reforge": 0.46
+	&"scroll": 0.56, &"reforge": 0.46,
+	&"boss_iai": 0.24, &"boss_red": 0.46, &"boss_phase2": 0.85,
+	&"boss_teleport": 0.28, &"boss_pillar": 0.52, &"boss_break": 0.62,
+	&"boss_kill": 0.96, &"hub_forge": 0.52, &"hub_wardrobe": 0.38
 }
 var _coins: Array[AudioStreamPlayer] = []
 var _last_take: int = -1000000
@@ -51,9 +54,23 @@ func _ready() -> void:
 		add_child(coin)
 		_coins.append(coin)
 	GameEvents.achievement_unlocked.connect(_on_achievement)
+	SettingsManager.settings_changed.connect(_apply_volumes)
+	_apply_volumes()
+
+
+func _apply_volumes() -> void:
+	var gain: float = SettingsManager.effective_sfx_gain()
+	var db_voice: float = -80.0 if gain <= 0.001 else (-7.0 + linear_to_db(gain))
+	var db_coin: float = -80.0 if gain <= 0.001 else (-11.0 + linear_to_db(gain))
+	for voice: AudioStreamPlayer in _voices.values():
+		voice.volume_db = db_voice
+	for coin: AudioStreamPlayer in _coins:
+		coin.volume_db = db_coin
 
 
 func pickup() -> void:
+	if SettingsManager.effective_sfx_gain() <= 0.001:
+		return
 	var now: int = PlayClock.usec()
 	_step = mini(7,_step + 1) if now - _last_take <= 360000 else 0
 	_last_take = now
@@ -62,6 +79,8 @@ func pickup() -> void:
 
 
 func play(cue: StringName) -> void:
+	if SettingsManager.effective_sfx_gain() <= 0.001:
+		return
 	var voice: AudioStreamPlayer = _voices.get(cue)
 	if voice != null:
 		voice.play()
@@ -125,6 +144,24 @@ func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> 
 			return _bell(t, 587.3, 0.24) * 0.48 + _bell(t - 0.08, 880.0, 0.22) * 0.46 + _bell(t - 0.16, 1174.7, 0.26) * 0.52
 		&"reforge":
 			return _bell(t, 920.0, 0.21) * 0.76 + _bell(t, 2145.0, 0.15) * 0.44 + soft * exp(-11.0 * t) * 0.42 + noise * exp(-28.0 * t) * 0.36
+		&"boss_iai":
+			return _bell(t, 1980.0, 0.11) * 0.78 + _tone(t, 3420.0, 0.055) * 0.46 + noise * exp(-55.0 * t) * 0.42
+		&"boss_red":
+			return _sweep(t, 42.0, 74.0, 0.24) * 0.92 + soft * exp(-6.5 * t) * 0.88 + _tone(t, 96.0, 0.19) * 0.44
+		&"boss_phase2":
+			return _sweep(t, 36.0, 128.0, 0.36) * 0.95 + soft * exp(-4.2 * t) * 1.05 + _bell(t - 0.14, 540.0, 0.34) * 0.52 + noise * exp(-9.0 * t) * 0.55
+		&"boss_teleport":
+			return _bell(t, 1460.0, 0.13) * 0.58 + _sweep(t, 420.0, 1180.0, 0.08) * 0.52 + noise * exp(-38.0 * t) * 0.36
+		&"boss_pillar":
+			return _sweep(t, 52.0, 210.0, 0.18) * 0.84 + soft * exp(-6.8 * t) * 1.0 + noise * exp(-13.0 * t) * 0.52
+		&"boss_break":
+			return _bell(t, 1240.0, 0.28) * 0.88 + _bell(t - 0.06, 1860.0, 0.24) * 0.62 + _sweep(t, 64.0, 195.0, 0.15) * 0.74
+		&"boss_kill":
+			return _sweep(t, 38.0, 92.0, 0.42) * 0.96 + _bell(t - 0.08, 784.0, 0.36) * 0.62 + _bell(t - 0.22, 1174.0, 0.40) * 0.68 + soft * exp(-3.5 * t) * 0.90
+		&"hub_forge":
+			return _bell(t, 680.0, 0.22) * 0.64 + _bell(t - 0.07, 1020.0, 0.22) * 0.56 + _bell(t - 0.15, 1530.0, 0.24) * 0.50
+		&"hub_wardrobe":
+			return _bell(t, 740.0, 0.16) * 0.48 + _bell(t - 0.09, 1110.0, 0.18) * 0.52
 		&"clang":
 			return _bell(t,870,0.107) + _bell(t,2063,0.092)*0.63 + noise*exp(-68.0*t)*0.78
 		&"chime":

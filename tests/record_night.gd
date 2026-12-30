@@ -39,6 +39,7 @@ func _configure() -> void:
 	survey = tour or "--survey" in OS.get_cmdline_user_args()
 	staff = "--staff" in OS.get_cmdline_user_args()
 	speedrun = "--rush" in OS.get_cmdline_user_args()
+	app.expedition_version = Builder.Run.LEGACY_V2
 	app.fixed_seed = "7729" if survey else "7726"
 
 

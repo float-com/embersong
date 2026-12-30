@@ -69,14 +69,21 @@ func _ready() -> void:
 	touch = Touch.new()
 	touch.player = player
 	interface.add_child(touch)
-	touch.set_overlay(OS.has_feature("mobile"))
+	touch.set_overlay(SettingsManager.default_touch_visible())
 	hud.set_touch_shown(touch.overlay_visible())
+	SettingsManager.settings_changed.connect(_on_settings_changed)
 	if save_slot != 1:
 		hud.notice("练功存档 · 槽位 %d" % save_slot)
 	GameEvents.screen_shake.connect(_shake)
 	GameEvents.perfect_parry.connect(_record_parry)
 	GameEvents.enemy_defeated.connect(_record_kill)
 	GameEvents.player_defeated.connect(_clear_training_run)
+
+
+func _on_settings_changed() -> void:
+	if is_instance_valid(touch) and is_instance_valid(hud):
+		touch.set_overlay(SettingsManager.default_touch_visible())
+		hud.set_touch_shown(touch.overlay_visible())
 
 
 func _process(delta: float) -> void:
@@ -118,7 +125,8 @@ func reset_training() -> void:
 
 
 func cycle_outfit() -> void:
-	var next_outfit: StringName = Outfits.cycle(player.state.outfit_id)
+	_meta = SaveManager.load_meta(save_slot)
+	var next_outfit: StringName = Outfits.cycle(player.state.outfit_id, _meta.get("unlocked_outfits", []))
 	player.set_outfit(next_outfit)
 	CombatEffect.new().play(self, player.combat_center(), &"change", player.facing, Outfits.get_outfit(next_outfit).particle_color)
 	_meta["equipped_outfit"] = String(next_outfit)
@@ -192,26 +200,32 @@ func _restore_checkpoint() -> void:
 func _record_parry() -> void:
 	if SaveManager.is_slot_protected(save_slot):
 		return
+	_meta = SaveManager.load_meta(save_slot)
 	var counts: Dictionary = _meta["lifetime_stats"]
 	counts["perfect_parries"] = int(counts.get("perfect_parries", 0)) + 1
 	var achievements: Dictionary = _meta["achievements"]
 	var first: bool = not achievements.has("first_parry")
 	if first:
-		achievements["first_parry"] = {"timestamp": Time.get_unix_time_from_system(), "progress": 1}
+		achievements["first_parry"] = {"timestamp": maxf(1.0, Time.get_unix_time_from_system()), "progress": 1}
 	var result: Error = SaveManager.save_meta(save_slot, _meta)
 	if result != OK:
 		hud.notice("弹反记录写入失败")
-	elif first:
-		GameEvents.achievement_unlocked.emit(&"first_parry")
+	else:
+		if first:
+			GameEvents.achievement_unlocked.emit(&"first_parry")
+		AchievementService.check_cumulative(save_slot)
 
 
 func _record_kill(_id: StringName) -> void:
 	if SaveManager.is_slot_protected(save_slot):
 		return
+	_meta = SaveManager.load_meta(save_slot)
 	var counts: Dictionary = _meta["lifetime_stats"]
 	counts["kills"] = int(counts.get("kills", 0)) + 1
 	if SaveManager.save_meta(save_slot, _meta) != OK:
 		hud.notice("击杀记录写入失败")
+	else:
+		AchievementService.check_cumulative(save_slot)
 
 
 func _spawn_enemy(enemy_name: String, kind: int, at: Vector2) -> Enemy:

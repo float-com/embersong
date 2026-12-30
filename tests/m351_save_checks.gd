@@ -24,6 +24,7 @@ func _boot() -> void:
 		app.free()
 	app = Scene.instantiate() as App
 	app.layout_version = Gen.CURRENT
+	app.expedition_version = Run.LEGACY_V2
 	app.fixed_seed = "7726"
 	add_child(app)
 

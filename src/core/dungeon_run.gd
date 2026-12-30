@@ -1,6 +1,7 @@
 extends RefCounted
-## Data-only expedition. This owns the shared hero state, the immutable layout
-## and per-room changes. Scene nodes never enter a save file.
+## Data-only expedition. This owns the shared hero state, the immutable layout,
+## Heat rules, mid-Boss checkpoint snapshot, and per-room changes.
+## Scene nodes never enter a save file.
 
 const Generator = preload("res://src/core/dungeon_generator.gd")
 const State = preload("res://src/core/run_state.gd")
@@ -10,20 +11,26 @@ const Relics = preload("res://src/core/relic_catalog.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Synergy = preload("res://src/core/synergy_catalog.gd")
 const Combat = preload("res://src/core/combat_snapshot.gd")
+const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const C = preload("res://src/core/combat_constants.gd")
 const MODE: String = "wuwang"
-const VERSION: int = 2
+const LEGACY_V2: int = 2
+const VERSION: int = 3
 const BREAK_HITS: int = 2
+const BOSS_ARENA_WIDTH: int = 880
 const HERO_TIMERS: Array[String] = ["energy", "rally", "rally_left", "skill_left", "skill_cd",
 	"skill_bonus", "dash_cd", "parry_cd", "parry_crit_left", "lantern_left", "shot_left"]
 const FOE_VALUES: Array[String] = ["hp", "stun", "marks", "burn", "pulse", "poise", "cooldown", "windup",
 	"lunge", "push", "wall_damage", "turn_delay", "clock"]
+
 
 class Visit extends RefCounted:
 	var taken: Array[String] = []
 	var foes: Array[Dictionary] = []
 	var cracks: int = 0
 	var drop_x: int = 0
+	var drop_positions: Array[int] = []
+	var shop_reroll_count: int = 0
 	var wave: int = 0
 	var wave_left: float = 0.0
 	var hazard_clock: float = 0.0
@@ -33,10 +40,14 @@ class Visit extends RefCounted:
 
 	func serialize() -> Dictionary:
 		var out: Dictionary = {"taken": taken.duplicate(), "foes": foes.duplicate(true), "cracks": cracks, "drop_x": drop_x,
-			"wave":wave, "wave_left":wave_left, "hazard_clock":hazard_clock,
-			"drops":drops.duplicate(true), "trails":trails.duplicate(true)}
+			"wave": wave, "wave_left": wave_left, "hazard_clock": hazard_clock,
+			"drops": drops.duplicate(true), "trails": trails.duplicate(true)}
 		if not broken_slabs.is_empty():
 			out["broken_slabs"] = broken_slabs.duplicate()
+		if not drop_positions.is_empty():
+			out["drop_positions"] = drop_positions.duplicate()
+		if shop_reroll_count > 0:
+			out["shop_reroll_count"] = shop_reroll_count
 		return out
 
 	func broken() -> bool:
@@ -45,6 +56,7 @@ class Visit extends RefCounted:
 
 var map := Generator.new()
 var state := State.new()
+var expedition_version: int = VERSION
 var run_seed: int
 var run_id: String
 var current: String
@@ -61,14 +73,30 @@ var parries: int = 0
 var arrival: float = -1.0
 var elite_crystals: int = 0
 var bonus_crystals: int = 0
-var defeated: Array[int] = [0,0,0,0,0,0,0]
+var defeated: Array[int] = [0, 0, 0, 0, 0, 0, 0]
 var poems: Array[String] = []
 
+# M3B v3 expedition fields (Boss Arena, Heat 0..2, Shop Rerolls, Run Achievement Trackers)
+var heat: int = 0
+var stage: String = "dungeon"
+var boss_snapshot: Dictionary = {}
+var boss_defeated: bool = false
+var boss_hit_taken: bool = false
+var boss_parry_breaks: int = 0
+var parry_streak: int = 0
+var wall_slams: int = 0
+var coupon_window: float = 0.0
+var shop_rerolls_left: int = 0
+var starting_coins_granted: int = 0
+var retained_fraction: float = 0.0
+var homa_tempered: bool = false
 
-func start(value: int, meta: Dictionary, layout: int = Generator.CURRENT) -> void:
+
+func start(value: int, meta: Dictionary, layout: int = Generator.CURRENT, run_heat: int = 0, version: int = VERSION) -> void:
+	expedition_version = clampi(version, 1, VERSION)
 	run_seed = value
 	run_id = "%d-%d-%d" % [run_seed, int(Time.get_unix_time_from_system() * 1000000.0), Time.get_ticks_usec()]
-	map.generate(run_seed,layout)
+	map.generate(run_seed, layout)
 	visits.clear()
 	combat = {}
 	current = Generator.ENTRY
@@ -80,7 +108,24 @@ func start(value: int, meta: Dictionary, layout: int = Generator.CURRENT) -> voi
 	state.flask_limit = clampi(int(upgrades.get("flask_limit", 1)), 1, 4)
 	state.flasks_remaining = state.flask_limit
 	state.coins = int(upgrades.get("starting_coins", 0))
-	state.outfit_id = Outfits.get_outfit(StringName(meta.get("equipped_outfit", ""))).id
+	starting_coins_granted = state.coins
+	retained_fraction = clampf(float(upgrades.get("retained_coin_fraction", 0.0)), 0.0, 0.40)
+	shop_rerolls_left = clampi(int(upgrades.get("shop_rerolls", 0)), 0, 2)
+	heat = clampi(run_heat, 0, MetaUpgrades.MAX_HEAT) if expedition_version >= 3 else 0
+	stage = "dungeon"
+	boss_snapshot = {}
+	boss_defeated = false
+	boss_hit_taken = false
+	boss_parry_breaks = 0
+	parry_streak = 0
+	wall_slams = 0
+	coupon_window = 0.0
+	homa_tempered = false
+	if expedition_version >= 3:
+		state.outfit_id = MetaUpgrades.formal_outfit_for_meta(meta)
+		_apply_hub_loadout(meta)
+	else:
+		state.outfit_id = Outfits.get_outfit(StringName(meta.get("equipped_outfit", ""))).id
 	position = Vector2(116, 239)
 	velocity = Vector2.ZERO
 	facing = 1.0
@@ -89,6 +134,60 @@ func start(value: int, meta: Dictionary, layout: int = Generator.CURRENT) -> voi
 	elapsed = 0.0
 	kills = 0
 	parries = 0
+
+
+func _apply_hub_loadout(meta: Dictionary) -> void:
+	var unlocked: Array = meta.get("unlocked_weapons", [String(Weapons.MAIN_ID), String(Weapons.OFF_ID)])
+	var upgrades: Dictionary = meta.get("meta_upgrades", {})
+	var chosen: Array[StringName] = Weapons.default_slots()
+	var hub_w: Variant = meta.get("hub_weapons")
+	if hub_w is Array and MetaUpgrades.valid_hub_weapons(hub_w as Array, unlocked):
+		chosen = [StringName((hub_w as Array)[0]), StringName((hub_w as Array)[1])]
+	if bool(upgrades.get("random_starting_weapon", false)):
+		var owned_mains: Array[StringName] = []
+		for w: StringName in Weapons.MAINS:
+			if unlocked.has(String(w)):
+				owned_mains.append(w)
+		if not owned_mains.is_empty():
+			var rr := RandomNumberGenerator.new()
+			rr.seed = (run_seed * 6364136223846793005 + 1442695040888963407) ^ 0x5EED101
+			var pick: StringName = owned_mains[rr.randi_range(0, owned_mains.size() - 1)]
+			var second: StringName = Weapons.OFF_ID if unlocked.has(String(Weapons.OFF_ID)) else chosen[1]
+			if second == pick:
+				second = Weapons.OFF_ID
+			chosen = [pick, second]
+	state.weapon_slots = chosen
+	state.drawn_slot = 0 if chosen[0] != Weapons.OFF_ID else 1
+	# Homa Temper: deterministic roll from run_seed (never re-rolled on reload, never buffs Umbrella).
+	var chance: float = MetaUpgrades.temper_chance(meta)
+	if chance > 0.0:
+		var tr := RandomNumberGenerator.new()
+		tr.seed = (run_seed ^ 0x7E49E21) if run_seed != 0 else 772613
+		if chance >= 0.999 or tr.randf() < chance:
+			var main_slot: int = 0 if state.weapon_slots[0] in Weapons.MAINS else (1 if state.weapon_slots[1] in Weapons.MAINS else -1)
+			if main_slot >= 0:
+				var wid: StringName = state.weapon_slots[main_slot]
+				var affix: StringName = Weapons.AFFIXES[tr.randi_range(0, Weapons.AFFIXES.size() - 1)]
+				if Weapons.valid_roll(wid, 1, affix):
+					state.weapon_ranks[main_slot] = 1
+					state.weapon_mods[main_slot] = affix
+					homa_tempered = true
+
+
+func effective_spawns(area: Generator.Room) -> Array[Vector3i]:
+	if expedition_version >= 3 and heat >= 2 and area.kind == Generator.ELITE and area.spawns.size() == 1:
+		var mid: int = area.width / 2
+		var left_x: int = clampi(mid - 140, 140, area.walk_end() - 220)
+		var right_x: int = clampi(mid + 140, left_x + 160, area.walk_end() - 100)
+		return [
+			Vector3i(left_x, Generator.FLOOR_Y - 1, Generator.GOLEM),
+			Vector3i(right_x, Generator.FLOOR_Y - 1, Generator.GOLEM),
+		]
+	return area.spawns
+
+
+func uses_boss_arena() -> bool:
+	return expedition_version >= 3
 
 
 func room() -> Generator.Room:
@@ -100,6 +199,8 @@ func visit() -> Visit:
 
 
 func can_travel(dest: String) -> bool:
+	if stage != "dungeon":
+		return false
 	if not room().gates.has(dest) or (dest == room().hidden_exit and not visit().broken()):
 		return false
 	if room().kind == Generator.AMBUSH and not cleared(current):
@@ -113,9 +214,10 @@ func travel(dest: String) -> bool:
 	var from: String = current
 	current = dest
 	combat = {}
+	parry_streak = 0
 	if not visits.has(current):
 		visits[current] = Visit.new()
-		if not room().spawns.is_empty() and state.relics.has(Relics.PAPER):
+		if not effective_spawns(room()).is_empty() and state.relics.has(Relics.PAPER):
 			state.paper_ready = true
 		if current == map.gate_id:
 			arrival = elapsed
@@ -128,11 +230,32 @@ func travel(dest: String) -> bool:
 	return true
 
 
+func enter_boss_arena() -> bool:
+	if not uses_boss_arena() or room().kind != Generator.BOSS_GATE or state.hp <= 0.0:
+		return false
+	stage = "boss_arena"
+	combat = {}
+	boss_snapshot = {}
+	boss_defeated = false
+	boss_hit_taken = false
+	boss_parry_breaks = 0
+	parry_streak = 0
+	position = Vector2(180.0, float(Generator.FLOOR_Y) - 1.0)
+	velocity = Vector2.ZERO
+	facing = 1.0
+	air_jump_used = false
+	invulnerable = maxf(invulnerable, 0.45)
+	if state.relics.has(Relics.PAPER):
+		state.paper_ready = true
+	return true
+
+
 func cleared(id: String) -> bool:
 	if not visits.has(id) or not map.rooms.has(id):
 		return false
 	var progress := visits[id]
-	if progress.foes.size() != map.rooms[id].spawns.size():
+	var expected_count: int = effective_spawns(map.rooms[id]).size()
+	if progress.foes.size() != expected_count:
 		return false
 	for foe: Dictionary in progress.foes:
 		if foe.hp > 0.0:
@@ -142,7 +265,8 @@ func cleared(id: String) -> bool:
 
 func count_kill(kind: int) -> void:
 	kills += 1
-	defeated[kind - 1] += 1
+	if kind >= 1 and kind <= defeated.size():
+		defeated[kind - 1] += 1
 
 
 func speed_open() -> bool:
@@ -197,6 +321,20 @@ func _extras() -> Dictionary:
 		out["gadget_synergies"] = [_strings(state.gadget_synergy_list(0)), _strings(state.gadget_synergy_list(1))]
 		out["scrolls"] = state.scrolls.duplicate()
 		out["reforge_count"] = state.reforge_count
+	if expedition_version >= 3:
+		out["heat"] = heat
+		out["stage"] = stage
+		out["boss"] = boss_snapshot.duplicate(true)
+		out["boss_defeated"] = boss_defeated
+		out["boss_hit_taken"] = boss_hit_taken
+		out["boss_parry_breaks"] = boss_parry_breaks
+		out["parry_streak"] = parry_streak
+		out["wall_slams"] = wall_slams
+		out["coupon_window"] = coupon_window
+		out["shop_rerolls_left"] = shop_rerolls_left
+		out["starting_coins_granted"] = starting_coins_granted
+		out["retained_fraction"] = retained_fraction
+		out["homa_tempered"] = homa_tempered
 	return out
 
 
@@ -205,16 +343,28 @@ func _restore_extras(extra: Dictionary) -> void:
 	elite_crystals = int(extra.get("elite", 0))
 	bonus_crystals = int(extra.get("bonus", 0))
 	poems.assign(extra.get("poems", []))
-	defeated.assign(extra.get("defeated", [0,0,0,0,0,0,0]))
+	defeated.assign(extra.get("defeated", [0, 0, 0, 0, 0, 0, 0]))
 	state.scrolls.assign([1, 1, 1])
 	state.weapon_synergies = [[], []]
 	state.gadget_synergies = [[], []]
 	state.reforge_count = 0
+	heat = 0
+	stage = "dungeon"
+	boss_snapshot = {}
+	boss_defeated = false
+	boss_hit_taken = false
+	boss_parry_breaks = 0
+	parry_streak = 0
+	wall_slams = 0
+	coupon_window = 0.0
+	shop_rerolls_left = 0
+	starting_coins_granted = 0
+	retained_fraction = 0.0
+	homa_tempered = false
 	if extra.is_empty():
-		# Reconstruct the old per-species totals from the original spawn list.
 		for id: String in visits:
 			for index: int in visits[id].foes.size():
-				if visits[id].foes[index].hp == 0:
+				if visits[id].foes[index].hp == 0 and index < map.rooms[id].spawns.size():
 					defeated[map.rooms[id].spawns[index].z - 1] += 1
 		elite_crystals = mini(state.crystals, defeated[Generator.GOLEM - 1] * 6)
 		return
@@ -229,7 +379,6 @@ func _restore_extras(extra: Dictionary) -> void:
 	if extra.has("gadget_synergies"):
 		for slot: int in 2:
 			var g_syns: Array[StringName] = State._synergy_list(extra.gadget_synergies[slot])
-			# Free, deterministic, idempotent migration for legacy M3.5 gadget rolls.
 			state.gadget_synergies[slot] = Synergy.normalize_legacy_synergies(state.gadget_slots[slot], g_syns)
 	state.reforge_count = int(extra.get("reforge_count", 0))
 	state.streak = int(extra.streak)
@@ -238,6 +387,21 @@ func _restore_extras(extra: Dictionary) -> void:
 	state.armor_left = float(extra.armor)
 	state.coupon_used = extra.coupon
 	state.paper_ready = extra.paper
+	if extra.has("heat"):
+		heat = clampi(int(extra.heat), 0, MetaUpgrades.MAX_HEAT)
+		stage = String(extra.get("stage", "dungeon"))
+		var b_raw: Variant = extra.get("boss", {})
+		boss_snapshot = (b_raw as Dictionary).duplicate(true) if b_raw is Dictionary else {}
+		boss_defeated = bool(extra.get("boss_defeated", false))
+		boss_hit_taken = bool(extra.get("boss_hit_taken", false))
+		boss_parry_breaks = int(extra.get("boss_parry_breaks", 0))
+		parry_streak = int(extra.get("parry_streak", 0))
+		wall_slams = int(extra.get("wall_slams", 0))
+		coupon_window = float(extra.get("coupon_window", 0.0))
+		shop_rerolls_left = int(extra.get("shop_rerolls_left", 0))
+		starting_coins_granted = int(extra.get("starting_coins_granted", 0))
+		retained_fraction = float(extra.get("retained_fraction", 0.0))
+		homa_tempered = bool(extra.get("homa_tempered", false))
 
 
 func serialize() -> Dictionary:
@@ -247,8 +411,8 @@ func serialize() -> Dictionary:
 	var progress: Dictionary = {}
 	for id: String in visits:
 		progress[id] = visits[id].serialize()
-	return {
-		"schema_version": 1, "mode": MODE, "expedition_version": VERSION, "run_id": run_id, "seed": str(run_seed),
+	var out: Dictionary = {
+		"schema_version": 1, "mode": MODE, "expedition_version": expedition_version, "run_id": run_id, "seed": str(run_seed),
 		"room_id": current, "room_map": map.serialize(), "explored_rooms": visits.keys(), "progress": progress,
 		"hp": state.hp, "max_hp": state.max_hp, "flasks_remaining": state.flasks_remaining, "flask_limit": state.flask_limit,
 		"weapons": _strings(state.weapon_slots), "drawn_slot": state.drawn_slot,
@@ -257,8 +421,12 @@ func serialize() -> Dictionary:
 		"elapsed_seconds": elapsed, "kills": kills, "parries": parries, "timers": stats,
 		"position": [position.x, position.y], "velocity": [velocity.x, velocity.y],
 		"facing": facing, "invulnerable": invulnerable, "air_jump_used": air_jump_used,
-		"combat": combat.duplicate(true), "layout_version": map.layout, "extras": _extras()
+		"combat": combat.duplicate(true)
 	}
+	if expedition_version >= LEGACY_V2:
+		out["layout_version"] = map.layout
+		out["extras"] = _extras()
+	return out
 
 
 static func _is_m35_v2_layout(data: Dictionary) -> bool:
@@ -274,6 +442,7 @@ static func _is_m35_v2_layout(data: Dictionary) -> bool:
 func restore(data: Dictionary) -> bool:
 	if not valid_data(data):
 		return false
+	expedition_version = maxi(LEGACY_V2, int(data.expedition_version))
 	run_seed = String(data.seed).to_int()
 	run_id = data.run_id
 	var lv: int = int(data.get("layout_version", Generator.LEGACY))
@@ -284,8 +453,6 @@ func restore(data: Dictionary) -> bool:
 		var record: Dictionary = data.progress[id]
 		var progress := Visit.new()
 		progress.taken.assign(record.taken)
-		# Godot JSON stores every number as a double. Restore the integer
-		# stack count even for rooms whose enemies are not instantiated yet.
 		for snapshot: Dictionary in record.foes:
 			var foe := snapshot.duplicate(true)
 			foe.marks = int(foe.marks)
@@ -294,11 +461,15 @@ func restore(data: Dictionary) -> bool:
 			progress.foes.append(foe)
 		progress.cracks = int(record.cracks)
 		progress.drop_x = int(record.drop_x)
+		progress.drop_positions.clear()
+		for dx: Variant in record.get("drop_positions", []):
+			progress.drop_positions.append(int(dx))
+		progress.shop_reroll_count = int(record.get("shop_reroll_count", 0))
 		progress.wave = int(record.get("wave", 0))
-		progress.wave_left = float(record.get("wave_left",0))
-		progress.hazard_clock = float(record.get("hazard_clock",0))
-		progress.drops.assign(record.get("drops",[]).duplicate(true))
-		progress.trails.assign(record.get("trails",[]).duplicate(true))
+		progress.wave_left = float(record.get("wave_left", 0))
+		progress.hazard_clock = float(record.get("hazard_clock", 0))
+		progress.drops.assign(record.get("drops", []).duplicate(true))
+		progress.trails.assign(record.get("trails", []).duplicate(true))
 		progress.broken_slabs.clear()
 		for slab_idx: Variant in record.get("broken_slabs", []):
 			progress.broken_slabs.append(int(slab_idx))
@@ -330,7 +501,7 @@ func restore(data: Dictionary) -> bool:
 	invulnerable = float(data.invulnerable)
 	air_jump_used = data.air_jump_used
 	_restore_extras(data.get("extras", {}))
-	combat = Combat.restore(data.get("combat",{}))
+	combat = Combat.restore(data.get("combat", {}))
 	return true
 
 
@@ -342,9 +513,11 @@ static func _strings(ids: Array[StringName]) -> Array[String]:
 
 
 static func valid_data(data: Dictionary) -> bool:
-	if data.get("mode") != MODE or (data.get("expedition_version") != 1 and data.get("expedition_version") != VERSION) or data.get("schema_version") != 1:
+	var exp_ver: Variant = data.get("expedition_version")
+	if data.get("mode") != MODE or not _counter(exp_ver) or int(exp_ver) not in [1, LEGACY_V2, VERSION] or data.get("schema_version") != 1:
 		return false
-	if data.expedition_version == 1:
+	var ev: int = int(exp_ver)
+	if ev == 1:
 		if data.has("extras") or data.has("layout_version"):
 			return false
 	elif not _counter(data.get("layout_version")) or int(data.get("layout_version")) not in [Generator.LEGACY, Generator.M3A, Generator.CURRENT]:
@@ -375,7 +548,7 @@ static func valid_data(data: Dictionary) -> bool:
 	for key: String in ["hp", "max_hp", "elapsed_seconds", "invulnerable"]:
 		if not _number(data.get(key)) or data[key] < 0.0:
 			return false
-	if data.hp <= 0.0 or data.hp > data.max_hp or data.get("outfit") not in [String(Outfits.DEFAULT_ID), String(Outfits.TRIAL_ID)]:
+	if data.hp <= 0.0 or data.hp > data.max_hp or not Outfits.valid_id_string(data.get("outfit")):
 		return false
 	if not _pair(data.get("position")) or not _pair(data.get("velocity")) or not data.get("air_jump_used") is bool:
 		return false
@@ -392,37 +565,81 @@ static func valid_data(data: Dictionary) -> bool:
 	expected.generate(String(data.seed).to_int(), lv, legacy_m35)
 	if not _same_layout(expected.serialize(), data.room_map) or data.progress.size() != data.explored_rooms.size():
 		return false
-	for id: String in data.explored_rooms:
-		if not expected.rooms.has(id) or not _valid_visit(data.progress.get(id), expected.rooms[id], int(data.expedition_version)):
+	var run_heat: int = 0
+	var run_stage: String = "dungeon"
+	if ev >= LEGACY_V2:
+		if not _valid_extras(data, expected, ev):
 			return false
-	if data.expedition_version == VERSION and not _valid_extras(data, expected):
-		return false
+		if ev >= 3:
+			run_heat = int(data.extras.heat)
+			run_stage = String(data.extras.stage)
+	var seed_int: int = String(data.seed).to_int()
+	for id: String in data.explored_rooms:
+		if not expected.rooms.has(id) or not _valid_visit(data.progress.get(id), expected.rooms[id], ev, run_heat, seed_int):
+			return false
 	var room_data: Generator.Room = expected.rooms[data.room_id]
 	var progress: Dictionary = data.progress[data.room_id]
-	if data.position[0] > room_data.width - 16 or data.position[1] < room_data.top() - 640 or data.position[1] > room_data.bottom_floor() + 1 or absf(data.velocity[0]) > 10000 or absf(data.velocity[1]) > 10000:
-		return false
-	if data.position[1] > Generator.FLOOR_Y + 4:
-		if not room_data.has_sunken():
+	if run_stage == "boss_arena":
+		if room_data.kind != Generator.BOSS_GATE:
 			return false
-		var broken_list: Array = progress.get("broken_slabs", [])
-		if broken_list.is_empty():
+		if data.position[0] > BOSS_ARENA_WIDTH - 16 or data.position[1] < -200 or data.position[1] > Generator.FLOOR_Y + 2 or absf(data.velocity[0]) > 10000 or absf(data.velocity[1]) > 10000:
 			return false
-		var in_any_crypt: bool = false
-		for c: Rect2i in room_data.crypts:
-			if data.position[0] >= c.position.x and data.position[0] <= c.end.x and data.position[1] <= c.end.y + 1:
-				in_any_crypt = true
-				break
-		if not in_any_crypt:
+	else:
+		if data.position[0] > room_data.width - 16 or data.position[1] < room_data.top() - 640 or data.position[1] > room_data.bottom_floor() + 1 or absf(data.velocity[0]) > 10000 or absf(data.velocity[1]) > 10000:
 			return false
-	if not room_data.hidden_exit.is_empty() and progress.cracks < BREAK_HITS and data.position[0] >= room_data.wall_x():
-		return false
+		if data.position[1] > Generator.FLOOR_Y + 4:
+			if not room_data.has_sunken():
+				return false
+			var broken_list: Array = progress.get("broken_slabs", [])
+			if broken_list.is_empty():
+				return false
+			var in_any_crypt: bool = false
+			for c: Rect2i in room_data.crypts:
+				if data.position[0] >= c.position.x and data.position[0] <= c.end.x and data.position[1] <= c.end.y + 1:
+					in_any_crypt = true
+					break
+			if not in_any_crypt:
+				return false
+		if not room_data.hidden_exit.is_empty() and progress.cracks < BREAK_HITS and data.position[0] >= room_data.wall_x():
+			return false
 	var equipped: int = int(data.drawn_slot)
 	if data.weapons[equipped] == Weapons.OFF_ID:
-		equipped = 1-equipped
-	return Combat.valid(data.get("combat",{}),data.weapons[equipped],progress.foes.size())
+		equipped = 1 - equipped
+	var foe_count: int = 1 if run_stage == "boss_arena" else progress.foes.size()
+	return Combat.valid(data.get("combat", {}), data.weapons[equipped], foe_count)
 
 
-static func _valid_extras(data: Dictionary, expected: Generator) -> bool:
+static func _valid_boss_snapshot(raw: Variant) -> bool:
+	if not raw is Dictionary:
+		return false
+	var b: Dictionary = raw
+	if b.is_empty():
+		return true
+	for k: String in ["hp", "max_hp", "poise", "max_poise", "move_timer", "cooldown", "kneel_left", "invuln_left", "clock"]:
+		if not _number(b.get(k)) or float(b[k]) < 0.0:
+			return false
+	if float(b.max_hp) <= 0.0 or float(b.hp) > float(b.max_hp) + 0.01:
+		return false
+	if not _counter(b.get("phase")) or int(b.phase) not in [1, 2]:
+		return false
+	if not _pair(b.get("position")) or not _pair(b.get("velocity")) or not _pair(b.get("aim")):
+		return false
+	if b.get("facing") not in [-1.0, 1.0]:
+		return false
+	if not b.get("move") is String or not _counter(b.get("move_stage")) or not _counter(b.get("combo_parries")):
+		return false
+	if not _counter(b.get("rng_state")) or not b.get("phase2_triggered") is bool:
+		return false
+	if b.has("pillars"):
+		if not b.pillars is Array or (b.pillars as Array).size() > 16:
+			return false
+		for p: Variant in b.pillars as Array:
+			if not p is Dictionary or not _number(p.get("x")) or not _number(p.get("delay")) or not _number(p.get("life")):
+				return false
+	return true
+
+
+static func _valid_extras(data: Dictionary, expected: Generator, ev: int) -> bool:
 	var extra: Variant = data.get("extras")
 	if not extra is Dictionary or not _pair(extra.get("ranks")) or not extra.get("affixes") is Array or extra.affixes.size() != 2:
 		return false
@@ -470,6 +687,29 @@ static func _valid_extras(data: Dictionary, expected: Generator) -> bool:
 				return false
 	if extra.has("reforge_count") and (not _counter(extra.reforge_count) or int(extra.reforge_count) > 99):
 		return false
+	if ev >= 3:
+		for req: String in ["heat", "stage", "boss", "boss_defeated", "boss_hit_taken", "boss_parry_breaks",
+				"parry_streak", "wall_slams", "coupon_window", "shop_rerolls_left",
+				"starting_coins_granted", "retained_fraction", "homa_tempered"]:
+			if not extra.has(req):
+				return false
+		if not _counter(extra.heat) or int(extra.heat) > MetaUpgrades.MAX_HEAT:
+			return false
+		if extra.stage not in ["dungeon", "boss_arena"]:
+			return false
+		if not _valid_boss_snapshot(extra.boss):
+			return false
+		if not extra.boss_defeated is bool or not extra.boss_hit_taken is bool or not extra.homa_tempered is bool:
+			return false
+		for ck: String in ["boss_parry_breaks", "parry_streak", "wall_slams", "shop_rerolls_left", "starting_coins_granted"]:
+			if not _counter(extra[ck]):
+				return false
+		if int(extra.shop_rerolls_left) > 2 or int(extra.starting_coins_granted) > 90:
+			return false
+		if not _number(extra.coupon_window) or float(extra.coupon_window) < 0.0 or float(extra.coupon_window) > 10.5:
+			return false
+		if not _number(extra.retained_fraction) or float(extra.retained_fraction) < 0.0 or float(extra.retained_fraction) > 0.4001:
+			return false
 	if not _number(extra.get("arrival")) or (extra.arrival < 0.0 and extra.arrival != -1.0) or extra.arrival > data.elapsed_seconds:
 		return false
 	var earned: int = 0
@@ -495,7 +735,7 @@ static func _valid_extras(data: Dictionary, expected: Generator) -> bool:
 	return earned == extra.bonus
 
 
-static func _valid_field(record: Dictionary, area: Generator.Room) -> bool:
+static func _valid_field(record: Dictionary, area: Generator.Room, spawn_count: int) -> bool:
 	if not _counter(record.get("wave")) or record.wave >= maxi(1, area.waves.size()):
 		return false
 	for key: String in ["wave_left", "hazard_clock"]:
@@ -503,12 +743,12 @@ static func _valid_field(record: Dictionary, area: Generator.Room) -> bool:
 			return false
 	if record.wave_left > C.WAVE_WARNING or (record.wave_left > 0 and area.waves.is_empty()):
 		return false
-	if not record.get("drops") is Array or record.drops.size() > area.spawns.size() * 8:
+	if not record.get("drops") is Array or record.drops.size() > spawn_count * 8:
 		return false
 	for drop: Variant in record.drops:
 		if not drop is Dictionary or not _pair(drop.get("pos")) or not _pair(drop.get("vel")):
 			return false
-		if drop.get("kind") not in ["coin","crystal"] or not _counter(drop.get("value")) or drop.value < 1 or drop.value > 42:
+		if drop.get("kind") not in ["coin", "crystal"] or not _counter(drop.get("value")) or drop.value < 1 or drop.value > 42:
 			return false
 		if not _number(drop.get("age")) or drop.age < 0 or not _counter(drop.get("bounces")) or drop.bounces > 3:
 			return false
@@ -527,10 +767,21 @@ static func _valid_field(record: Dictionary, area: Generator.Room) -> bool:
 			if not _counter(idx) or int(idx) >= area.slabs.size() or seen_slabs.has(int(idx)):
 				return false
 			seen_slabs[int(idx)] = true
+	if record.has("shop_reroll_count"):
+		if not _counter(record.shop_reroll_count) or int(record.shop_reroll_count) > 2:
+			return false
+		if int(record.shop_reroll_count) > 0 and area.kind != Generator.SHOP:
+			return false
+	if record.has("drop_positions"):
+		if not record.drop_positions is Array or (record.drop_positions as Array).size() > 2:
+			return false
+		for dx: Variant in record.drop_positions as Array:
+			if not _counter(dx) or int(dx) < Generator.DROP_MIN or int(dx) > area.width - 72:
+				return false
 	return true
 
 
-static func _valid_visit(record: Variant, room_data: Generator.Room, version: int) -> bool:
+static func _valid_visit(record: Variant, room_data: Generator.Room, version: int, run_heat: int = 0, seed_int: int = 0) -> bool:
 	if not record is Dictionary or not _strings_unique(record.get("taken")) or not record.get("foes") is Array:
 		return false
 	if not _counter(record.get("cracks")) or record.cracks > BREAK_HITS or not _counter(record.get("drop_x")) or record.drop_x > room_data.width:
@@ -539,25 +790,25 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 		return false
 	if record.drop_x > 0 and (room_data.kind != Generator.ELITE or record.drop_x < Generator.DROP_MIN or record.drop_x > room_data.width - 72):
 		return false
-	if not _valid_claims(record,room_data):
+	if not _valid_claims(record, room_data, seed_int):
 		return false
-	# A sealed chest has no instantiated wardens. An injected foe list
-	# would let invalid projectile indices survive the load check.
 	if room_data.kind == Generator.CURSED_CHEST and not record.taken.has("site_0") and not record.foes.is_empty():
 		return false
-	if version == VERSION and not _valid_field(record,room_data):
+	var dual_elite: bool = version >= 3 and run_heat >= 2 and room_data.kind == Generator.ELITE and room_data.spawns.size() == 1
+	var spawn_count: int = room_data.spawns.size() + (1 if dual_elite else 0)
+	if version >= LEGACY_V2 and not _valid_field(record, room_data, spawn_count):
 		return false
 	if version == 1 and (record.has("drops") or record.has("trails") or record.has("wave") or record.has("wave_left") or record.has("hazard_clock")):
 		return false
-	var wave: int = int(record.get("wave",0))
+	var wave: int = int(record.get("wave", 0))
 	var waiting: bool = record.get("wave_left", 0.0) > 0
-	var spawned: int = room_data.wave_end(wave - int(waiting))
+	var spawned: int = spawn_count if room_data.waves.is_empty() else room_data.wave_end(wave - int(waiting))
 	if (not record.foes.is_empty() or wave > 0) and record.foes.size() != spawned:
 		return false
 	for foe: Variant in record.foes:
 		if not foe is Dictionary or not _pair(foe.get("position")) or not _pair(foe.get("velocity")):
 			return false
-		if foe.get("facing") not in [-1.0, 1.0] or foe.get("patrol",-1.0) not in [-1.0, 1.0]:
+		if foe.get("facing") not in [-1.0, 1.0] or foe.get("patrol", -1.0) not in [-1.0, 1.0]:
 			return false
 		if not foe.get("smash") is bool or not foe.get("swung") is bool:
 			return false
@@ -569,7 +820,7 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 				return false
 			if not _number(foe.get("ward")) or foe.ward != floorf(foe.ward) or foe.ward < -1 or foe.ward >= record.foes.size():
 				return false
-			for field: String in ["exposed","trap_left","trail_left"]:
+			for field: String in ["exposed", "trap_left", "trail_left"]:
 				if not _number(foe.get(field)) or foe[field] < 0 or foe[field] > C.EROSION_TIME:
 					return false
 		if foe.has("oil") or foe.has("ignite") or foe.has("frost"):
@@ -585,34 +836,47 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 		for i: int in previous:
 			if record.foes[i].hp > 0:
 				return false
-	if room_data.kind == Generator.ELITE and (record.drop_x > 0) != (not record.foes.is_empty() and record.foes[0].hp == 0):
-		return false
+	if room_data.kind == Generator.ELITE:
+		var dead_elites: int = 0
+		for f: Dictionary in record.foes:
+			if float(f.hp) == 0.0:
+				dead_elites += 1
+		if dual_elite:
+			var dp: Array = record.get("drop_positions", [])
+			if dp.size() != dead_elites:
+				return false
+		elif (record.drop_x > 0) != (dead_elites > 0):
+			return false
 	return true
 
 
-static func _valid_claims(record: Dictionary, room_data: Generator.Room) -> bool:
+static func _valid_claims(record: Dictionary, room_data: Generator.Room, seed_int: int = 0) -> bool:
 	if record.taken.is_empty():
 		return true
 	var allowed: Array[String] = []
+	var reroll_count: int = int(record.get("shop_reroll_count", 0))
 	for i: int in room_data.sites.size():
 		var site: Generator.Site = room_data.sites[i]
 		if site.kind in [&"vault_speed", &"vault_chain"]:
 			allowed.append(String(site.kind))
 		if site.kind == &"shop":
-			for item: StringName in Generator.shop_stock(site.item):
-				allowed.append("sold_" + String(item))
+			for item: StringName in Generator.shop_stock_for(site.item, seed_int, room_data.id, reroll_count):
+				var key: String = "sold_" + String(item)
+				if not allowed.has(key):
+					allowed.append(key)
 		elif site.kind not in [&"poem", &"finish", &"spoils", &"reforge"]:
 			allowed.append("site_%d" % i)
 	if record.drop_x > 0:
 		allowed.append("elite_chest")
+	var dp: Array = record.get("drop_positions", [])
+	for di: int in dp.size():
+		allowed.append("elite_chest_%d" % di)
 	for claim: String in record.taken:
 		if not allowed.has(claim):
 			return false
 	return true
 
 
-# Godot JSON reads integral values as floats. Validate recursively against the
-# seed's template before indexing the nested arrays or trusting a saved door.
 static func _same_layout(a: Variant, b: Variant) -> bool:
 	if a is Dictionary:
 		if not b is Dictionary or a.size() != b.size():

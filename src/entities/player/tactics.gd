@@ -214,4 +214,8 @@ func detonate() -> bool:
 	GameEvents.shockwave_requested.emit(center, 0.86)
 	HitstopManager.impact(&"heavy", Vector2.UP, center)
 	SfxSynth.play(&"seal")
+	GameEvents.seal_detonated.emit({
+		"carriers": marks.size(),
+		"in_dungeon": bool(hero.get("in_dungeon")),
+	})
 	return true

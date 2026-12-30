@@ -52,6 +52,7 @@ func _launch() -> void:
 
 func _configure() -> void:
 	app.layout_version = App.Generator.LEGACY
+	app.expedition_version = Builder.Run.LEGACY_V2
 	app.fixed_seed = "7726"
 
 

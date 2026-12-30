@@ -15,6 +15,7 @@ const Bestiary := preload("res://src/art/night_bestiary.gd")
 const Spirit := preload("res://src/art/spirit_effect.gd")
 const Weapons := preload("res://src/core/weapon_catalog.gd")
 const Synergy := preload("res://src/core/synergy_catalog.gd")
+const MetaUpgrades := preload("res://src/core/meta_upgrades.gd")
 const ARCHER: int = Dungeon.ARCHER
 const BAT: int = Dungeon.BAT
 const SHIELD: int = Dungeon.SHIELD
@@ -33,6 +34,12 @@ const _LANTERN_WINDUP: float = 0.52
 
 @export_enum("Practice dummy", "Night guard", "Nether lantern", "Red golem", "Tomb archer", "Scarlet bat", "Bronze sentinel", "Nether mage") var kind: int = DUMMY
 var in_dungeon: bool = false
+var hp_scale: float = 1.0
+var atk_scale: float = 1.0
+var elite_affix: StringName = &""
+var frost_ward_active: bool = false
+var _ember_aura_clock: float = 0.0
+var _ember_aura_warn: float = 0.0
 var poise: float = MAX_POISE
 var smash: bool = true
 var _turn_delay: float = 0.0
@@ -92,6 +99,9 @@ func _ready() -> void:
 		BAT: maximum_hp = 27.0
 		SHIELD: maximum_hp = 122.0
 		MAGE: maximum_hp = 67.0
+	if kind != DUMMY and not is_equal_approx(hp_scale, 1.0):
+		maximum_hp = roundf(maximum_hp * hp_scale)
+	frost_ward_active = kind == GOLEM and elite_affix == &"frost_ward"
 	add_to_group(&"training_enemies")
 	collision_layer = Layers.ENEMY
 	collision_mask = Layers.WORLD | Layers.ONE_WAY
@@ -215,6 +225,14 @@ func enemy_id() -> StringName:
 		_: return &"nether_lantern"
 
 
+func is_boss() -> bool:
+	return false
+
+
+func _scaled_attack(base: float) -> float:
+	return base if is_equal_approx(atk_scale, 1.0) else roundf(base * atk_scale)
+
+
 func is_alive() -> bool:
 	return health > 0.0
 
@@ -237,6 +255,13 @@ func receive_player_hit(
 ) -> float:
 	if amount <= 0.0 or not is_alive():
 		return 0.0
+	if kind == GOLEM and frost_ward_active:
+		if weight == &"heavy" or weight == &"dive" or damage_kind == &"burn":
+			frost_ward_active = false
+			Spirit.new().play(get_parent(), combat_center(), &"shatter", facing, 42.0)
+			SfxSynth.play(&"frost_shatter")
+		else:
+			amount *= 0.65
 	if kind == SHIELD and stun_left <= 0:
 		var direction: float = side
 		if direction == 0:
@@ -373,6 +398,10 @@ func parry_stun(duration: float) -> void:
 	stun_left = maxf(stun_left, duration)
 	if kind == GOLEM:
 		poise = 0.0
+		if frost_ward_active:
+			frost_ward_active = false
+			Spirit.new().play(get_parent(), combat_center(), &"shatter", facing, 42.0)
+			SfxSynth.play(&"frost_shatter")
 		# Interrupting a gold sweep cancels its recovery timer. Advance to
 		# the red attack now so a successful guard cannot loop gold forever.
 		if not smash and (_lunge_left > 0.0 or _windup_left > 0.0):
@@ -396,6 +425,8 @@ func launch_wisp(angle: float = 0.0) -> Node2D:
 	get_parent().add_child(shot)
 	shot.global_position = start
 	shot.launch(direction.rotated(angle), self, player)
+	if not is_equal_approx(atk_scale, 1.0):
+		shot.damage = _scaled_attack(shot.damage)
 	return shot
 
 
@@ -438,7 +469,9 @@ func _physics_process(delta: float) -> void:
 			return
 
 	var pace: float = status.speed_scale()
-	var ai_delta: float = delta * pace
+	var ai_delta: float = delta * pace * (1.18 if kind == GOLEM and elite_affix == &"frenzy" else 1.0)
+	if kind == GOLEM and elite_affix == &"ember_aura" and stun_left <= 0.0 and is_alive():
+		_tick_ember_aura(ai_delta, _get_player())
 	if _knockback_left > 0.0:
 		velocity.x = move_toward(velocity.x, 0.0, 118.0 * delta)
 	elif stun_left > 0.0:
@@ -489,6 +522,8 @@ func _tick_archer(delta: float, hero: Node2D) -> void:
 			get_parent().add_child(shot)
 			shot.global_position = _bow_tip()
 			shot.launch(shot.global_position.direction_to(aim),self,hero,true)
+			if not is_equal_approx(atk_scale, 1.0):
+				shot.damage = _scaled_attack(shot.damage)
 			_lunge_left = 0.18
 			_attack_cooldown = 2.19
 			SfxSynth.play(&"arrow")
@@ -516,7 +551,7 @@ func _tick_bat(delta: float, hero: Node2D) -> void:
 			var p := hero.global_position + Vector2(0,-14)
 			if Geometry2D.get_closest_point_to_segment(p,global_position,global_position+velocity*delta).distance_to(p) < 17.0:
 				_has_swung = true
-				hero.call(&"receive_enemy_attack",12.0,self,combat_center())
+				hero.call(&"receive_enemy_attack",_scaled_attack(12.0),self,combat_center())
 		return
 	if _windup_left > 0.0:
 		velocity = Vector2(-facing*27,-21)
@@ -553,7 +588,7 @@ func _tick_shield(delta: float, hero: Node2D) -> void:
 		if not _has_swung and absf(dist.y) < 29 and dist.x*facing > -6 and dist.x*facing < 36:
 			_has_swung = true
 			_emit_slash()
-			hero.call(&"receive_enemy_attack",22.0,self,combat_center())
+			hero.call(&"receive_enemy_attack",_scaled_attack(22.0),self,combat_center())
 		return
 	if _windup_left > 0.0:
 		_windup_left = maxf(0,_windup_left-delta)
@@ -710,7 +745,7 @@ func _tick_golem(delta: float, player: Node2D) -> void:
 			CombatEffect.new().play(get_parent(), combat_center(), &"dragon", facing, Color("#ffd683"), 49)
 			SfxSynth.play(&"reap")
 		if distance.x * facing >= -5 and distance.x * facing <= (70.0 if smash else 63.0) and absf(distance.y) < 39:
-			player.call(&"receive_enemy_attack", 34.0 if smash else 21.0, self, combat_center(), not smash)
+			player.call(&"receive_enemy_attack", _scaled_attack(34.0 if smash else 21.0), self, combat_center(), not smash)
 		return
 	velocity.x = 0.0
 	if not _turn_to(distance.x):
@@ -719,6 +754,23 @@ func _tick_golem(delta: float, player: Node2D) -> void:
 		velocity.x = facing * 41.0
 	elif absf(distance.y) < 42 and _attack_cooldown <= 0.0:
 		_windup_left = 0.84 if smash else 0.56
+
+
+func _tick_ember_aura(delta: float, hero: Node2D) -> void:
+	if hero == null:
+		return
+	if _ember_aura_warn > 0.0:
+		_ember_aura_warn = maxf(0.0, _ember_aura_warn - delta)
+		if _ember_aura_warn <= 0.0:
+			Spirit.new().play(get_parent(), combat_center(), &"frenzy", facing, 54.0)
+			SfxSynth.play(&"fire")
+			if hero.global_position.distance_to(global_position) <= 58.0 and absf(hero.global_position.y - global_position.y) < 36.0:
+				hero.call(&"receive_enemy_attack", _scaled_attack(10.0), self, combat_center(), false)
+		return
+	_ember_aura_clock += delta
+	if _ember_aura_clock >= 2.6 and hero.global_position.distance_to(global_position) <= 160.0:
+		_ember_aura_clock = 0.0
+		_ember_aura_warn = 0.45
 
 
 func _tick_lantern(delta: float, player: Node2D) -> void:
@@ -750,6 +802,7 @@ func _try_wall_slam(speed: float) -> void:
 		return
 	_wall_ready = false
 	parry_stun(C.WALL_SLAM_STUN)
+	GameEvents.wall_slam_triggered.emit({"enemy": self, "owner": _last_owner, "bonus": bonus})
 	if status.frosted() and status.consume_shatter() > 1.0:
 		bonus *= Synergy.SHATTER_BONUS
 		Spirit.new().play(get_parent(), combat_center(), &"shatter", facing, 38.0)
@@ -786,7 +839,7 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 		collision_layer = 0
 		velocity = Vector2.ZERO
 		if is_instance_valid(owner) and owner.has_method(&"confirm_enemy_defeat"):
-			owner.call(&"confirm_enemy_defeat")
+			owner.call(&"confirm_enemy_defeat", self)
 		reaper_kill = reaper
 		HitstopManager.finisher()
 		Spirit.new().play(get_parent(),combat_center(),&"shatter",facing,54.0 if kind == GOLEM else 37.0)
@@ -948,6 +1001,16 @@ func _draw() -> void:
 		draw_rect(Rect2(-27, crown - 6, 54, 8), Color("#120e1b"))
 		draw_rect(Rect2(-26, crown - 5, 52 * health / maximum_hp, 3), Color("#ff5c47"))
 		draw_rect(Rect2(-26, crown - 1, 52 * poise / MAX_POISE, 2), Color("#ffd675"))
+		if elite_affix != &"":
+			var af_col: Color = Color("#ff7852") if elite_affix == &"ember_aura" else (Color("#7ceaff") if elite_affix == &"frost_ward" else Color("#ff5c8a"))
+			draw_rect(Rect2(-18, crown - 15, 36, 7), Color("#161124e8"))
+			draw_rect(Rect2(-18, crown - 15, 36, 7), af_col, false, 1.0)
+			draw_rect(Rect2(-15, crown - 13, 30, 3), Color(af_col, 0.72))
+		if frost_ward_active:
+			Spirit.rim(self, Vector2(0, _body_center_height()), 30.0, 32.0, Color("#7aeaff", 0.85), _clock * 2.0, 32, true)
+		if _ember_aura_warn > 0.0:
+			var frac: float = 1.0 - _ember_aura_warn / 0.45
+			Spirit.warning(self, Vector2(0, -4.0), 56.0, frac)
 		if _windup_left > 0.0:
 			var tint := Color(1.8,0.13,0.09) if smash else Color(1.5,1.13,0.41)
 			var span: float = 70 if smash else 63
