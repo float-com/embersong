@@ -7,6 +7,7 @@ const Trail := preload("res://src/entities/player/pixel_trail.gd")
 const Snapshot := preload("res://src/core/combat_snapshot.gd")
 const Constants := preload("res://src/core/combat_constants.gd")
 const Weapons := preload("res://src/core/weapon_catalog.gd")
+const Synergy := preload("res://src/core/synergy_catalog.gd")
 
 var arrow: bool = false
 var passed: bool = false
@@ -59,7 +60,7 @@ func _arm_arrow() -> void:
 func snapshot(foes: Array) -> Dictionary:
 	var data: Dictionary = {"kind":"arrow" if arrow else "wisp","passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
 		"life":_life,"owner":foes.find(_source),"reflected":reflected}
-	if not _parry_synergies.is_empty():
+	if reflected and not _parry_synergies.is_empty():
 		var names: Array[String] = []
 		for s: StringName in _parry_synergies:
 			names.append(String(s))
@@ -75,13 +76,13 @@ func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
 	_heading = Snapshot.unpack(data.vector)
 	_life = float(data.life)
 	passed = data.get("passed",false)
+	reflected = bool(data.reflected)
 	_parry_synergies.clear()
-	if data.has("syns") and data.syns is Array:
+	if reflected and data.has("syns") and Synergy.valid_item_synergies(Weapons.OFF_ID, data.syns, 2):
 		for s: Variant in data.syns:
 			_parry_synergies.append(StringName(s))
 	if data.kind == "arrow":
 		_arm_arrow()
-	reflected = data.reflected
 	if reflected:
 		damage *= Constants.PARRY_REFLECT_MULTIPLIER
 		_reflected_color()

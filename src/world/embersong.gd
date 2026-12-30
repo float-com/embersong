@@ -16,6 +16,7 @@ var practice: Training
 var layout_version: int = Generator.CURRENT
 var fixed_seed: String = ""
 var _dialog: StringName = &""
+var _pending_action: int = -1
 
 
 func _ready() -> void:
@@ -53,6 +54,7 @@ func _select(index: int) -> void:
 		_problem("本槽位含有新版存档，已保持只读保护，请切换槽位或使用新版游戏。")
 		return
 	if index in [0,1] and SaveManager.has_unreadable_save(title.slot):
+		_pending_action = index
 		_corrupted_dialog()
 		return
 	match index:
@@ -82,6 +84,19 @@ func _select(index: int) -> void:
 
 func _corrupted_dialog() -> void:
 	_dialog = &"corrupted"
+	var keeps_valid_run: bool = (
+		SaveManager.has_unreadable_layer(title.slot, SaveManager.META)
+		and not SaveManager.has_unreadable_layer(title.slot, SaveManager.RUN)
+		and SaveManager.has_run(title.slot)
+	)
+	if keeps_valid_run:
+		menu.present("永久存档不可读", "存档 %d    /    已保留原文件" % title.slot,
+			"检测到本槽位永久档损坏，但局内断点仍然完好。\n仅清除损坏的永久档可保留有效断点，原文件目前未被改动。", [
+				Menu.Option.new("切换其他存档槽", "切至槽位 %d" % (1 + title.slot % 3), null, Menu.JADE),
+				Menu.Option.new("保留原文件返回"),
+				Menu.Option.new("仅清除损坏永久档", "保留当前有效断点", null, Menu.RED)
+			])
+		return
 	menu.present("存档文件不可读", "存档 %d    /    已保留原文件" % title.slot,
 		"检测到本槽位存在损坏或无法校验的存档，未覆盖任何文件。\n建议先切换其他槽位，或在确认放弃原文件后再清除重开。", [
 			Menu.Option.new("切换其他存档槽", "切至槽位 %d" % (1 + title.slot % 3), null, Menu.JADE),
@@ -160,9 +175,28 @@ func _respond(index: int) -> void:
 			elif index == 2:
 				if SaveManager.clear_unreadable_slot(title.slot) == OK:
 					title.reload_slot(title.slot)
-					_start()
+					if not title.data.is_empty():
+						if _pending_action == 1:
+							_dialog = &"overwrite"
+							menu.present("保留还是替换断点？", "无妄坡    /    存档 %d" % title.slot,
+								"已清除损坏的永久档，本槽位仍有完好的局内断点。\n选择保留断点可返回标题继续，新开一局将替换它。", [
+									Menu.Option.new("保留有效断点", "返回标题继续", null, Menu.JADE),
+									Menu.Option.new("新开一局", "替换当前断点", null, Menu.RED)
+								])
+						else:
+							_dialog = &"keep_run"
+							menu.present("已保留有效断点", "无妄坡    /    存档 %d" % title.slot,
+								"损坏的永久档已清除，原有局内断点完好保留。\n可以直接继续原断点，或先返回标题。", [
+									Menu.Option.new("继续有效断点", "保留当前进度", null, Menu.JADE),
+									Menu.Option.new("返回标题")
+								])
+					else:
+						_start()
 				else:
 					_problem("无法清理损坏文件，原文件已保留。")
+		&"keep_run":
+			if index == 0:
+				_select(0)
 		&"practice":
 			if index == 1:
 				_home.call_deferred()

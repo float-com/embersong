@@ -39,6 +39,11 @@ const FLOOR_Y: int = 240
 const WALL_X: int = 544
 const DROP_MIN: int = 105
 const DROP_MAX: int = 568
+const PLAYER_WIDTH: int = 14
+const PLAYER_HEIGHT: int = 28
+const MIN_OPENING_WIDTH: int = 24
+const MIN_HEADROOM: int = 32
+const CHAIN_MARGIN: int = 8
 const ENTRY: String = "r0"
 const GUARD: int = 1
 const WISP: int = 2
@@ -255,6 +260,7 @@ var craft_v2: bool = false
 var _offered: Array[StringName] = []
 var gate_id: String
 var secret_id: String
+var last_seed: int = 0
 var last_error: String = ""
 var _rng := RandomNumberGenerator.new()
 var _occupied: Dictionary[Vector2i, bool] = {}
@@ -268,6 +274,7 @@ static func shop_stock(featured: StringName) -> Array[StringName]:
 func generate(run_seed: int, version: int = CURRENT, legacy_m35: bool = false) -> Dictionary[String, Room]:
 	layout = version
 	craft_v2 = version == M3A and legacy_m35
+	last_seed = run_seed
 	last_error = ""
 	_rng.seed = run_seed
 	_offered.clear()
@@ -931,11 +938,169 @@ static func valid_dimensions(room: Room) -> bool:
 	return room.width == 640 and room.height == 288 and room.depth == 0
 
 
+static func _is_return_perch(st: Rect2i) -> bool:
+	return st.position.y > FLOOR_Y and st.position.y < CRYPT_Y - 24
+
+
+static func _solid_world_rects(room: Room, broken_slabs: Array[int]) -> Array[Rect2i]:
+	var solids: Array[Rect2i] = []
+	if room.floor_segments.is_empty():
+		solids.append(Rect2i(16, FLOOR_Y, room.width - 32, 16))
+	else:
+		for seg: Rect2i in room.floor_segments:
+			solids.append(seg)
+	for s_idx: int in room.slabs.size():
+		if s_idx in broken_slabs:
+			continue
+		var s: Rect2i = room.slabs[s_idx]
+		if s.position.y == FLOOR_Y:
+			solids.append(s)
+	for st: Rect2i in room.steps:
+		if not _is_return_perch(st):
+			solids.append(st)
+	var room_bounds: Rect2i = room.bounds()
+	if room.has_sunken():
+		var bottom_y: int = room_bounds.end.y
+		var sorted_crypts: Array[Rect2i] = room.crypts.duplicate()
+		sorted_crypts.sort_custom(func(a: Rect2i, b: Rect2i) -> bool: return a.position.x < b.position.x)
+		var cursor_x: int = 16
+		for c: Rect2i in sorted_crypts:
+			if c.position.x > cursor_x:
+				solids.append(Rect2i(cursor_x, FLOOR_Y + 16, c.position.x - cursor_x, bottom_y - (FLOOR_Y + 16)))
+			solids.append(Rect2i(c.position.x, c.end.y, c.size.x, maxi(16, bottom_y - c.end.y)))
+			cursor_x = maxi(cursor_x, c.end.x)
+		if cursor_x < room.width - 16:
+			solids.append(Rect2i(cursor_x, FLOOR_Y + 16, room.width - 16 - cursor_x, bottom_y - (FLOOR_Y + 16)))
+	solids.append(Rect2i(0, room_bounds.position.y - 320, 16, room_bounds.size.y + 400))
+	solids.append(Rect2i(room.walk_end(), room_bounds.position.y - 320, room.width - room.walk_end(), room_bounds.size.y + 400))
+	return solids
+
+
+static func _subtract_interval(spans: Array[Vector2i], cut_lo: int, cut_hi: int) -> Array[Vector2i]:
+	if cut_hi <= cut_lo:
+		return spans
+	var out: Array[Vector2i] = []
+	for sp: Vector2i in spans:
+		if cut_hi <= sp.x or cut_lo >= sp.y:
+			out.append(sp)
+		else:
+			if cut_lo > sp.x:
+				out.append(Vector2i(sp.x, cut_lo))
+			if cut_hi < sp.y:
+				out.append(Vector2i(cut_hi, sp.y))
+	return out
+
+
+static func _intersect_intervals(spans: Array[Vector2i], keep: Array[Vector2i]) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for sp: Vector2i in spans:
+		for kp: Vector2i in keep:
+			var lo: int = maxi(sp.x, kp.x)
+			var hi: int = mini(sp.y, kp.y)
+			if hi > lo:
+				out.append(Vector2i(lo, hi))
+	return out
+
+
+static func _merge_floor_rects(rects: Array[Rect2i]) -> Array[Rect2i]:
+	if rects.size() <= 1:
+		return rects.duplicate()
+	var ordered: Array[Rect2i] = rects.duplicate()
+	ordered.sort_custom(func(a: Rect2i, b: Rect2i) -> bool: return a.position.x < b.position.x)
+	var merged: Array[Rect2i] = [ordered[0]]
+	for i: int in range(1, ordered.size()):
+		var prev: Rect2i = merged[merged.size() - 1]
+		var cur: Rect2i = ordered[i]
+		if cur.position.y == prev.position.y and cur.position.x <= prev.end.x:
+			var new_end: int = maxi(prev.end.x, cur.end.x)
+			merged[merged.size() - 1] = Rect2i(prev.position.x, prev.position.y, new_end - prev.position.x, prev.size.y)
+		else:
+			merged.append(cur)
+	return merged
+
+
+static func _rect_blocked(solids: Array[Rect2i], probe: Rect2i) -> bool:
+	if probe.size.x <= 0 or probe.size.y <= 0:
+		return false
+	for s: Rect2i in solids:
+		if probe.position.x < s.end.x and probe.end.x > s.position.x and probe.position.y < s.end.y and probe.end.y > s.position.y:
+			return true
+	return false
+
+
+static func _open_slab_gaps(room: Room, broken_slabs: Array[int], slab_idx: int, solids: Array[Rect2i] = []) -> Array[Vector2i]:
+	if slab_idx < 0 or slab_idx >= room.slabs.size() or slab_idx not in broken_slabs:
+		return []
+	var slab: Rect2i = room.slabs[slab_idx]
+	if slab.position.y != FLOOR_Y:
+		return []
+	var lo: int = maxi(16, slab.position.x)
+	var hi: int = mini(room.walk_end(), slab.end.x)
+	if hi - lo < MIN_OPENING_WIDTH:
+		return []
+	var spans: Array[Vector2i] = [Vector2i(lo, hi)]
+	if room.has_sunken():
+		var crypt_air: Array[Vector2i] = []
+		for c: Rect2i in room.crypts:
+			if c.position.y <= FLOOR_Y + 16 and c.end.y - c.position.y >= MIN_HEADROOM:
+				crypt_air.append(Vector2i(c.position.x, c.end.x))
+		spans = _intersect_intervals(spans, crypt_air)
+	var world_solids: Array[Rect2i] = solids if not solids.is_empty() else _solid_world_rects(room, broken_slabs)
+	var shaft_top: int = FLOOR_Y - PLAYER_HEIGHT + 1
+	var shaft_bot: int = FLOOR_Y + 16 + PLAYER_HEIGHT - 1
+	for block: Rect2i in world_solids:
+		if block.end.y > shaft_top and block.position.y < shaft_bot:
+			spans = _subtract_interval(spans, block.position.x, block.end.x)
+	var usable: Array[Vector2i] = []
+	for sp: Vector2i in spans:
+		if sp.y - sp.x >= MIN_OPENING_WIDTH:
+			usable.append(sp)
+	return usable
+
+
+static func _all_crypt_open_gaps(room: Room, broken_slabs: Array[int], solids: Array[Rect2i] = []) -> Array[Vector2i]:
+	if not room.has_sunken():
+		return []
+	var spans: Array[Vector2i] = []
+	for c: Rect2i in room.crypts:
+		if c.position.y <= FLOOR_Y + 16 and c.end.y - c.position.y >= MIN_HEADROOM:
+			var lo: int = maxi(16, c.position.x)
+			var hi: int = mini(room.walk_end(), c.end.x)
+			if hi > lo:
+				spans.append(Vector2i(lo, hi))
+	var world_solids: Array[Rect2i] = solids if not solids.is_empty() else _solid_world_rects(room, broken_slabs)
+	var shaft_top: int = FLOOR_Y - PLAYER_HEIGHT + 1
+	var shaft_bot: int = FLOOR_Y + 16 + PLAYER_HEIGHT - 1
+	for block: Rect2i in world_solids:
+		if block.end.y > shaft_top and block.position.y < shaft_bot:
+			spans = _subtract_interval(spans, block.position.x, block.end.x)
+	var usable: Array[Vector2i] = []
+	for sp: Vector2i in spans:
+		if sp.y - sp.x >= MIN_OPENING_WIDTH:
+			usable.append(sp)
+	return usable
+
+
+static func _trim_surface_by_steps(rect: Rect2i, room: Room) -> Array[Rect2i]:
+	var spans: Array[Vector2i] = [Vector2i(rect.position.x, rect.end.x)]
+	var body_top: int = rect.position.y - PLAYER_HEIGHT + 1
+	for st: Rect2i in room.steps:
+		if _is_return_perch(st):
+			continue
+		if st.position.y < rect.position.y and st.end.y > body_top:
+			spans = _subtract_interval(spans, st.position.x, st.end.x)
+	var out: Array[Rect2i] = []
+	for sp: Vector2i in spans:
+		if sp.y - sp.x >= PLAYER_WIDTH + 2:
+			out.append(Rect2i(sp.x, rect.position.y, sp.y - sp.x, rect.size.y))
+	return out
+
+
 # Split every main floor segment at each hazard, leaving a full player radius
 # as margin. Broken slabs are excluded so they cannot act as support.
 static func safe_surfaces(room: Room, broken_slabs: Array[int] = []) -> Array[Rect2i]:
 	var safe: Array[Rect2i] = []
-	var bases: Array[Rect2i] = room._main_floors(broken_slabs)
+	var bases: Array[Rect2i] = _merge_floor_rects(room._main_floors(broken_slabs))
 	for base: Rect2i in bases:
 		var left: int = base.position.x
 		var seg_end: int = mini(base.end.x, room.walk_end())
@@ -949,11 +1114,11 @@ static func safe_surfaces(room: Room, broken_slabs: Array[int] = []) -> Array[Re
 			var right: int = trap.x - DANGER_HALF - 8
 			if right - left < 48:
 				return []
-			safe.append(Rect2i(left, FLOOR_Y, right - left, 16))
+			safe.append_array(_trim_surface_by_steps(Rect2i(left, FLOOR_Y, right - left, 16), room))
 			left = trap.x + DANGER_HALF + 8
 		if seg_end - left < 24:
 			return []
-		safe.append(Rect2i(left, FLOOR_Y, seg_end - left, 16))
+		safe.append_array(_trim_surface_by_steps(Rect2i(left, FLOOR_Y, seg_end - left, 16), room))
 	for plat: Rect2i in room.platforms:
 		var split_done: bool = false
 		for s_idx: int in broken_slabs:
@@ -971,77 +1136,215 @@ static func safe_surfaces(room: Room, broken_slabs: Array[int] = []) -> Array[Re
 	for step: Rect2i in room.steps:
 		safe.append(step)
 	for crypt: Rect2i in room.crypts:
-		safe.append(Rect2i(crypt.position.x, crypt.end.y, crypt.size.x, 16))
+		safe.append_array(_trim_surface_by_steps(Rect2i(crypt.position.x, crypt.end.y, crypt.size.x, 16), room))
 	return safe
 
 
-static func _crypt_is_open(room: Room, broken_slabs: Array[int], surface: Rect2i) -> bool:
-	for c: Rect2i in room.crypts:
-		if surface.position.x >= c.position.x - 4 and surface.end.x <= c.end.x + 4 and surface.position.y >= c.position.y and surface.position.y <= c.end.y + 4:
-			return _surface_has_open_slab(room, broken_slabs, c.position.x, c.end.x)
-	return _surface_has_open_slab(room, broken_slabs, surface.position.x - 16, surface.end.x + 16)
-
-
-static func _surface_has_open_slab(room: Room, broken_slabs: Array[int], x_lo: int, x_hi: int) -> bool:
+static func _crypt_should_be_open(room: Room, broken_slabs: Array[int], c: Rect2i) -> bool:
 	for s_idx: int in broken_slabs:
 		if s_idx >= 0 and s_idx < room.slabs.size():
 			var s: Rect2i = room.slabs[s_idx]
-			if s.position.y == FLOOR_Y and mini(s.end.x, x_hi) - maxi(s.position.x, x_lo) >= 24:
+			if s.position.y == FLOOR_Y and mini(s.end.x, c.end.x) - maxi(s.position.x, c.position.x) >= MIN_OPENING_WIDTH:
 				return true
 	return false
 
 
-static func _edge_valid(origin: Rect2i, target: Rect2i, room: Room, broken_slabs: Array[int]) -> bool:
+static func _unsealed_crypt_gaps(room: Room, broken_slabs: Array[int], c: Rect2i, solids: Array[Rect2i]) -> Array[Vector2i]:
+	var lo: int = maxi(16, c.position.x)
+	var hi: int = mini(room.walk_end(), c.end.x)
+	if hi <= lo:
+		return []
+	var spans: Array[Vector2i] = [Vector2i(lo, hi)]
+	var shaft_top: int = FLOOR_Y - PLAYER_HEIGHT + 1
+	var shaft_bot: int = FLOOR_Y + 16 + PLAYER_HEIGHT - 1
+	for block: Rect2i in solids:
+		if block.end.y > shaft_top and block.position.y < shaft_bot:
+			spans = _subtract_interval(spans, block.position.x, block.end.x)
+	for s_idx: int in broken_slabs:
+		if s_idx >= 0 and s_idx < room.slabs.size():
+			var s: Rect2i = room.slabs[s_idx]
+			if s.position.y == FLOOR_Y:
+				spans = _subtract_interval(spans, s.position.x, s.end.x)
+	var leaks: Array[Vector2i] = []
+	for sp: Vector2i in spans:
+		if sp.y - sp.x >= PLAYER_WIDTH:
+			leaks.append(sp)
+	return leaks
+
+
+static func _crypt_is_open(room: Room, broken_slabs: Array[int], surface: Rect2i, _solids: Array[Rect2i] = []) -> bool:
+	for c: Rect2i in room.crypts:
+		if surface.position.x >= c.position.x - 4 and surface.end.x <= c.end.x + 4 and surface.position.y >= c.position.y and surface.position.y <= c.end.y + 4:
+			return _crypt_should_be_open(room, broken_slabs, c)
+	for s_idx: int in broken_slabs:
+		if s_idx >= 0 and s_idx < room.slabs.size():
+			var s: Rect2i = room.slabs[s_idx]
+			if s.position.y == FLOOR_Y and mini(s.end.x, surface.end.x + 16) - maxi(s.position.x, surface.position.x - 16) >= MIN_OPENING_WIDTH:
+				return true
+	return false
+
+
+static func _same_zone_clear(origin: Rect2i, target: Rect2i, room: Room, world_solids: Array[Rect2i], orig_sub: bool, gap: int) -> bool:
+	var x_lo: int = 0
+	var x_hi: int = 0
+	if origin.end.x <= target.position.x:
+		x_lo = origin.end.x
+		x_hi = target.position.x
+	elif target.end.x <= origin.position.x:
+		x_lo = target.end.x
+		x_hi = origin.position.x
+	else:
+		return true
+	if x_hi <= x_lo:
+		return true
+	var bot_bound: int = maxi(origin.position.y, target.position.y)
+	var top_bound: int = (FLOOR_Y + 16) if orig_sub else room.bounds().position.y
+	var xs: Array[int] = [x_lo, x_hi]
+	for b: Rect2i in world_solids:
+		if b.end.x <= x_lo or b.position.x >= x_hi:
+			continue
+		if b.position.y >= bot_bound or b.end.y <= top_bound:
+			continue
+		var bx0: int = clampi(b.position.x, x_lo, x_hi)
+		var bx1: int = clampi(b.end.x, x_lo, x_hi)
+		if bx0 not in xs:
+			xs.append(bx0)
+		if bx1 not in xs:
+			xs.append(bx1)
+	xs.sort()
+	for si: int in xs.size() - 1:
+		var sx0: int = xs[si]
+		var sx1: int = xs[si + 1]
+		if sx1 <= sx0:
+			continue
+		var free_y: Array[Vector2i] = [Vector2i(top_bound, bot_bound)]
+		for b: Rect2i in world_solids:
+			if b.end.x <= sx0 or b.position.x >= sx1:
+				continue
+			if b.position.y >= bot_bound or b.end.y <= top_bound:
+				continue
+			free_y = _subtract_interval(free_y, b.position.y, b.end.y)
+		var passable: bool = false
+		for fy: Vector2i in free_y:
+			if fy.y - fy.x < PLAYER_HEIGHT:
+				continue
+			var need_rise: int = maxi(0, origin.position.y - fy.y)
+			if jump_reach(need_rise) >= maxi(0, gap + 20):
+				passable = true
+				break
+		if not passable:
+			return false
+	return true
+
+
+static func _surface_has_open_slab(room: Room, broken_slabs: Array[int], x_lo: int, x_hi: int, solids: Array[Rect2i] = []) -> bool:
+	for gap: Vector2i in _all_crypt_open_gaps(room, broken_slabs, solids):
+		if mini(gap.y, x_hi) - maxi(gap.x, x_lo) >= MIN_OPENING_WIDTH:
+			return true
+	return false
+
+
+static func _edge_valid(origin: Rect2i, target: Rect2i, room: Room, broken_slabs: Array[int], solids: Array[Rect2i] = []) -> bool:
 	var orig_sub: bool = origin.position.y > FLOOR_Y
 	var targ_sub: bool = target.position.y > FLOOR_Y
-	# Crossing between main arena (<=240) and sunken crypt (>240) requires an open breached slab!
+	var world_solids: Array[Rect2i] = solids if not solids.is_empty() else _solid_world_rects(room, broken_slabs)
+	# Crossing between main arena (<=240) and sunken crypt (>240) requires an actual unobstructed opening!
 	if orig_sub != targ_sub:
-		var overlap_lo: int = maxi(origin.position.x, target.position.x)
-		var overlap_hi: int = mini(origin.end.x, target.end.x)
-		if not _surface_has_open_slab(room, broken_slabs, mini(origin.position.x, target.position.x), maxi(origin.end.x, target.end.x)):
+		var gaps: Array[Vector2i] = _all_crypt_open_gaps(room, broken_slabs, world_solids)
+		if gaps.is_empty():
 			return false
 		if not orig_sub and targ_sub:
-			# Dropping DOWN into crypt through a broken slab directly above target
-			for s_idx: int in broken_slabs:
-				if s_idx >= 0 and s_idx < room.slabs.size():
-					var s: Rect2i = room.slabs[s_idx]
-					if s.position.y == FLOOR_Y:
-						var gap_to_slab: int = maxi(origin.position.x - s.end.x, s.position.x - origin.end.x)
-						if gap_to_slab <= 36 and s.position.x >= target.position.x - 16 and s.end.x <= target.end.x + 16:
-							return true
-			return false
-		# Climbing / jumping UP out of sunken crypt through an open slab!
-		var rise_out: int = origin.position.y - target.position.y
-		for s_idx: int in broken_slabs:
-			if s_idx >= 0 and s_idx < room.slabs.size():
-				var s: Rect2i = room.slabs[s_idx]
-				if s.position.y != FLOOR_Y:
+			# Dropping DOWN into crypt through a real unobstructed opening above target
+			for g: Vector2i in gaps:
+				var gap_to_open: int = maxi(origin.position.x - g.y, g.x - origin.end.x)
+				if gap_to_open > 36:
 					continue
-				# 1. Climbable iron chain passing through the broken slab opening
-				for ch: Vector3i in room.chains:
-					if ch.x >= s.position.x + 6 and ch.x <= s.end.x - 6:
-						if ch.x >= origin.position.x - 16 and ch.x <= origin.end.x + 16 and origin.position.y >= ch.y and origin.position.y <= ch.z + 20:
-							if ch.x >= target.position.x - 40 and ch.x <= target.end.x + 40 and target.position.y >= ch.y - 28 and target.position.y <= ch.z + 12:
-								return true
-				# 2. Direct 60Hz jump up through the 64px shaft from a step/floor directly beneath it (including 16px floor lip clearance)
-				if mini(origin.end.x, s.end.x) - maxi(origin.position.x, s.position.x) >= 24:
-					var exit_gap: int = maxi(s.position.x - target.end.x, target.position.x - s.end.x)
-					if jump_reach(rise_out + 16) >= maxi(0, exit_gap + 16):
+				if g.x < target.position.x - 16 or g.y > target.end.x + 16:
+					continue
+				# Check no solid wall blocks stepping/dropping from origin into the opening
+				var band_top: int = mini(origin.position.y, FLOOR_Y) - PLAYER_HEIGHT + 1
+				if origin.end.x <= g.x and _rect_blocked(world_solids, Rect2i(origin.end.x, band_top, g.x - origin.end.x, FLOOR_Y - band_top)):
+					continue
+				if origin.position.x >= g.y and _rect_blocked(world_solids, Rect2i(g.y, band_top, origin.position.x - g.y, FLOOR_Y - band_top)):
+					continue
+				var drop_lo: int = maxi(g.x, target.position.x)
+				var drop_hi: int = mini(g.y, target.end.x)
+				if drop_hi - drop_lo < PLAYER_WIDTH:
+					continue
+				# Check clear vertical drop shaft below floor lip into crypt
+				var shaft_spans: Array[Vector2i] = [Vector2i(drop_lo, drop_hi)]
+				for block: Rect2i in world_solids:
+					if block.end.y > FLOOR_Y + 16 and block.position.y < target.position.y:
+						shaft_spans = _subtract_interval(shaft_spans, block.position.x, block.end.x)
+				for sp: Vector2i in shaft_spans:
+					if sp.y - sp.x >= PLAYER_WIDTH:
 						return true
+			return false
+		# Climbing / jumping UP out of sunken crypt through an unobstructed opening!
+		var rise_out: int = origin.position.y - target.position.y
+		for g: Vector2i in gaps:
+			# 1. Climbable iron chain passing cleanly inside the unobstructed opening
+			for ch: Vector3i in room.chains:
+				if ch.x < g.x + CHAIN_MARGIN or ch.x > g.y - CHAIN_MARGIN:
+					continue
+				if ch.x < origin.position.x - 16 or ch.x > origin.end.x + 16 or origin.position.y < ch.y or origin.position.y > ch.z + 20:
+					continue
+				if ch.x < target.position.x - 40 or ch.x > target.end.x + 40 or target.position.y < ch.y - 28 or target.position.y > ch.z + 12 or ch.y > target.position.y - 16:
+					continue
+				var climb_top: int = mini(ch.y, target.position.y - PLAYER_HEIGHT)
+				var climb_bot: int = mini(origin.position.y, ch.z)
+				if _rect_blocked(world_solids, Rect2i(ch.x - PLAYER_WIDTH / 2, climb_top, PLAYER_WIDTH, maxi(0, climb_bot - climb_top))):
+					continue
+				var vault_top: int = target.position.y - PLAYER_HEIGHT + 1
+				if target.position.x > ch.x and _rect_blocked(world_solids, Rect2i(ch.x, vault_top, target.position.x - ch.x, target.position.y - vault_top)):
+					continue
+				if target.end.x < ch.x and _rect_blocked(world_solids, Rect2i(target.end.x, vault_top, ch.x - target.end.x, target.position.y - vault_top)):
+					continue
+				return true
+			# 2. Direct 60Hz jump up through the unobstructed shaft from a floor/perch beneath it
+			var up_lo: int = maxi(origin.position.x, g.x)
+			var up_hi: int = mini(origin.end.x, g.y)
+			if up_hi - up_lo < MIN_OPENING_WIDTH:
+				continue
+			var exit_gap: int = maxi(g.x - target.end.x, target.position.x - g.y)
+			if jump_reach(rise_out + 16) < maxi(0, exit_gap + 16):
+				continue
+			# Verify vertical shaft from origin up to target headroom has >= PLAYER_WIDTH contiguous clearance
+			var up_spans: Array[Vector2i] = [Vector2i(up_lo, up_hi)]
+			var asc_top: int = target.position.y - PLAYER_HEIGHT + 1
+			for block: Rect2i in world_solids:
+				if block.end.y > asc_top and block.position.y < origin.position.y:
+					up_spans = _subtract_interval(up_spans, block.position.x, block.end.x)
+			var clear_ascent: bool = false
+			for sp: Vector2i in up_spans:
+				if sp.y - sp.x >= MIN_OPENING_WIDTH:
+					clear_ascent = true
+					break
+			if not clear_ascent:
+				continue
+			# Verify no solid wall sits between the shaft edge and the target landing surface
+			var exit_top: int = target.position.y - PLAYER_HEIGHT + 1
+			if target.position.x > g.y and _rect_blocked(world_solids, Rect2i(g.y, exit_top, target.position.x - g.y, FLOOR_Y - exit_top)):
+				continue
+			if target.end.x < g.x and _rect_blocked(world_solids, Rect2i(target.end.x, exit_top, g.x - target.end.x, FLOOR_Y - exit_top)):
+				continue
+			return true
 		return false
 	# Same zone (both above/on FLOOR_Y, or both inside sunken crypt)
 	var gap: int = maxi(origin.position.x - target.end.x, target.position.x - origin.end.x)
 	if jump_reach(origin.position.y - target.position.y) >= maxi(0, gap + 20):
-		return true
-	# Also allow climbable chain transitions inside the same zone
+		if _same_zone_clear(origin, target, room, world_solids, orig_sub, gap):
+			return true
+	# Also allow climbable chain transitions inside the same zone when unobstructed
 	for ch: Vector3i in room.chains:
 		if ch.x >= origin.position.x - 16 and ch.x <= origin.end.x + 16 and origin.position.y >= ch.y - 8 and origin.position.y <= ch.z + 20:
 			if ch.x >= target.position.x - 24 and ch.x <= target.end.x + 24 and target.position.y >= ch.y - 24 and target.position.y <= ch.z + 16:
-				return true
+				if _same_zone_clear(origin, target, room, world_solids, orig_sub, 0):
+					return true
 	return false
 
 
-static func _bfs_surfaces(start: int, surfaces: Array[Rect2i], room: Room, broken_slabs: Array[int]) -> Array[int]:
+static func _bfs_surfaces(start: int, surfaces: Array[Rect2i], room: Room, broken_slabs: Array[int], solids: Array[Rect2i] = []) -> Array[int]:
 	var seen: Array[int] = [start]
 	var cursor: int = 0
 	while cursor < seen.size():
@@ -1050,7 +1353,7 @@ static func _bfs_surfaces(start: int, surfaces: Array[Rect2i], room: Room, broke
 		for i: int in surfaces.size():
 			if i in seen:
 				continue
-			if _edge_valid(origin, surfaces[i], room, broken_slabs):
+			if _edge_valid(origin, surfaces[i], room, broken_slabs, solids):
 				seen.append(i)
 	return seen
 
@@ -1123,11 +1426,22 @@ static func _compute_jumps_diag(room: Room, broken_slabs: Array[int]) -> String:
 			for index: int in room.waves.size():
 				if room.waves[index] < 1 or (index > 0 and room.waves[index] <= room.waves[index-1]):
 					return "broken=%s bad_wave_order" % str(broken_slabs)
+	var solids: Array[Rect2i] = _solid_world_rects(room, broken_slabs)
+	for s_idx: int in broken_slabs:
+		if s_idx < 0 or s_idx >= room.slabs.size():
+			return "broken=%s invalid_slab_index=%d" % [str(broken_slabs), s_idx]
+		var slab: Rect2i = room.slabs[s_idx]
+		if slab.position.y == FLOOR_Y and _open_slab_gaps(room, broken_slabs, s_idx, solids).is_empty():
+			return "broken=%s blocked_slab_opening=%s" % [str(broken_slabs), str(slab)]
+	for c: Rect2i in room.crypts:
+		var leaks: Array[Vector2i] = _unsealed_crypt_gaps(room, broken_slabs, c, solids)
+		if not leaks.is_empty():
+			return "broken=%s unsealed_crypt_gap=%s" % [str(broken_slabs), str(leaks[0])]
 	for i: int in surfaces.size():
 		var target: Rect2i = surfaces[i]
-		if target.size.x < 24 or target.position.x < 16 or target.end.x > room.walk_end():
+		if target.size.x < PLAYER_WIDTH + 2 or target.position.x < 16 or target.end.x > room.walk_end():
 			return "broken=%s bad_surface=%s" % [str(broken_slabs), str(target)]
-	var seen: Array[int] = _bfs_surfaces(0, surfaces, room, broken_slabs)
+	var seen: Array[int] = _bfs_surfaces(0, surfaces, room, broken_slabs, solids)
 	# Verify all non-crypt surfaces are reachable in every state, AND crypt surfaces
 	# are sealed when slabs are intact vs reachable + returnable when broken!
 	for i: int in surfaces.size():
@@ -1137,12 +1451,12 @@ static func _compute_jumps_diag(room: Room, broken_slabs: Array[int]) -> String:
 			if i not in seen:
 				return "broken=%s start=%s unreachable_surface=%s" % [str(broken_slabs), str(surfaces[0]), str(s)]
 		else:
-			var crypt_open: bool = _crypt_is_open(room, broken_slabs, s)
+			var crypt_open: bool = _crypt_is_open(room, broken_slabs, s, solids)
 			if crypt_open:
 				if i not in seen:
 					return "broken=%s start=%s unreachable_crypt=%s" % [str(broken_slabs), str(surfaces[0]), str(s)]
 				# Returnability check: must be able to return from this crypt surface back to main entry surface 0!
-				var back: Array[int] = _bfs_surfaces(i, surfaces, room, broken_slabs)
+				var back: Array[int] = _bfs_surfaces(i, surfaces, room, broken_slabs, solids)
 				if 0 not in back:
 					return "broken=%s start=%s no_return_to=%s" % [str(broken_slabs), str(s), str(surfaces[0])]
 			else:
@@ -1165,7 +1479,7 @@ static func _compute_jumps_diag(room: Room, broken_slabs: Array[int]) -> String:
 		var in_crypt: bool = prop.at.y > FLOOR_Y
 		if not in_crypt and pi not in seen:
 			return "broken=%s start=%s unreachable_site=%s(%s)" % [str(broken_slabs), str(surfaces[0]), String(prop.kind), str(prop.at)]
-		if in_crypt and _surface_has_open_slab(room, broken_slabs, prop.at.x - 160, prop.at.x + 160) and pi not in seen:
+		if in_crypt and _crypt_is_open(room, broken_slabs, Rect2i(prop.at.x, prop.at.y, 1, 1), solids) and pi not in seen:
 			return "broken=%s start=%s unreachable_crypt_site=%s(%s)" % [str(broken_slabs), str(surfaces[0]), String(prop.kind), str(prop.at)]
 	return ""
 
@@ -1200,11 +1514,11 @@ static func valid_room_states(room: Room) -> bool:
 func valid() -> bool:
 	last_error = ""
 	if not valid_graph():
-		last_error = "invalid room graph"
+		last_error = "seed=%d invalid_room_graph" % last_seed
 		return false
 	for room: Room in rooms.values():
 		var err: String = valid_room_states_diag(room)
 		if not err.is_empty():
-			last_error = err
+			last_error = "seed=%d %s" % [last_seed, err]
 			return false
 	return true

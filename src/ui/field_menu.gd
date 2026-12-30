@@ -147,25 +147,178 @@ func dismiss() -> void:
 	report = null
 
 
+func _panel_width(safe: Rect2) -> float:
+	var width: float = 1104.0 if run_map != null else (1040.0 if cards else (966.0 if report != null else 634.0))
+	return minf(width, safe.size.x - 58.0)
+
+
+static func _wrapped_lines(text: String, max_width: float, font_size: int = 18) -> PackedStringArray:
+	var out := PackedStringArray()
+	if text.is_empty():
+		return out
+	var font: Font = Type.font()
+	for para: String in text.split("\n"):
+		if para.is_empty() or font.get_string_size(para, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+			out.append(para)
+			continue
+		var current: String = ""
+		for idx: int in para.length():
+			var ch: String = para[idx]
+			var candidate: String = current + ch
+			if not current.is_empty() and font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > max_width:
+				out.append(current.strip_edges(false, true))
+				current = ch.strip_edges(true, false)
+			else:
+				current = candidate
+		if not current.is_empty():
+			out.append(current)
+	return out
+
+
+func description_lines() -> PackedStringArray:
+	if description.is_empty():
+		return PackedStringArray()
+	var safe: Rect2 = Type.safe_rect(get_viewport())
+	var inner_width: float = maxf(160.0, _panel_width(safe) - 72.0)
+	return _wrapped_lines(description, inner_width, 18)
+
+
+func _side_pad(panel_width: float) -> float:
+	return 56.0 if panel_width >= 560.0 else 28.0
+
+
+static func _split_detail(detail: String) -> PackedStringArray:
+	var sep: int = detail.rfind("   ")
+	if sep > 0:
+		var left: String = detail.substr(0, sep).strip_edges()
+		var right: String = detail.substr(sep + 3).strip_edges()
+		if not left.is_empty() and not right.is_empty():
+			return PackedStringArray([left, right])
+	return PackedStringArray([detail, ""])
+
+
+func _row_metrics(index: int, box_width: float) -> Dictionary:
+	var option: Option = options[index]
+	var display: Font = Type.display_font()
+	var body: Font = Type.font()
+	var label_px: int = 22
+	var label_w: float = display.get_string_size(option.label, HORIZONTAL_ALIGNMENT_LEFT, -1, label_px).x
+	var right_pad: float = 20.0
+	var single_avail: float = box_width - (75.0 + label_w + 16.0) - right_pad
+	var min_single_w: float = body.get_string_size(option.detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x if not option.detail.is_empty() else 0.0
+	if option.detail.is_empty() or (single_avail >= 48.0 and min_single_w <= single_avail):
+		var ideal_w: float = body.get_string_size(option.detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var detail_px: int = clampi(floori(16.0 * single_avail / maxf(ideal_w, 1.0)), 13, 16)
+		var detail_w: float = body.get_string_size(option.detail, HORIZONTAL_ALIGNMENT_LEFT, -1, detail_px).x
+		while detail_px > 12 and detail_w > single_avail:
+			detail_px -= 1
+			detail_w = body.get_string_size(option.detail, HORIZONTAL_ALIGNMENT_LEFT, -1, detail_px).x
+		return {
+			"stacked": false,
+			"height": 50.0,
+			"pitch": 58.0,
+			"label_px": label_px,
+			"label_w": label_w,
+			"detail_text": option.detail,
+			"detail_px": detail_px,
+			"detail_w": detail_w,
+			"price_text": "",
+			"price_px": 0,
+			"price_w": 0.0,
+			"right_pad": right_pad,
+		}
+	# Two-line stacked layout for narrow viewports: Line 1 = Label + Price, Line 2 = Synergy/Detail
+	var parts: PackedStringArray = _split_detail(option.detail)
+	var detail_text: String = parts[0]
+	var price_text: String = parts[1]
+	var text_left: float = 58.0
+	var stack_right: float = 18.0
+	var line_budget: float = maxf(80.0, box_width - text_left - stack_right)
+	var price_px: int = 15
+	var price_w: float = body.get_string_size(price_text, HORIZONTAL_ALIGNMENT_LEFT, -1, price_px).x if not price_text.is_empty() else 0.0
+	var stack_label_px: int = 20
+	var stack_label_w: float = display.get_string_size(option.label, HORIZONTAL_ALIGNMENT_LEFT, -1, stack_label_px).x
+	var line1_budget: float = line_budget - (price_w + 12.0 if not price_text.is_empty() else 0.0)
+	while stack_label_px > 14 and stack_label_w > line1_budget:
+		stack_label_px -= 1
+		stack_label_w = display.get_string_size(option.label, HORIZONTAL_ALIGNMENT_LEFT, -1, stack_label_px).x
+	var detail_ideal: float = body.get_string_size(detail_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var stack_detail_px: int = clampi(floori(15.0 * line_budget / maxf(detail_ideal, 1.0)), 11, 15)
+	var stack_detail_w: float = body.get_string_size(detail_text, HORIZONTAL_ALIGNMENT_LEFT, -1, stack_detail_px).x
+	while stack_detail_px > 10 and stack_detail_w > line_budget:
+		stack_detail_px -= 1
+		stack_detail_w = body.get_string_size(detail_text, HORIZONTAL_ALIGNMENT_LEFT, -1, stack_detail_px).x
+	return {
+		"stacked": true,
+		"height": 66.0,
+		"pitch": 74.0,
+		"label_px": stack_label_px,
+		"label_w": stack_label_w,
+		"detail_text": detail_text,
+		"detail_px": stack_detail_px,
+		"detail_w": stack_detail_w,
+		"price_text": price_text,
+		"price_px": price_px,
+		"price_w": price_w,
+		"text_left": text_left,
+		"right_pad": stack_right,
+	}
+
+
+func _list_total_height(panel_width: float) -> float:
+	var box_width: float = maxf(120.0, panel_width - _side_pad(panel_width) * 2.0)
+	var total: float = 0.0
+	for i: int in options.size():
+		total += float(_row_metrics(i, box_width).pitch)
+	return total
+
+
 func _panel() -> Rect2:
 	var safe: Rect2 = Type.safe_rect(get_viewport())
-	var width: float = 1104 if run_map != null else (1040 if cards else 634)
-	var height: float = 576 if run_map != null else (493 if cards else 240 + options.size() * 58)
-	if not cards and description.count("\n") > 1:
-		height += 25 * (description.count("\n") - 1)
+	var width: float = _panel_width(safe)
+	var lines: int = description_lines().size()
+	var height: float = 576.0 if run_map != null else (493.0 + 25.0 * float(maxi(0, lines - 2)) if cards else 240.0 + _list_total_height(width) + 25.0 * float(maxi(0, lines - 1)))
 	if report != null:
-		width = 966
-		height = 624
-	var extent := Vector2(minf(width, safe.size.x-58), minf(height, safe.size.y-38))
+		height = 624.0
+	var extent := Vector2(width, minf(height, safe.size.y - 38.0))
 	return Rect2((safe.get_center() - extent * 0.5).round(), extent)
 
 
 func _item_rect(i: int) -> Rect2:
 	var panel := _panel()
 	if cards:
-		var w: float = (panel.size.x - 80) / options.size()
-		return Rect2(panel.position + Vector2(46 + i * w, 191), Vector2(w-12,panel.size.y-245))
-	return Rect2(panel.position.x + 56, panel.end.y - 50 - 58*(options.size()-i), panel.size.x - 112, 50)
+		var w: float = (panel.size.x - 80.0) / options.size()
+		var top_y: float = 191.0 + 25.0 * float(maxi(0, description_lines().size() - 2))
+		return Rect2(panel.position + Vector2(46.0 + i * w, top_y), Vector2(w - 12.0, maxf(120.0, panel.size.y - top_y - 54.0)))
+	var pad: float = _side_pad(panel.size.x)
+	var box_w: float = panel.size.x - pad * 2.0
+	var remaining: float = 0.0
+	for j: int in range(i, options.size()):
+		remaining += float(_row_metrics(j, box_w).pitch)
+	var m: Dictionary = _row_metrics(i, box_w)
+	return Rect2(panel.position.x + pad, panel.end.y - 50.0 - remaining, box_w, float(m.height))
+
+
+func option_text_bounds(index: int) -> Dictionary:
+	var box: Rect2 = _item_rect(index)
+	if cards:
+		return {"box": box, "stacked": false}
+	var m: Dictionary = _row_metrics(index, box.size.x)
+	var center: Vector2 = box.get_center()
+	if not bool(m.stacked):
+		var lx: float = box.position.x + 75.0
+		var lrect := Rect2(lx, center.y - float(m.label_px) * 0.5, float(m.label_w), float(m.label_px))
+		var dx: float = box.end.x - float(m.right_pad) - float(m.detail_w)
+		var drect := Rect2(dx, center.y - float(m.detail_px) * 0.5, float(m.detail_w), float(m.detail_px))
+		return {"box": box, "stacked": false, "label_rect": lrect, "detail_rect": drect, "price_rect": Rect2()}
+	var tx: float = box.position.x + float(m.text_left)
+	var lrect := Rect2(tx, box.position.y + 8.0, float(m.label_w), float(m.label_px))
+	var prect := Rect2()
+	if not String(m.price_text).is_empty():
+		var px_x: float = box.end.x - float(m.right_pad) - float(m.price_w)
+		prect = Rect2(px_x, box.position.y + 11.0, float(m.price_w), float(m.price_px))
+	var drect := Rect2(tx, box.position.y + 39.0, float(m.detail_w), float(m.detail_px))
+	return {"box": box, "stacked": true, "label_rect": lrect, "detail_rect": drect, "price_rect": prect}
 
 
 func _back_rect() -> Rect2:
@@ -282,9 +435,9 @@ func _draw() -> void:
 	if report:
 		_score(plate)
 	else:
-		var lines: PackedStringArray = description.split("\n")
+		var lines: PackedStringArray = description_lines()
 		for i: int in lines.size():
-			_center(lines[i],mid+Vector2(0,137+i*25),18,SMOKE)
+			_center(lines[i], mid + Vector2(0, 137 + i * 25), 18, SMOKE)
 	for i: int in options.size():
 		_option(i)
 	var hint: String = "方向键选择     1 – %d  或  F 确认" % options.size()
@@ -327,17 +480,35 @@ func _option(index: int) -> void:
 		if selected:
 			_gem(Vector2(center.x,box.end.y),6,tint)
 		return
-	var pos: Vector2 = Vector2(box.position.x+37,center.y)
-	if option.icon != null:
-		draw_texture_rect(option.icon,Rect2(pos-Vector2(18,18),Vector2(36,36)), false)
-	else:
-		_center("0%d" % (index+1),pos+Vector2(0,5),14,tint)
-	draw_string(Type.display_font(),pos+Vector2(38,8),option.label,HORIZONTAL_ALIGNMENT_LEFT,-1,22,PAPER if option.enabled else tint)
+	var m: Dictionary = _row_metrics(index, box.size.x)
 	var font := Type.font()
-	var length := font.get_string_size(option.detail,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x
-	draw_string(font,Vector2(box.end.x-26-length,center.y+6),option.detail,HORIZONTAL_ALIGNMENT_LEFT,-1,16,tint)
+	if bool(m.stacked):
+		var icon_pos := Vector2(box.position.x + 28.0, center.y)
+		if option.icon != null:
+			draw_texture_rect(option.icon, Rect2(icon_pos - Vector2(16.0, 16.0), Vector2(32.0, 32.0)), false)
+		else:
+			_center("0%d" % (index + 1), icon_pos + Vector2(0, 5), 14, tint)
+		var tx: float = box.position.x + float(m.text_left)
+		draw_string(Type.display_font(), Vector2(tx, box.position.y + 27.0), option.label, HORIZONTAL_ALIGNMENT_LEFT, -1, int(m.label_px), PAPER if option.enabled else tint)
+		var price_text: String = String(m.price_text)
+		if not price_text.is_empty():
+			draw_string(font, Vector2(box.end.x - float(m.right_pad) - float(m.price_w), box.position.y + 25.0), price_text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(m.price_px), tint)
+		var detail_text: String = String(m.detail_text)
+		if not detail_text.is_empty():
+			draw_string(font, Vector2(tx, box.position.y + 53.0), detail_text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(m.detail_px), tint)
+		if selected:
+			_gem(Vector2(box.position.x, center.y), 6, tint)
+		return
+	var pos: Vector2 = Vector2(box.position.x + 37.0, center.y)
+	if option.icon != null:
+		draw_texture_rect(option.icon, Rect2(pos - Vector2(18, 18), Vector2(36, 36)), false)
+	else:
+		_center("0%d" % (index + 1), pos + Vector2(0, 5), 14, tint)
+	draw_string(Type.display_font(), pos + Vector2(38, 8), option.label, HORIZONTAL_ALIGNMENT_LEFT, -1, int(m.label_px), PAPER if option.enabled else tint)
+	if not String(m.detail_text).is_empty():
+		draw_string(font, Vector2(box.end.x - float(m.right_pad) - float(m.detail_w), center.y + 6.0), String(m.detail_text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(m.detail_px), tint)
 	if selected:
-		_gem(Vector2(box.position.x,center.y),6,tint)
+		_gem(Vector2(box.position.x, center.y), 6, tint)
 
 
 func _center(value: String, at: Vector2, pixels: int, color: Color, writing: bool = false) -> void:

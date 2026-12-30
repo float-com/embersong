@@ -3,6 +3,7 @@ extends RefCounted
 ## indices in the immutable spawn order, including already defeated foes.
 
 const Weapons = preload("res://src/core/weapon_catalog.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 const C = preload("res://src/core/combat_constants.gd")
 const Frame = preload("res://src/core/frame_data.gd")
 const TIMERS: Array[String] = ["clock", "dash_left", "parry_left", "hurt_left",
@@ -69,20 +70,40 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 		return false
 	match shot.get("kind"):
 		"wisp", "arrow":
-			if not shot.get("passed",false) is bool:
+			if shot.has("syn_wisp") or not shot.get("passed",false) is bool or not shot.get("reflected") is bool:
 				return false
-			return _whole(shot.get("owner"),0,count-1) and _range(shot.get("life"),0,5.0) and shot.get("reflected") is bool
+			if not _whole(shot.get("owner"),0,count-1) or not _range(shot.get("life"),0,5.0):
+				return false
+			if shot.has("syns"):
+				if not shot.reflected or not _valid_parry_syns(shot.get("syns")):
+					return false
+			return true
 		"bomb", "lamp", "trinity":
+			if shot.has("syns"):
+				return false
+			if shot.has("syn_wisp") and (shot.kind != "trinity" or not shot.get("syn_wisp") is bool):
+				return false
 			if not _whole(shot.get("target"),-1,count-1) or not _range(shot.get("age"),0,3.5):
 				return false
 			return _whole(shot.get("bounces"),0,1) and (shot.kind == "trinity" or (shot.kind == "bomb") == (shot.target < 0))
 		"fan":
+			if shot.has("syns") or shot.has("syn_wisp"):
+				return false
 			if not _whole(shot.get("rank",0),0,2) or not shot.get("affix","") is String or not Weapons.valid_roll(Weapons.FAN,int(shot.get("rank",0)),shot.get("affix","")):
 				return false
 			return (_range(shot.get("duration"),0.01,1.0) and _range(shot.get("age"),0,shot.duration)
 				and _whole(shot.get("stage"),1,3) and shot.get("returning") is bool and shot.get("forced") is bool
 				and shot.get("side") in [-1.0,1.0] and _targets(shot.get("hits"),count))
 	return false
+
+
+static func _valid_parry_syns(items: Variant) -> bool:
+	if not items is Array or items.size() > 2:
+		return false
+	for item: Variant in items:
+		if not item is String:
+			return false
+	return Synergy.valid_item_synergies(Weapons.OFF_ID, items, 2)
 
 
 static func _targets(ids: Variant, count: int) -> bool:

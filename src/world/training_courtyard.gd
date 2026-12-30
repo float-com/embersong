@@ -54,7 +54,7 @@ func _ready() -> void:
 	camera.make_current()
 	_meta = SaveManager.load_meta(save_slot)
 	player.set_outfit(StringName(_meta.get("equipped_outfit", String(Outfits.DEFAULT_ID))))
-	_checkpoint = SaveManager.load_run(save_slot)
+	_checkpoint = SaveManager.playable_run(save_slot)
 	_restore_checkpoint()
 	_update_camera(0.0, true)
 	camera.force_update_scroll()
@@ -123,7 +123,9 @@ func cycle_outfit() -> void:
 	CombatEffect.new().play(self, player.combat_center(), &"change", player.facing, Outfits.get_outfit(next_outfit).particle_color)
 	_meta["equipped_outfit"] = String(next_outfit)
 	var result: Error = SaveManager.save_meta(save_slot, _meta)
-	if result != OK:
+	if result == ERR_FILE_UNRECOGNIZED:
+		hud.notice("本槽位存档受保护，本次仅临时试穿")
+	elif result != OK:
 		hud.notice("装束存档写入失败")
 	SfxSynth.play(&"outfit")
 
@@ -135,8 +137,11 @@ func save_checkpoint() -> Error:
 		hud.notice("本槽位已有受保护存档，未写入练功断点")
 		return ERR_FILE_UNRECOGNIZED
 	if not _checkpoint.is_empty() and _checkpoint.get("room_id", "") != ROOM:
-		hud.notice("保留其他房间的断点")
-		return ERR_ALREADY_IN_USE
+		if SaveManager.playable_run(save_slot).is_empty():
+			_checkpoint.clear()
+		else:
+			hud.notice("保留其他房间的断点")
+			return ERR_ALREADY_IN_USE
 	var run: Dictionary = SaveManager.default_run() if _checkpoint.is_empty() else _checkpoint.duplicate(true)
 	run["room_id"] = ROOM
 	run["explored_rooms"] = [ROOM]
@@ -158,6 +163,9 @@ func save_checkpoint() -> Error:
 
 func _clear_training_run() -> void:
 	if _checkpoint.get("room_id", "") == ROOM:
+		if SaveManager.is_slot_protected(save_slot):
+			hud.notice("本槽位存档受保护，未清除原文件")
+			return
 		if SaveManager.clear_run(save_slot) == OK:
 			_checkpoint.clear()
 		else:
@@ -182,19 +190,24 @@ func _restore_checkpoint() -> void:
 
 
 func _record_parry() -> void:
+	if SaveManager.is_slot_protected(save_slot):
+		return
 	var counts: Dictionary = _meta["lifetime_stats"]
 	counts["perfect_parries"] = int(counts.get("perfect_parries", 0)) + 1
 	var achievements: Dictionary = _meta["achievements"]
 	var first: bool = not achievements.has("first_parry")
 	if first:
 		achievements["first_parry"] = {"timestamp": Time.get_unix_time_from_system(), "progress": 1}
-	if SaveManager.save_meta(save_slot, _meta) != OK:
+	var result: Error = SaveManager.save_meta(save_slot, _meta)
+	if result != OK:
 		hud.notice("弹反记录写入失败")
 	elif first:
 		GameEvents.achievement_unlocked.emit(&"first_parry")
 
 
 func _record_kill(_id: StringName) -> void:
+	if SaveManager.is_slot_protected(save_slot):
+		return
 	var counts: Dictionary = _meta["lifetime_stats"]
 	counts["kills"] = int(counts.get("kills", 0)) + 1
 	if SaveManager.save_meta(save_slot, _meta) != OK:

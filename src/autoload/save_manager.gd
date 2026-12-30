@@ -85,7 +85,11 @@ func save_run(slot: int, data: Dictionary) -> Error:
 
 
 func has_run(slot: int) -> bool:
-	return not load_run(slot).is_empty()
+	return not _peek(slot, RUN).is_empty()
+
+
+func is_slot_protected(slot: int) -> bool:
+	return has_newer_save(slot) or has_unreadable_save(slot)
 
 
 func _has_future_layer(slot: int, layer: StringName) -> bool:
@@ -119,6 +123,15 @@ func has_unreadable_save(slot: int) -> bool:
 	return has_unreadable_layer(slot, RUN) or has_unreadable_layer(slot, META)
 
 
+func _is_settled_data(run_data: Dictionary, meta_data: Dictionary) -> bool:
+	return (
+		not run_data.is_empty()
+		and run_data.get("mode") == Expedition.MODE
+		and not String(run_data.get("run_id", "")).is_empty()
+		and run_data.get("run_id") == meta_data.get("settled_run")
+	)
+
+
 func slot_state(slot: int) -> StringName:
 	if not _valid_slot(slot):
 		return &"empty"
@@ -126,9 +139,13 @@ func slot_state(slot: int) -> StringName:
 		return &"future"
 	if has_unreadable_save(slot):
 		return &"corrupted"
-	if not playable_run(slot).is_empty():
-		return &"playable"
-	return &"empty"
+	var run_data: Dictionary = _peek(slot, RUN)
+	if run_data.is_empty():
+		return &"empty"
+	var meta_data: Dictionary = _peek(slot, META)
+	if _is_settled_data(run_data, meta_data):
+		return &"empty"
+	return &"playable"
 
 
 func clear_unreadable_slot(slot: int) -> Error:
@@ -151,7 +168,9 @@ func clear_unreadable_slot(slot: int) -> Error:
 func settle(slot: int, run: Expedition, cleared: bool) -> Error:
 	# Write the award and its receipt together, *then* remove the checkpoint.
 	# If deletion is interrupted, retrying never pays out the run twice.
-	if has_newer_save(slot):
+	if not _valid_slot(slot) or run == null:
+		return ERR_INVALID_PARAMETER
+	if has_newer_save(slot) or has_unreadable_save(slot):
 		return ERR_FILE_UNRECOGNIZED
 	var checkpoint: Dictionary = load_run(slot)
 	var meta: Dictionary = load_meta(slot)
@@ -179,10 +198,10 @@ func settle(slot: int, run: Expedition, cleared: bool) -> Error:
 
 func playable_run(slot: int) -> Dictionary:
 	var data: Dictionary = load_run(slot)
-	if data.get("mode") == Expedition.MODE and data.get("run_id") == load_meta(slot).get("settled_run"):
+	if _is_settled_data(data, load_meta(slot)):
 		# A previous terminal write succeeded but shutdown preceded deletion.
-		# Never remove or rotate any files on a future-protected slot.
-		if not has_newer_save(slot):
+		# Never remove or rotate any files on a protected slot.
+		if not is_slot_protected(slot):
 			clear_run(slot)
 		return {}
 	return data
@@ -191,7 +210,7 @@ func playable_run(slot: int) -> Dictionary:
 func clear_run(slot: int) -> Error:
 	if not _valid_slot(slot):
 		return ERR_INVALID_PARAMETER
-	if has_newer_save(slot):
+	if has_newer_save(slot) or has_unreadable_save(slot):
 		return ERR_FILE_UNRECOGNIZED
 	var path: String = _layer_path(slot, RUN)
 	# Removing the backup first avoids exposing a deleted checkpoint on a later load.
@@ -211,6 +230,19 @@ func _valid_slot(slot: int) -> bool:
 	return slot >= FIRST_SLOT and slot <= LAST_SLOT
 
 
+func _peek(slot: int, layer: StringName) -> Dictionary:
+	if not _valid_slot(slot):
+		return {}
+	var path: String = _layer_path(slot, layer)
+	var current: Dictionary = _read_json(path)
+	if _valid_schema(current, layer):
+		return current
+	var backup: Dictionary = _read_json(path + ".bak")
+	if _valid_schema(backup, layer):
+		return backup
+	return {}
+
+
 func _load(slot: int, layer: StringName) -> Dictionary:
 	if not _valid_slot(slot):
 		return {}
@@ -221,17 +253,20 @@ func _load(slot: int, layer: StringName) -> Dictionary:
 	var backup: Dictionary = _read_json(path + ".bak")
 	if not _valid_schema(backup, layer):
 		return {}
-	# A newer game can still use its original checkpoint after a downgrade.
-	if not _has_future_layer(slot, layer):
-		_atomic_write(path, JSON.stringify(backup, "\t", true, true))
-	_emit(&"save_recovered", slot, layer)
+	# A future version or unreadable layer locks the entire slot read-only.
+	# Still return a valid backup for display/inspection without mutating disk
+	# or emitting a misleading recovery signal.
+	if has_newer_save(slot) or has_unreadable_save(slot):
+		return backup
+	if _atomic_write(path, JSON.stringify(backup, "\t", true, true)) == OK:
+		_emit(&"save_recovered", slot, layer)
 	return backup
 
 
 func _save(slot: int, layer: StringName, data: Dictionary) -> Error:
 	if not _valid_slot(slot) or not _valid_schema(data, layer):
 		return ERR_INVALID_PARAMETER
-	if _has_future_layer(slot, layer) or (layer == RUN and has_newer_save(slot)):
+	if has_newer_save(slot) or has_unreadable_save(slot):
 		return ERR_FILE_UNRECOGNIZED
 	var result: Error = DirAccess.make_dir_recursive_absolute(_save_directory)
 	if result != OK:
@@ -287,7 +322,7 @@ func _future_schema(data: Dictionary) -> bool:
 	# Layouts are versioned independently of the save envelope. Never repair
 	# a newer map in place with a playable backup from an older game.
 	var layout: Variant = data.get("layout_version")
-	if data.get("mode") == Expedition.MODE and _nonnegative_number(layout) and float(layout) > Expedition.Generator.CURRENT:
+	if _nonnegative_number(layout) and float(layout) > Expedition.Generator.CURRENT:
 		return true
 	return _nonnegative_number(version) and float(version) > float(SCHEMA_VERSION)
 

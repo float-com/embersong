@@ -445,6 +445,9 @@ static func _valid_extras(data: Dictionary, expected: Generator) -> bool:
 	if not extra.get("coupon") is bool or not extra.get("paper") is bool or not _number(extra.get("armor")) or extra.armor < 0 or extra.armor > C.CHARM_ARMOR:
 		return false
 	var strict_synergy: bool = expected.layout >= Generator.CURRENT
+	if strict_synergy:
+		if not extra.has("scrolls") or not extra.has("reforge_count") or not extra.has("weapon_synergies") or not extra.has("gadget_synergies"):
+			return false
 	if extra.has("scrolls"):
 		if not extra.scrolls is Array or extra.scrolls.size() != Synergy.SCHOOL_COUNT:
 			return false

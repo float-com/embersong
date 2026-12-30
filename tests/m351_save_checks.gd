@@ -246,9 +246,8 @@ func _future_version_all_four_files() -> void:
 		# Direct SaveManager write/clear/settle/playable_run cannot bypass protection
 		_check(SaveManager.save_run(1, dummy_run.serialize()) == ERR_FILE_UNRECOGNIZED,
 			"save_run refuses future " + fname)
-		if entry.layer == &"meta":
-			_check(SaveManager.save_meta(1, SaveManager.default_meta()) == ERR_FILE_UNRECOGNIZED,
-				"save_meta refuses future " + fname)
+		_check(SaveManager.save_meta(1, SaveManager.default_meta()) == ERR_FILE_UNRECOGNIZED,
+			"save_meta refuses future " + fname)
 		_check(SaveManager.clear_run(1) == ERR_FILE_UNRECOGNIZED, "clear_run refuses future " + fname)
 		_check(SaveManager.clear_unreadable_slot(1) == ERR_FILE_UNRECOGNIZED, "clear_unreadable_slot refuses future " + fname)
 		_check(SaveManager.settle(1, dummy_run, true) == ERR_FILE_UNRECOGNIZED, "settle refuses future " + fname)

@@ -250,9 +250,6 @@ func _m351_still(label: String) -> void:
 	var filename: String = "m351-" + label + ".png"
 	if raw.save_png(output.path_join(filename)) != OK:
 		_ok = false
-	var showcase_dir: String = ProjectSettings.globalize_path("res://docs/showcase/m351")
-	DirAccess.make_dir_recursive_absolute(showcase_dir)
-	if raw.save_png(showcase_dir.path_join(filename)) != OK:
-		_ok = false
+	# Preserve M3.5.1 baseline PNGs in docs/showcase/m351/ untouched for before/after comparison.
 	print("Captured M3.5.1 ", filename, " ", raw.get_size())
 	_count += 1

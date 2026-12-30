@@ -185,15 +185,30 @@ func _check_saves(save_manager: SaveService) -> void:
 	_check(save_manager.load_run(1).get("hp") == 31.0, "Atomic rename replaces current run")
 	_check(_write_raw(meta_path, "{ damaged metadata"), "Metadata corruption fixture")
 	_check(_write_raw(run_path, "{\"schema_version\":999}"), "Run version fixture")
-	_check(save_manager.load_meta(1).get("soul_crystals") == 7, "Corrupt metadata recovered from backup")
-	_check(save_manager.load_run(1).get("hp") == 45.0, "Unsupported run schema recovered from backup")
-	_check(FileAccess.get_file_as_string(run_path).contains("999"), "Restore preserves a newer primary")
+	var meta_before_future: String = FileAccess.get_file_as_string(meta_path)
+	var meta_bak_before_future: String = FileAccess.get_file_as_string(meta_path + ".bak")
+	var run_before_future: String = FileAccess.get_file_as_string(run_path)
+	var run_bak_before_future: String = FileAccess.get_file_as_string(run_path + ".bak")
+	_check(save_manager.load_meta(1).get("soul_crystals") == 7, "Corrupt metadata read-only fallback from backup")
+	_check(save_manager.load_run(1).get("hp") == 45.0, "Unsupported run schema read-only fallback from backup")
+	_check(FileAccess.get_file_as_string(run_path) == run_before_future and FileAccess.get_file_as_string(meta_path) == meta_before_future, "Future slot inspection preserves all primaries without auto-repair")
 	_check(save_manager.save_run(1, first_run) == ERR_FILE_UNRECOGNIZED, "Older build cannot overwrite a newer save")
-	_check(_write_raw(meta_path, "{}"), "Second corruption fixture")
 	first_meta["soul_crystals"] = 42
-	_check(save_manager.save_meta(1, first_meta) == OK, "Write after corruption succeeds")
-	_check(_write_raw(meta_path, "{}"), "Post-write corruption fixture")
-	_check(save_manager.load_meta(1).get("soul_crystals") == 7, "Invalid primary never overwrites good backup")
+	_check(save_manager.save_meta(1, first_meta) == ERR_FILE_UNRECOGNIZED
+		and FileAccess.get_file_as_string(meta_path) == meta_before_future
+		and FileAccess.get_file_as_string(meta_path + ".bak") == meta_bak_before_future
+		and FileAccess.get_file_as_string(run_path) == run_before_future
+		and FileAccess.get_file_as_string(run_path + ".bak") == run_bak_before_future,
+		"Future run rejects cross-layer metadata write and preserves all four files")
+	# Separate non-future slot verifies write-after-corruption and backup preservation.
+	var slot2_meta_path: String = directory.path_join("slot_2_meta.json")
+	slot2_meta["soul_crystals"] = 105
+	_check(save_manager.save_meta(2, slot2_meta) == OK and FileAccess.file_exists(slot2_meta_path + ".bak"), "Non-future slot rotates metadata backup")
+	_check(_write_raw(slot2_meta_path, "{}"), "Non-future corruption fixture")
+	slot2_meta["soul_crystals"] = 142
+	_check(save_manager.save_meta(2, slot2_meta) == OK, "Write after corruption succeeds on non-future slot")
+	_check(_write_raw(slot2_meta_path, "{}"), "Post-write corruption fixture")
+	_check(save_manager.load_meta(2).get("soul_crystals") == 99, "Invalid primary never overwrites good backup")
 	first_meta["schema_version"] = 999
 	_check(save_manager.save_meta(1, first_meta) == ERR_INVALID_PARAMETER, "Future metadata schema rejected on write")
 	_check(save_manager.save_run(4, save_manager.default_run()) == ERR_INVALID_PARAMETER, "Invalid slot rejected")

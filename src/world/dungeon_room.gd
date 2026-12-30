@@ -663,6 +663,8 @@ func _elite_chest() -> void:
 			chest.item = site.item
 			chest.rank = site.rank
 			chest.affix = site.affix
+			chest.synergies = site.synergies.duplicate()
+			break
 	chest.at = Vector2(run.visit().drop_x,Generator.FLOOR_Y)
 	chest.name = "石魁宝匣"
 	_register(chest)

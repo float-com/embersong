@@ -365,7 +365,7 @@ func _reforge_modal() -> void:
 	menu.present(
 		"词缀重铸炉",
 		"夜行市    /    持有 %d 魂币    /    本次 %d 魂币" % [run.state.coins, price],
-		"重铸合法联动词缀（按兵器/奇术触发方式匹配）。纸伞：" + Synergy.UMBRELLA_RULE_HINT + "。",
+		"重铸会替换所选装备的合法联动词缀。\n纸伞仅在" + Synergy.UMBRELLA_RULE_HINT + "。",
 		rows
 	)
 

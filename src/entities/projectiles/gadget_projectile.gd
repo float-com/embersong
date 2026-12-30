@@ -53,7 +53,7 @@ func launch(player: Node2D, at: Vector2, direction: float, enemy: Enemy = null, 
 func snapshot(foes: Array[Enemy]) -> Dictionary:
 	var data: Dictionary = {"kind":"bomb" if bomb else ("trinity" if trinity else "lamp"),"start":Snapshot.pack(global_position),
 		"vector":Snapshot.pack(velocity),"age":_age,"bounces":bounces,"target":foes.find(target)}
-	if synergy_spawned:
+	if trinity and synergy_spawned:
 		data["syn_wisp"] = true
 	return data
 
@@ -61,7 +61,7 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 func resume(data: Dictionary, user: Node2D, foes: Array[Enemy]) -> void:
 	var id: int = int(data.target)
 	var motion: Vector2 = Snapshot.unpack(data.vector)
-	synergy_spawned = bool(data.get("syn_wisp", false))
+	synergy_spawned = data.kind == "trinity" and data.get("syn_wisp", false) is bool and bool(data.get("syn_wisp", false))
 	launch(user,Snapshot.unpack(data.start),signf(motion.x),foes[id] if id >= 0 else null,data.kind == "trinity")
 	velocity = motion
 	bounces = int(data.bounces)
