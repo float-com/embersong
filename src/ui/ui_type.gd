@@ -1,28 +1,53 @@
 extends RefCounted
 
+const BUNDLED_CJK_FALLBACK: String = "res://assets/fonts/noto_sans_sc_fallback.otf"
+
 static var _font: Font
 static var _display: Font
 static var _numbers: Font
+static var _cjk_fallback: Font
+static var _cjk_checked: bool = false
+
+
+static func _load_font_file(path: String) -> Font:
+	if ResourceLoader.exists(path, "Font"):
+		var loaded := ResourceLoader.load(path, "Font") as Font
+		if loaded != null:
+			return loaded
+	if FileAccess.file_exists(path):
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
+		if not bytes.is_empty():
+			var font_file := FontFile.new()
+			font_file.data = bytes
+			return font_file
+	return null
+
+
+static func _bundled_cjk_fallback() -> Font:
+	if not _cjk_checked:
+		_cjk_checked = true
+		_cjk_fallback = _load_font_file(BUNDLED_CJK_FALLBACK)
+	return _cjk_fallback
 
 
 static func font() -> Font:
 	if _font != null:
 		return _font
 	for path: String in ["res://assets/fonts/ui.ttf", "res://assets/fonts/ui.otf"]:
-		if ResourceLoader.exists(path, "Font"):
-			_font = ResourceLoader.load(path, "Font") as Font
-			if _font != null:
-				return _font
-		elif FileAccess.file_exists(path):
-			var font_file := FontFile.new()
-			if font_file.load_dynamic_font(path) == OK:
-				_font = font_file
-				return _font
+		var custom: Font = _load_font_file(path)
+		if custom != null:
+			_font = custom
+			return _font
 	var system: SystemFont = SystemFont.new()
 	system.font_names = PackedStringArray([
 		"Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC",
-		"Droid Sans Fallback", "Microsoft YaHei", "SimHei"
+		"HarmonyOS Sans SC", "MiSans", "OPPOSans", "Source Han Sans SC",
+		"Droid Sans Fallback", "Microsoft YaHei", "SimHei", "sans-serif"
 	])
+	system.allow_system_fallback = true
+	var fallback: Font = _bundled_cjk_fallback()
+	if fallback != null:
+		system.fallbacks = [fallback]
 	_font = system
 	return _font
 
@@ -30,8 +55,12 @@ static func font() -> Font:
 static func display_font() -> Font:
 	if _display == null:
 		var display := SystemFont.new()
-		display.font_names = PackedStringArray(["KaiTi", "STKaiti", "Kaiti SC", "Noto Serif SC", "Songti SC", "SimSun"])
+		display.font_names = PackedStringArray([
+			"KaiTi", "STKaiti", "Kaiti SC", "Noto Serif CJK SC",
+			"Noto Serif SC", "Songti SC", "SimSun"
+		])
 		display.font_weight = 600
+		display.allow_system_fallback = true
 		display.fallbacks = [font()]
 		_display = display
 	return _display

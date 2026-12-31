@@ -435,6 +435,9 @@ static func load_image(path: String) -> Image:
 			if imported != null and (not imported.is_compressed() or imported.decompress() == OK):
 				return imported
 	if FileAccess.file_exists(path):
+		var packed_png: Image = _png_on_disk(path)
+		if packed_png != null and not packed_png.is_empty():
+			return packed_png
 		var image: Image = Image.load_from_file(path)
 		if image != null and not image.is_empty():
 			return image

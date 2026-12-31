@@ -233,18 +233,30 @@ func _press(finger: int, at: Vector2) -> bool:
 		return false
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
 	var k: float = _layout_scale(safe)
+	var best_idx: int = -1
+	var best_dist: float = INF
 	for index: int in ACTIONS.size():
-		if at.distance_to(_button_center(index, safe, k)) <= _radius(index) * k + 4.0:
-			var action: StringName = _action(index)
-			_fingers[finger] = action
-			InputRouter.touch_action(action, true)
-			queue_redraw()
-			return true
+		var dist: float = at.distance_to(_button_center(index, safe, k))
+		if dist <= _radius(index) * k + 4.0 and dist < best_dist:
+			best_dist = dist
+			best_idx = index
+	if best_idx >= 0:
+		var action: StringName = _action(best_idx)
+		_fingers[finger] = action
+		InputRouter.touch_action(action, true)
+		queue_redraw()
+		return true
 	if _joystick_id == NO_FINGER and at.x < safe.position.x + safe.size.x * 0.43 and at.y > safe.end.y - safe.size.y * 0.57:
 		_joystick_id = finger
 		_joystick_start = at
 		var pad: float = (JOYSTICK_RADIUS + 5.0) * k
-		_joystick_origin = Vector2(clampf(at.x, safe.position.x + pad, safe.get_center().x - pad), clampf(at.y, safe.position.y + pad, safe.end.y - pad))
+		var min_x: float = safe.position.x + pad
+		var max_x: float = safe.get_center().x - pad
+		var dock_half_w: float = (125.0 * 4.0 + 20.0) * 0.5 if player.in_dungeon else (113.0 * 4.0 + 18.0) * 0.5
+		var dock_left: float = maxf(safe.position.x + (145.0 + JOYSTICK_RADIUS) * k + 10.0, safe.get_center().x - dock_half_w)
+		if at.y + pad > safe.end.y - 96.0:
+			max_x = minf(max_x, dock_left - pad - 4.0)
+		_joystick_origin = Vector2(clampf(at.x, min_x, maxf(min_x, max_x)), clampf(at.y, safe.position.y + pad, safe.end.y - pad))
 		_drag(finger, at)
 		return true
 	return false
@@ -287,12 +299,21 @@ func _cancel_all() -> void:
 		_release(finger)
 
 
-func _layout_scale(safe: Rect2) -> float:
+static func layout_scale_for(safe: Rect2, preset: String, scale_value: float) -> float:
 	var aspect: float = safe.size.x / maxf(safe.size.y, 1.0)
 	var base: float = 0.90 if aspect > 1.72 else 1.10
-	if layout_preset == "tablet":
+	if preset == "tablet":
 		base *= 1.08
-	return control_scale * base
+	var scale: float = scale_value * base
+	var spread: float = 1.16 if preset == "tablet" else 1.0
+	# Keep clear vertical separation between top-right utility buttons and the
+	# highest combat button ("安神") on mid-height wide screens (e.g. 1280x768 @ 1.30x).
+	var max_scale: float = maxf(0.60, (safe.size.y - 242.0) / (264.0 * spread + 71.0))
+	return minf(scale, max_scale)
+
+
+func _layout_scale(safe: Rect2) -> float:
+	return layout_scale_for(safe, layout_preset, control_scale)
 
 
 func _button_center(index: int, safe: Rect2, k: float) -> Vector2:

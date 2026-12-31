@@ -1,0 +1,6 @@
+Noto Sans SC (Subset OTF — Regular)
+Source: https://github.com/notofonts/noto-cjk/tree/main/Sans/SubsetOTF/SC
+License: SIL Open Font License, Version 1.1 (OFL-1.1)
+https://openfontlicense.org/
+
+Used as a guaranteed Simplified Chinese fallback font for Android and cross-platform builds.

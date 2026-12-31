@@ -481,8 +481,9 @@ func _dock_layout(safe: Rect2, at: Vector2, count: int, compact_dock: bool, wide
 	var is_tablet: bool = SettingsManager.touch_preset == "tablet"
 	if is_tablet:
 		base_k *= 1.08
-	var k: float = SettingsManager.touch_scale * base_k
 	var spread: float = 1.16 if is_tablet else 1.0
+	var max_k: float = maxf(0.60, (safe.size.y - 242.0) / (264.0 * spread + 71.0))
+	var k: float = minf(SettingsManager.touch_scale * base_k, max_k)
 	var left_bound: float = safe.position.x + (145.0 + 59.0) * k + 10.0
 	var right_bound: float = safe.end.x - (260.0 * spread + 24.0 + 4.0) * k - 10.0
 	var avail_w: float = maxf(0.0, right_bound - left_bound)

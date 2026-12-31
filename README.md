@@ -14,9 +14,9 @@
   <img src="https://img.shields.io/badge/Hub-6_Stations_%2B_0--2_Heat-d97706?style=flat-square" alt="Wangsheng Hub + 0-2 Heat" />
   <img src="https://img.shields.io/badge/Outfits-8_Palettes-8e44ad?style=flat-square" alt="8 Outfits" />
   <img src="https://img.shields.io/badge/Achievements-18_(10%2B8_Hidden)-e63946?style=flat-square" alt="18 Achievements" />
-  <img src="https://img.shields.io/badge/Tests-2416_Passing-2e7d32?style=flat-square" alt="2416 Passing" />
+  <img src="https://img.shields.io/badge/Tests-2425_Passing-2e7d32?style=flat-square" alt="2425 Passing" />
   <img src="https://img.shields.io/badge/Seed_Stress-100k_%2F_2.18M_States-1565c0?style=flat-square" alt="100k Seeds / 2.18M States Verified" />
-  <img src="https://img.shields.io/badge/Milestone-M3B_Verified-2e7d32?style=flat-square" alt="M3B Verified" />
+  <img src="https://img.shields.io/badge/Milestone-M3B_%2B_M4B_Verified-2e7d32?style=flat-square" alt="M3B + M4B Verified" />
 </p>
 
 </div>
