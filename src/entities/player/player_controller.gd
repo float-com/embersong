@@ -34,6 +34,10 @@ const _ULT_RADIUS: float = C.ULTIMATE_RADIUS
 const _ULT_HALF_ANGLE_COS: float = 0.36
 const _MOVEMENT_MASK: int = Layers.WORLD | Layers.ONE_WAY | Layers.ENEMY
 const _TIMER_EPSILON: float = 0.00002
+const _FOOT_HALF_WIDTH := 7.0
+const _VAULT_STEP := 6.0
+const _EDGE_GAP := 0.25
+const _MAX_LIP := 28.0
 const _FRAME_EPSILON: float = 0.001
 const _IDLE_SEQUENCE: Array[int] = [0, 0, 1, 2, 2, 4, 4, 1, 5, 0, 0, 0, 1, 2, 3, 3, 4, 2, 1, 0]
 
@@ -62,6 +66,9 @@ var _umbrella: Weapons.Weapon = Weapons.get_weapon(Weapons.OFF_ID)
 var _coyote_left: float = 0.0
 var _jump_buffer_left: float = 0.0
 var _jump_cut_available: bool = false
+var _jump_hold_left: float = 0.0
+var _jump_origin_y: float = INF
+var _lift_left: float = 0.0
 var _air_jump_used: bool = false
 var _wall_lock_left: float = 0.0
 var _drop_left: float = 0.0
@@ -110,7 +117,7 @@ func _ready() -> void:
 	z_index = 5
 	var collider := CollisionShape2D.new()
 	var body := RectangleShape2D.new()
-	body.size = Vector2(14, 28)
+	body.size = Vector2(_FOOT_HALF_WIDTH * 2.0, 28)
 	collider.shape = body
 	collider.position.y = -14.0
 	add_child(collider)
@@ -164,6 +171,9 @@ func reset_training_state() -> void:
 	_coyote_left = 0.0
 	_jump_buffer_left = 0.0
 	_jump_cut_available = false
+	_jump_hold_left = 0.0
+	_jump_origin_y = INF
+	_lift_left = 0.0
 	_air_jump_used = false
 	_wall_lock_left = 0.0
 	_drop_left = 0.0
@@ -694,7 +704,11 @@ func _physics_process(delta: float) -> void:
 	if was_on_floor:
 		_coyote_left = C.COYOTE_TIME
 		_air_jump_used = false
-	if was_on_floor and _on_one_way_platform() and direction.y > 0.45 and not is_instance_valid(_chain):
+	if was_on_floor or is_on_ceiling() or _hurt_left > 0.0 or _dash_left > 0.0 or _is_dive or is_instance_valid(_chain):
+		_jump_origin_y = INF
+		_lift_left = 0.0
+		_jump_cut_available = false
+	if was_on_floor and _on_one_way_platform() and _is_intentional_down(direction) and not is_instance_valid(_chain):
 		_down_one_way_hold += delta
 	else:
 		_down_one_way_hold = 0.0
@@ -711,6 +725,11 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector2(facing * C.DASH_SPEED * minf(1.0, _dash_left / delta), 0)
 	else:
 		_apply_control(direction, was_on_floor, wall_normal, delta)
+		if state.hp > 0 and _hurt_left <= 0 and _drop_left <= 0 and not _is_dive:
+			if velocity.y < 0:
+				_clear_ceiling_corner(delta)
+			if not was_on_floor and velocity.y > -120.0 and velocity.y < 135.0 and _wall_lock_left <= 0.0:
+				_assist_ledge(direction,delta)
 	move_and_slide()
 	if is_instance_valid(_chain):
 		if (direction.y > 0.05 and is_on_floor()) or (direction.y > 0.25 and global_position.y >= _chain.bottom_y):
@@ -728,9 +747,9 @@ func _physics_process(delta: float) -> void:
 func _try_grab_chain(direction: Vector2, grounded: bool) -> void:
 	if is_instance_valid(_chain) or _chain_cooldown > 0.0 or _chain_regrab_lock or _drop_left > 0.0 or _dash_left > 0.0 or _hurt_left > 0.0 or _attack != null:
 		return
-	if absf(direction.y) <= 0.45:
+	if direction.y >= -0.45 and not _is_intentional_down(direction):
 		return
-	if grounded and direction.y > 0.45:
+	if grounded and _is_intentional_down(direction):
 		if not _on_one_way_platform():
 			return
 		# Hold-Down-then-Jump on a one-way ledge drops through rather than grabbing the chain.
@@ -741,7 +760,7 @@ func _try_grab_chain(direction: Vector2, grounded: bool) -> void:
 		var chain := node as ClimbChain
 		if chain != null and chain.can_grab(global_position, broken):
 			_chain = chain
-			_chain_from_one_way_grace = 0.25 if (grounded and direction.y > 0.45 and _on_one_way_platform()) else 0.0
+			_chain_from_one_way_grace = 0.25 if (grounded and _is_intentional_down(direction) and _on_one_way_platform()) else 0.0
 			collision_mask &= ~Layers.ONE_WAY
 			_air_jump_used = false
 			_coyote_left = C.COYOTE_TIME
@@ -805,6 +824,7 @@ func _tick_footsteps(was_on_floor: bool, delta: float) -> void:
 func _tick_timers(delta: float) -> void:
 	_coyote_left = _down(_coyote_left, delta)
 	_jump_buffer_left = _down(_jump_buffer_left, delta)
+	_jump_hold_left = _down(_jump_hold_left,delta)
 	_wall_lock_left = _down(_wall_lock_left, delta)
 	_drop_left = _down(_drop_left, delta)
 	_rebound_left = _down(_rebound_left,delta)
@@ -848,14 +868,19 @@ func _sample_tactics(delta: float) -> void:
 			SfxSynth.play(&"loot")
 
 
+static func _is_intentional_down(direction: Vector2) -> bool:
+	return direction.y > 0.72 and direction.y > absf(direction.x) * 1.15
+
+
 func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> void:
+	var down := _is_intentional_down(direction)
 	if InputRouter.consume(&"jump"):
 		_jump_buffer_left = C.JUMP_BUFFER
-	if _jump_cut_available and not InputRouter.pressed(&"jump") and velocity.y < 0.0:
+	if _jump_cut_available and _jump_hold_left <= 0 and not InputRouter.pressed(&"jump") and velocity.y < 0.0:
 		velocity.y *= C.JUMP_CUT
 		_jump_cut_available = false
 	if _jump_buffer_left > 0.0 and _dash_left <= 0.0 and _hurt_left <= 0.0 and not _is_dive:
-		if not grounded and not is_instance_valid(_chain) and direction.y > 0.45 and _action_available():
+		if not grounded and not is_instance_valid(_chain) and down and _action_available():
 			_face_axis(direction.x)
 			if use_weapon(_main_weapon_slot(), true):
 				_jump_buffer_left = 0.0
@@ -873,19 +898,19 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 		state.swap_hands()
 		refresh_equipment()
 		SfxSynth.play(&"loot")
-	if _use_slot_input(1, &"parry", direction.y > 0.45):
+	if _use_slot_input(1, &"parry", down):
 		return
 	elif state.energy >= C.ULTIMATE_ENERGY and InputRouter.consume(&"ultimate"):
 		begin_ultimate()
 	elif state.skill_cd <= 0.0 and not state.skill_active() and InputRouter.consume(&"skill"):
 		begin_skill()
 	else:
-		_use_slot_input(0, &"attack", direction.y > 0.45)
+		_use_slot_input(0, &"attack", down)
 
 
 func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
 	if is_instance_valid(_chain):
-		if _chain_from_one_way_grace > 0.0 and direction.y > 0.45 and absf(direction.x) <= 0.2:
+		if _chain_from_one_way_grace > 0.0 and _is_intentional_down(direction):
 			_detach_chain(true)
 			_drop_left = C.DROP_TIME
 			collision_mask &= ~Layers.ONE_WAY
@@ -899,8 +924,9 @@ func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
 		_coyote_left = 0.0
 		_jump_buffer_left = 0.0
 		_jump_cut_available = true
+		_jump_hold_left = C.MIN_JUMP_HOLD
 		return
-	if grounded and direction.y > 0.45 and _on_one_way_platform():
+	if grounded and _is_intentional_down(direction) and _on_one_way_platform():
 		_drop_left = C.DROP_TIME
 		_chain_regrab_lock = true
 		collision_mask &= ~Layers.ONE_WAY
@@ -909,21 +935,110 @@ func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
 		_jump_buffer_left = 0.0
 		_jump_cut_available = false
 		return
-	if not grounded and wall_normal != 0.0 and _wall_lock_left <= 0.0:
+	var air_jump := false
+	var wall_jump := not grounded and wall_normal != 0.0 and _wall_lock_left <= 0.0
+	# A sliver smaller than the vault minimum still should not kick us away.
+	if wall_jump and direction.x * wall_normal < -0.2 and _ledge_rise(-wall_normal, _MAX_LIP, 0.0) != INF:
+		wall_jump = false
+	if wall_jump:
 		velocity = Vector2(wall_normal * C.WALL_JUMP_X, C.WALL_JUMP_Y)
 		facing = wall_normal
 		_wall_lock_left = 0.12
+		_jump_origin_y = INF
+		_lift_left = 0.0
 	elif grounded or _coyote_left > 0.0:
 		velocity.y = C.JUMP_VELOCITY
+		_jump_origin_y = global_position.y if grounded else INF
 	elif not _air_jump_used:
+		air_jump = true
 		_air_jump_used = true
+		# Two very fast taps overwrite the first launch velocity. Carry its
+		# unfinished rise briefly at normal jump speed, never by teleportation.
+		if is_finite(_jump_origin_y) and velocity.y <= 0.0:
+			var rise := maxf(0.0, _jump_origin_y - global_position.y)
+			_lift_left = maxf(0.0, C.QUICK_JUMP_RISE - rise) / -C.DOUBLE_JUMP_VELOCITY
+		_jump_origin_y = INF
 		velocity.y = C.DOUBLE_JUMP_VELOCITY
 		_butterfly_at(global_position, Vector2(-25 * facing, 14), 0.25, true)
 	else:
 		return
 	_coyote_left = 0.0
 	_jump_buffer_left = 0.0
-	_jump_cut_available = true
+	_jump_cut_available = not air_jump
+	_jump_hold_left = 0.0 if air_jump else C.MIN_JUMP_HOLD
+
+
+# Ray-cast only the leading foot. Verify the entire 14x28 body can travel
+# up, across and back down onto that exact surface before assisting a step.
+func _ledge_rise(side: float, limit: float, minimum: float = 2.0) -> float:
+	var foot := global_position + Vector2(side * (_FOOT_HALF_WIDTH + 4.0),0)
+	var query := PhysicsRayQueryParameters2D.create(foot - Vector2(0,limit+0.1),
+		foot + Vector2.DOWN, Layers.WORLD | Layers.ONE_WAY, [get_rid()])
+	var space := get_world_2d().direct_space_state
+	var hit := space.intersect_ray(query)
+	if hit.is_empty() or hit.collider is BreakableFloor or hit.normal.y > -0.95:
+		return INF
+	var rise: float = global_position.y - hit.position.y
+	if rise < minimum or rise > limit:
+		return INF
+	# A one-way surface overhead is only a lip if the rear foot is outside.
+	if (hit.collider.collision_layer & Layers.ONE_WAY) != 0:
+		query.from = Vector2(global_position.x-side*_FOOT_HALF_WIDTH,hit.position.y-1.0)
+		query.to = query.from + Vector2(0,2)
+		if not space.intersect_ray(query).is_empty():
+			return INF
+	var lift := Vector2.UP * (rise + _EDGE_GAP)
+	var step := Vector2(side * _VAULT_STEP,0)
+	if test_move(global_transform,lift) or test_move(global_transform.translated(lift),step):
+		return INF
+	var landing := KinematicCollision2D.new()
+	if not test_move(global_transform.translated(lift+step), Vector2.DOWN, landing):
+		return INF
+	if landing.get_collider() != hit.collider or landing.get_normal().y > -0.95:
+		return INF
+	return rise
+
+
+func _assist_ledge(direction: Vector2, delta: float) -> void:
+	if _is_intentional_down(direction) or _attack != null:
+		return
+	var side := signf(direction.x) if absf(direction.x) > 0.2 else signf(velocity.x)
+	if side == 0 or velocity.x * side < 0:
+		return
+	var rise := _ledge_rise(side,16.0)
+	if rise == INF or (velocity.y < 0 and velocity.y * velocity.y >= 2.0*C.UP_GRAVITY*rise):
+		return
+	# Lift in small swept steps. The last step lets move_and_slide acquire
+	# a genuine floor contact, so dropping, jumping and footsteps still work.
+	var step := maxf(4.0, 420.0 * delta)
+	if rise > step:
+		move_and_collide(Vector2.UP * minf(step,rise * 0.5))
+		velocity.y = minf(0.0,velocity.y)
+		return
+	if move_and_collide(Vector2.UP * (rise + _EDGE_GAP)) != null:
+		return
+	move_and_collide(Vector2(side * _VAULT_STEP,0))
+	velocity.y = 40.0
+	if not in_dungeon:
+		SfxSynth.play(&"step_wood")
+
+
+func _clear_ceiling_corner(delta: float) -> void:
+	var motion := velocity * delta
+	var head := KinematicCollision2D.new()
+	if not test_move(global_transform,motion,head) or head.get_normal().y < 0.9:
+		return
+	var tile := head.get_collider() as CollisionObject2D
+	if tile == null or tile is BreakableFloor or (tile.collision_layer & Layers.WORLD) == 0:
+		return
+	var side := -signf(head.get_position().x-global_position.x)
+	for pixels: int in range(1,7):
+		var slip := Vector2(side*(pixels+0.12),0)
+		if test_move(global_transform,slip):
+			return
+		if not test_move(global_transform.translated(slip),motion):
+			move_and_collide(slip)
+			return
 
 
 func _apply_control(direction: Vector2, grounded: bool, wall_normal: float, delta: float) -> void:
@@ -950,7 +1065,9 @@ func _apply_control(direction: Vector2, grounded: bool, wall_normal: float, delt
 		velocity.x = move_toward(velocity.x, target_speed, acceleration * delta)
 	var gravity: float = C.UP_GRAVITY if velocity.y < 0.0 else C.DOWN_GRAVITY
 	if not grounded or _drop_left > 0.0:
-		velocity.y = minf(velocity.y + gravity * delta, C.MAX_FALL_SPEED)
+		var lift := minf(_lift_left,delta) if velocity.y < 0.0 else 0.0
+		_lift_left = _down(_lift_left,delta)
+		velocity.y = minf(velocity.y + gravity * (delta - lift), C.MAX_FALL_SPEED)
 	elif velocity.y >= 0.0:
 		# Keep the contacted floor collider available for intentional platform drop-through.
 		velocity.y = C.DOWN_GRAVITY * delta

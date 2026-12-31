@@ -5,6 +5,7 @@ extends Control
 signal closed
 
 const UiType = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
@@ -24,9 +25,10 @@ const ROWS: Array[Dictionary] = [
 	{"key": &"show_fps", "label": "显示帧率（FPS）", "kind": "bool"},
 	{"key": &"reset_defaults", "label": "恢复默认设置", "kind": "action"},
 	{"key": &"shake_scale", "label": "屏幕震动", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
+	{"key": &"joystick_mode", "label": "左手摇杆模式", "kind": "enum", "values": ["fixed", "floating"], "labels": ["固定摇杆", "随手摇杆"]},
 ]
-# Keep existing control IDs 3–9 stable while placing shake just below music.
-const ROW_ORDER: Array[int] = [0, 1, 2, 10, 3, 4, 5, 6, 7, 8, 9]
+# Rows are persistent control IDs. Navigation follows the visual order.
+const ROW_ORDER: Array[int] = [0, 1, 2, 10, 3, 4, 5, 6, 7, 11, 8, 9]
 
 var choice: int = 0
 var status_message: String = ""
@@ -47,7 +49,7 @@ func open_panel() -> void:
 	SettingsManager.ensure_loaded()
 	choice = 0
 	last_error = OK
-	status_message = "设置独立于三个玩家槽位，即时生效并写入 settings.cfg。"
+	status_message = "更改自动保存，三个存档槽共用。"
 	_was_paused = get_tree().paused
 	InputRouter.clear()
 	show()
@@ -56,6 +58,7 @@ func open_panel() -> void:
 
 
 func dismiss() -> void:
+	Feedback.play(self,_back_rect(),&"ui_cancel")
 	hide()
 	get_tree().paused = _was_paused
 	InputRouter.clear()
@@ -68,6 +71,9 @@ func adjust(index: int, direction: int) -> Error:
 	var row: Dictionary = ROWS[index]
 	var key: StringName = row.key
 	var err: Error = OK
+	var targets := _value_regions(index)
+	var hit: Rect2 = targets.left_rect if direction < 0 else targets.right_rect
+	Feedback.play(self, _row_rect(index) if row.kind == "action" else hit)
 	match String(row.kind):
 		"float":
 			var cur: float = float(SettingsManager.get(key))
@@ -111,27 +117,27 @@ func value_text(index: int) -> String:
 
 func _panel() -> Rect2:
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
-	var w: float = minf(760.0, safe.size.x - 48.0)
-	var h: float = minf(644.0, safe.size.y - 36.0)
+	var w: float = minf(810.0, safe.size.x - 48.0)
+	var h: float = minf(790.0, safe.size.y - 24.0)
 	return Rect2((safe.get_center() - Vector2(w, h) * 0.5).round(), Vector2(w, h))
 
 
 func _row_rect(index: int) -> Rect2:
 	var p: Rect2 = _panel()
-	var top: float = p.position.y + 92.0
-	var avail_h: float = p.size.y - 160.0
-	var pitch: float = minf(44.0, avail_h / float(ROWS.size()))
-	return Rect2(p.position.x + 28.0, top + float(ROW_ORDER.find(index)) * pitch, p.size.x - 56.0, pitch - 5.0)
+	var top: float = p.position.y + 78.0
+	var pitch: float = (p.size.y - 130.0) / float(ROWS.size())
+	return Rect2(p.position.x + 28.0, top + float(ROW_ORDER.find(index)) * pitch, p.size.x - 56.0, pitch - 2.0)
 
 
 func _move_choice(direction: int) -> void:
 	choice = ROW_ORDER[posmod(ROW_ORDER.find(choice) + direction, ROW_ORDER.size())]
+	Feedback.play(self,_row_rect(choice),&"ui_hover")
 	queue_redraw()
 
 
 func _back_rect() -> Rect2:
 	var p: Rect2 = _panel()
-	return Rect2(p.end.x - 94.0, p.position.y + 14.0, 76.0, 38.0)
+	return Rect2(p.end.x - 126.0, p.position.y + 14.0, 98.0, 50.0)
 
 
 func _input(event: InputEvent) -> void:
@@ -183,26 +189,9 @@ func _input(event: InputEvent) -> void:
 
 func _value_regions(index: int) -> Dictionary:
 	var r: Rect2 = _row_rect(index)
-	var font: Font = UiType.font()
-	var is_reset: bool = String(ROWS[index].kind) == "action"
-	var val_s: String = value_text(index)
-	var decorated: String = ("◀  %s  ▶" % val_s) if not is_reset else val_s
-	var total_w: float = font.get_string_size(decorated, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-	var x0: float = r.end.x - 16.0 - total_w
-	var left_w: float = font.get_string_size("◀  ", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-	var right_w: float = font.get_string_size("  ▶", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-	var val_w: float = maxf(0.0, total_w - left_w - right_w)
-	# Shared exact geometry for drawing AND mouse/touch hit-testing:
-	# clicking ◀ or the left portion of the value ALWAYS steps -1 (for float, enum, AND bool!).
-	var split_x: float = x0 + left_w + val_w * 0.40
-	var left_rect := Rect2(x0 - 14.0, r.position.y, maxf(28.0, split_x - (x0 - 14.0)), r.size.y)
-	var right_rect := Rect2(split_x, r.position.y, maxf(28.0, r.end.x - split_x), r.size.y)
-	return {
-		"text": decorated,
-		"x0": x0,
-		"left_rect": left_rect,
-		"right_rect": right_rect,
-	}
+	var half := minf(110.0,r.size.x * 0.22)
+	return {"left_rect": Rect2(r.end.x - 2.0*half,r.position.y,half,r.size.y),
+		"right_rect": Rect2(r.end.x-half,r.position.y,half,r.size.y)}
 
 
 func _click(at: Vector2) -> void:
@@ -230,12 +219,13 @@ func _draw() -> void:
 	draw_rect(p, Color("#111727fa"))
 	draw_rect(p, Color("#926e55"), false, 2.0)
 	draw_rect(p.grow(-6.0), Color("#624842"), false, 1.0)
-	draw_string(font, p.position + Vector2(28.0, 32.0), "全局配置 / 独立于三槽存档", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, GOLD)
-	draw_string(disp, p.position + Vector2(28.0, 68.0), "系统设置", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, PAPER)
+	var touch := InputRouter.touch_prompts()
+	draw_string(disp, p.position + Vector2(28,52), "系统设置", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, PAPER)
+	draw_string(font, p.position + Vector2(190,48), "全局配置  ·  自动保存", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, GOLD)
 	var back: Rect2 = _back_rect()
 	draw_rect(back, Color("#242a3d"))
 	draw_rect(back, Color(SMOKE, 0.5), false, 1.0)
-	_center("返回", back.get_center() + Vector2(0, 5), 15, SMOKE)
+	_center("返回", back.get_center() + Vector2(0, 6), 18, PAPER)
 
 	for i: int in ROWS.size():
 		var row: Dictionary = ROWS[i]
@@ -246,13 +236,24 @@ func _draw() -> void:
 		draw_rect(r, Color("#362332") if sel else Color("#1c2234"))
 		draw_rect(r, accent if sel else Color("#4a5064", 0.5), false, 1.5 if sel else 1.0)
 		draw_rect(Rect2(r.position, Vector2(4.0, r.size.y)), accent)
-		var cy: float = r.get_center().y + 5.0
-		draw_string(font, Vector2(r.position.x + 16.0, cy), String(row.label), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, PAPER)
+		var cy: float = r.get_center().y + 6.0
+		var caption := String(row.label).get_slice("（",0) if touch else String(row.label)
+		draw_string(font, Vector2(r.position.x + 18.0, cy),caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, PAPER)
 		var reg: Dictionary = _value_regions(i)
-		draw_string(font, Vector2(float(reg.x0), cy), String(reg.text), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, RED if is_reset else JADE)
+		var center_x: float = reg.right_rect.position.x
+		_center(value_text(i),Vector2(center_x,cy),18,RED if is_reset else JADE)
+		if not is_reset:
+			for side: int in [-1,1]:
+				var mid := Vector2(center_x + side * 80.0,r.get_center().y)
+				draw_rect(Rect2(mid-Vector2(26,16),Vector2(52,32)),Color(accent,0.10))
+				draw_polyline(PackedVector2Array([mid+Vector2(-4*side,-7),mid+Vector2(4*side,0),
+					mid+Vector2(-4*side,7)]),accent,2.5,true)
 
-	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 42.0), status_message, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, JADE if last_error == OK else RED)
-	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 18.0), "↑↓ 选择   ←→ / Enter 调整   Esc 返回", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, SMOKE)
+	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 21.0), status_message, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, JADE if last_error == OK else RED)
+	var hint := "轻触左右箭头调整" if touch else "↑↓ 选择   ←→ / Enter 调整   Esc 返回"
+	if InputRouter.active_device == &"gamepad":
+		hint = "方向键调整    返回键关闭"
+	draw_string(font, Vector2(p.end.x - 264,p.end.y-21), hint, HORIZONTAL_ALIGNMENT_RIGHT, 236, 14, SMOKE)
 
 
 func _center(text: String, at: Vector2, px: int, col: Color) -> void:

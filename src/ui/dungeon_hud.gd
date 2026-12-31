@@ -68,6 +68,7 @@ func _input(event: InputEvent) -> void:
 	else:
 		return
 	if map_box().has_point(at) or pause_box().has_point(at):
+		Feedback.play(self,map_box() if map_box().has_point(at) else pause_box())
 		InputRouter.buffer_action(&"map" if map_box().has_point(at) else &"pause")
 		get_viewport().set_input_as_handled()
 
@@ -277,6 +278,8 @@ func _draw_points(safe: Rect2) -> void:
 			var distance: float = absf(hero.x-at.x)
 			if distance > 65.0:
 				at.x = clampf(at.x,safe.position.x+47,safe.end.x-47)
+				if _touch_shown and level.touch.covers_label(Rect2(at-Vector2(47,25),Vector2(94,30))):
+					continue
 				_label(label,at-Vector2(0,6),16,tint,HORIZONTAL_ALIGNMENT_CENTER,_display)
 				_diamond(at,2.6,tint)
 	if not level.room.hidden_exit.is_empty() and not run.visit().broken() and absf(player.position.x - level.room.wall_x()) < 48.0 and player.position.y > 165.0:

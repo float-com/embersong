@@ -10,6 +10,7 @@ const Achievements = preload("res://src/core/achievement_catalog.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const DungeonBuilder = preload("res://src/world/dungeon_builder.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
@@ -45,6 +46,7 @@ func open_for_slot(slot: int) -> void:
 
 
 func dismiss() -> void:
+	Feedback.play(self,_back_rect(),&"ui_cancel")
 	hide()
 	get_tree().paused = false
 	InputRouter.clear()
@@ -156,11 +158,13 @@ func _input(event: InputEvent) -> void:
 
 func _switch_tab(t: int) -> void:
 	tab = clampi(t, 0, 2)
+	Feedback.play(self,_tab_rect(tab),&"ui_slot")
 	page = 0
 	queue_redraw()
 
 
 func _turn_page(delta: int) -> void:
+	Feedback.play(self,_page_prev_rect() if delta < 0 else _page_next_rect(),&"ui_hover")
 	page = clampi(page + delta, 0, _max_pages() - 1)
 	queue_redraw()
 
@@ -261,7 +265,8 @@ func _draw() -> void:
 		draw_rect(next_r, Color("#232a3e") if page < pages - 1 else Color("#181d2b"))
 		_center("上一页", prev_r.get_center() + Vector2(0, 5), 13, PAPER if page > 0 else SMOKE)
 		_center("下一页", next_r.get_center() + Vector2(0, 5), 13, PAPER if page < pages - 1 else SMOKE)
-	draw_string(font, Vector2(p.position.x + 32.0, p.end.y - 24.0), "←→ / 1–3 切页签    ↑↓ 翻页 (%d / %d)    Esc 返回" % [page + 1, pages], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, SMOKE)
+	var hint := "轻触页签切换   ·   第 %d / %d 页" if InputRouter.touch_prompts() else "←→ / 1–3 切页签    ↑↓ 翻页 (%d / %d)    Esc 返回"
+	draw_string(font, Vector2(p.position.x + 32.0,p.end.y - 24.0),hint % [page+1,pages],HORIZONTAL_ALIGNMENT_LEFT,-1,14,SMOKE)
 
 
 func _center(text: String, at: Vector2, px: int, col: Color) -> void:

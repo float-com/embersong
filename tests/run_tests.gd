@@ -112,4 +112,25 @@ func _run() -> void:
 		return
 	print("Embersong M4C: %d/%d assertions passed (%d M1-M4B, %d M4C)." % [
 		total-failures.size(),total,m4b_total,total-m4b_total])
+	var mobile := load("res://tests/m4d_mobile_ux_checks.gd") as Script
+	if mobile == null or not mobile.can_instantiate():
+		push_error("M4D mobile UX suite could not load")
+		quit(1)
+		return
+	var mobile_suite := mobile.new() as Node
+	root.add_child(mobile_suite)
+	var result: Variant = await mobile_suite.call(&"run",saves)
+	mobile_suite.free()
+	if not result is Dictionary or not result.has("failures") or int(result.get("assertions",0)) < 533:
+		push_error("M4D mobile UX suite stopped early")
+		quit(1)
+		return
+	for failure: String in result.failures:
+		printerr("FAIL m4d_mobile_ux: "+failure)
+		failures.append(failure)
+	print("M4D mobile UX: %d/%d" % [result.assertions-result.failures.size(),result.assertions])
+	var m4c_total := total
+	total += result.assertions
+	print("Embersong M4D: %d/%d assertions passed (%d M1-M4C, %d M4D)." % [
+		total-failures.size(),total,m4c_total,total-m4c_total])
 	quit(0 if failures.is_empty() else 1)

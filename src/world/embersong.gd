@@ -37,6 +37,8 @@ var _dialog: StringName = &""
 var _pending_action: int = -1
 var _practice_from_hub: bool = false
 var _settings_return: StringName = &"title"
+var ink := ColorRect.new()
+var _fade: Tween
 
 
 func _ready() -> void:
@@ -77,7 +79,27 @@ func _ready() -> void:
 	add_child(toast_layer)
 	toast_overlay = AchievementToast.new()
 	toast_layer.add_child(toast_overlay)
+	var transition := CanvasLayer.new()
+	transition.layer = 80
+	add_child(transition)
+	ink.name = "InkTransition"
+	ink.color = Color("#0a0811")
+	ink.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	transition.add_child(ink)
+	ink.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ink.hide()
 	SfxSynth.play_bgm(&"title_hub")
+
+
+func _reveal() -> void:
+	if _fade:
+		_fade.kill()
+	ink.modulate.a = 1.0
+	ink.show()
+	_fade = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).set_ignore_time_scale(true)
+	_fade.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_fade.tween_property(ink,"modulate:a",0.0,0.18)
+	_fade.tween_callback(ink.hide)
 
 
 func _uses_hub_flow() -> bool:
@@ -170,6 +192,7 @@ func _problem(message: String) -> void:
 
 
 func _clear_active_world() -> void:
+	toast_overlay.boss_active = false
 	if is_instance_valid(practice):
 		practice.free()
 		practice = null
@@ -188,6 +211,7 @@ func _clear_active_world() -> void:
 
 func _leave_title() -> void:
 	title.hide()
+	_reveal()
 	title.set_process(false)
 	InputRouter.clear()
 	HitstopManager.clear()
@@ -267,6 +291,7 @@ func _on_dungeon_settings() -> void:
 
 func _enter_boss_arena(run: Run) -> void:
 	_clear_active_world()
+	toast_overlay.boss_active = true
 	_leave_title()
 	boss_arena = BossArenaScene.instantiate() as BossArenaScript
 	boss_arena.save_slot = title.slot
@@ -306,6 +331,10 @@ func _pause_practice() -> void:
 	_dialog = &"practice"
 	practice.touch.set_modal(true)
 	var hint := "按 F 可保存练功断点，返回时保留上次保存的进度。"
+	if InputRouter.touch_prompts():
+		hint = "轻触「记录」可保存练功断点，返回时保留上次保存的进度。"
+	elif InputRouter.active_device == &"gamepad":
+		hint = "按下左摇杆可保存练功断点，返回时保留上次保存的进度。"
 	var active_run: Dictionary = SaveManager.peek_run(title.slot)
 	if SaveManager.is_slot_protected(title.slot):
 		hint = "本槽位为受保护存档，练功期间仅临时试穿，不会写入原文件。"
@@ -394,6 +423,7 @@ func _on_slots_closed(chosen_slot: int) -> void:
 
 func _home() -> void:
 	_clear_active_world()
+	_reveal()
 	SfxSynth.play_bgm(&"title_hub")
 	title.reload_slot(title.slot)
 	title.set_process(true)

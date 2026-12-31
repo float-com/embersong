@@ -7,6 +7,7 @@ signal closed(meta: Dictionary)
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
@@ -34,7 +35,7 @@ func open_for_slot(slot: int) -> void:
 	save_slot = slot
 	meta = SaveManager.load_meta(slot)
 	choice = 0
-	status_message = "选择升级项并按 Enter / F 确认锻造。新购起手成长将于下次出发时生效。"
+	status_message = "轻触选中项目确认锻造，下次出发生效。" if InputRouter.touch_prompts() else "选择升级项并按 Enter / F 确认锻造。新购起手成长将于下次出发时生效。"
 	last_error = OK
 	InputRouter.clear()
 	show()
@@ -43,6 +44,7 @@ func open_for_slot(slot: int) -> void:
 
 
 func dismiss() -> void:
+	Feedback.play(self,_back_rect(),&"ui_cancel")
 	hide()
 	get_tree().paused = false
 	InputRouter.clear()
@@ -53,6 +55,7 @@ func try_buy(index: int = -1) -> Error:
 	var idx: int = choice if index < 0 else index
 	if idx < 0 or idx >= MetaUpgrades.UPGRADE_IDS.size():
 		return ERR_INVALID_PARAMETER
+	Feedback.play(self,_row_rect(idx))
 	var id: StringName = MetaUpgrades.UPGRADE_IDS[idx]
 	var res: Dictionary = SaveManager.purchase_upgrade(save_slot, id)
 	last_error = res.error
@@ -121,6 +124,7 @@ func _input(event: InputEvent) -> void:
 			return
 		_stick = true
 		choice = posmod(choice + (1 if m.axis_value > 0.0 else -1), MetaUpgrades.UPGRADE_IDS.size())
+		Feedback.play(self,_row_rect(choice),&"ui_hover")
 		queue_redraw()
 		return
 	if not event.is_pressed():
@@ -131,9 +135,11 @@ func _input(event: InputEvent) -> void:
 		try_buy(choice)
 	elif event.is_action_pressed(&"move_down"):
 		choice = posmod(choice + 1, MetaUpgrades.UPGRADE_IDS.size())
+		Feedback.play(self,_row_rect(choice),&"ui_hover")
 		queue_redraw()
 	elif event.is_action_pressed(&"move_up"):
 		choice = posmod(choice - 1, MetaUpgrades.UPGRADE_IDS.size())
+		Feedback.play(self,_row_rect(choice),&"ui_hover")
 		queue_redraw()
 	elif event is InputEventKey:
 		var k: int = (event as InputEventKey).physical_keycode - KEY_1
@@ -152,6 +158,7 @@ func _click(at: Vector2) -> void:
 				try_buy(i)
 			else:
 				choice = i
+				Feedback.play(self,_row_rect(i),&"ui_hover")
 				queue_redraw()
 			return
 
@@ -203,7 +210,8 @@ func _draw() -> void:
 
 	var foot_col: Color = JADE if last_error == OK else RED
 	draw_string(font, Vector2(p.position.x + 32.0, p.end.y - 44.0), status_message, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, foot_col)
-	draw_string(font, Vector2(p.position.x + 32.0, p.end.y - 18.0), "↑↓ 选择   Enter / F 确认锻造   1–5 快速锻造   Esc 返回   ·   满级累计 %d 魂晶" % MetaUpgrades.total_max_cost(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, SMOKE)
+	var hint := "轻触选择，再次轻触确认   ·   满级累计 %d 魂晶" if InputRouter.touch_prompts() else "↑↓ 选择   Enter / F 确认锻造   1–5 快速锻造   Esc 返回   ·   满级累计 %d 魂晶"
+	draw_string(font, Vector2(p.position.x + 32.0,p.end.y - 18.0),hint % MetaUpgrades.total_max_cost(),HORIZONTAL_ALIGNMENT_LEFT,-1,14,SMOKE)
 
 
 func _center(text: String, at: Vector2, px: int, col: Color) -> void:

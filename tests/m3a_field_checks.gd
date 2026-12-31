@@ -296,6 +296,7 @@ func _hidden(label: String) -> void:
 
 func _modals() -> void:
 	_enter("r0")
+	SettingsManager.set_value(&"joystick_mode","floating",false)
 	game._show_touch(true)
 	await _ticks(2)
 	var pad := game.level.touch
@@ -305,6 +306,7 @@ func _modals() -> void:
 	_check(pad._press(32,attack) and InputRouter.pressed(&"attack"),"simultaneous touch attack held")
 	game.pause_run()
 	_check(pad._fingers.is_empty() and not InputRouter.pressed(&"attack") and pad._joystick_id==pad.NO_FINGER,"opening modal cancels both fingers")
+	SettingsManager.set_value(&"joystick_mode","fixed",false)
 	await _hidden("pause")
 	game._choice(1)
 	await _hidden("atlas")

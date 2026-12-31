@@ -15,27 +15,39 @@
   <img src="https://img.shields.io/badge/Outfits-8_Unique_Skins-8e44ad?style=flat-square" alt="8 Unique Skins" />
   <img src="https://img.shields.io/badge/BGM-4_Original_Tracks-c0392b?style=flat-square" alt="4 Original BGM Tracks" />
   <img src="https://img.shields.io/badge/Achievements-18_(10%2B8_Hidden)-e63946?style=flat-square" alt="18 Achievements" />
-  <img src="https://img.shields.io/badge/Tests-2593_Passing-2e7d32?style=flat-square" alt="2593 Passing" />
+  <img src="https://img.shields.io/badge/Tests-3126_Passing-2e7d32?style=flat-square" alt="3126 Passing" />
   <img src="https://img.shields.io/badge/Seed_Stress-100k_%2F_2.18M_States-1565c0?style=flat-square" alt="100k Seeds / 2.18M States Verified" />
-  <img src="https://img.shields.io/badge/Milestone-M4C_Verified-2e7d32?style=flat-square" alt="M4C Verified" />
+  <img src="https://img.shields.io/badge/Milestone-M4D_Verified-2e7d32?style=flat-square" alt="M4D Verified" />
 </p>
 
 </div>
 
 ---
 
-## 🖼️ 实机画面画廊（M4C · 新版电影级封面、8 套真差异化皮肤、重绘前厅与血月终战）
+## 🖼️ 实机画面画廊（M4C – M4D · 新版主封面、手机大钮与双摇杆、8 套真差异化皮肤、重绘前厅与血月终战）
 
-### 1. 新版暗黑国风主封面 · 皮肤实时联动光影
+### 1. 新版暗黑国风主封面 · 立体主按钮引导与皮肤联动
 
 <div align="center">
-  <img src="docs/showcase/m4c/cover-default.png" alt="《烬火长歌》M4C 新版电影级主封面（往生堂堂主）" width="100%" />
+  <img src="docs/showcase/m4d/phone-title.png" alt="《烬火长歌》M4D 新版主封面：朱红鎏金开始游戏主按钮与三槽徽章" width="100%" />
 </div>
 <div align="center">
   <img src="docs/showcase/m4c/cover-nether.png" alt="切换皮肤实时联动封面主视觉与光色氛围（幽冥青焰）" width="100%" />
 </div>
 
-### 2. 八套胡桃皮肤「真·差异化外观」× 堂主衣柜实时试装
+### 2. 移动端人机工学重构 · 20:9 手机大钮精简与固定/随手双摇杆
+
+<div align="center">
+  <img src="docs/showcase/m4d/phone-hall-entry.png" alt="20:9 手机往生堂前厅：场景精简大钮与右侧无妄坡石门出发引导" width="100%" />
+</div>
+<div align="center">
+  <img src="docs/showcase/m4d/phone-combat.png" alt="20:9 手机无妄坡战斗：大拇指黄金扇形大钮与纯触控清爽布局" width="100%" />
+</div>
+<div align="center">
+  <img src="docs/showcase/m4d/phone-settings.png" alt="系统设置新增固定摇杆 / 随手摇杆双模式自由切换" width="100%" />
+</div>
+
+### 3. 八套胡桃皮肤「真·差异化外观」× 堂主衣柜实时试装
 
 <div align="center">
   <img src="docs/showcase/m4c/outfits-8.png" alt="八套胡桃专属分层饰品、独立画稿肖像、专属刀光与 Q 巨幽灵全景图鉴" width="100%" />
@@ -44,13 +56,13 @@
   <img src="docs/showcase/m4c/wardrobe.png" alt="新版堂主衣柜：实时切换动作与蝶舞展开预览" width="100%" />
 </div>
 
-### 3. 往生堂前厅像素美术重绘 · 六座互动站位与暖灯月窗
+### 4. 往生堂前厅像素美术重绘 · 六座互动站位与暖灯月窗
 
 <div align="center">
   <img src="docs/showcase/m4c/hall-wide.png" alt="重绘后的往生堂前厅全景：朱红木柱、八角月窗与六座精修交互站位" width="100%" />
 </div>
 
-### 4. 无妄煞影 Boss 精修 · 顶部血条零遮挡 × 血月二阶段与安神秘法
+### 5. 无妄煞影 Boss 精修 · 顶部血条零遮挡 × 血月二阶段与安神秘法
 
 <div align="center">
   <img src="docs/showcase/m4c/boss-p1.png" alt="无妄煞影一阶段精修本体与全新顶部血条架势条" width="100%" />
@@ -183,7 +195,7 @@
 
 ---
 
-## 🧪 自动化验证与压测（2,593 / 2,593 通过）
+## 🧪 自动化验证与压测（3,126 / 3,126 通过）
 
 建议在隔离 `%APPDATA%` / `%TEMP%` 与独立 `EMBERSONG_SETTINGS_PATH` 环境下运行，绝不触碰正式玩家存档与 `user://settings.cfg`：
 
@@ -202,7 +214,7 @@ $env:EMBERSONG_SETTINGS_PATH = Join-Path $iso "settings.cfg"
 $env:EMBERSONG_PREVIEW_OUT = Join-Path $iso "preview"
 New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:TEMP,$env:EMBERSONG_PREVIEW_OUT | Out-Null
 try {
-    # 1. 全量 2,593 项无头自动化断言（M1-M3B.4 2,416 + M4B 9 + M4C 168）
+    # 1. 全量 3,126 项无头自动化断言（M1-M4C 2,593 + M4D 533）
     & $godot --headless --path $root --script "res://tests/run_tests.gd"
 
     # 2. 主场景 180 帧无头冒烟检查
@@ -241,6 +253,7 @@ try {
 | **M3B（M3B.1 – M3B.4）** | **关底双阶段 Boss「无妄煞影」**、往生堂前厅 6 站与 5 项魂炉成长、0～2 劫难度与双精英、8 套胡桃装束、18 项显/隐藏成就、独立设置与三槽管理、全链路存档归属/防覆写/溢出校验与双主混输 HUD | ✅ 已通过验收 | [CODEX_M3B_PROMPT.md](CODEX_M3B_PROMPT.md) · [M3B_PLAYTEST.md](M3B_PLAYTEST.md) · [M3B_4_PLAYTEST.md](M3B_4_PLAYTEST.md) |
 | **M4B** | Windows 64 位绿色发布包与 Android `arm64-v8a` 签名 APK 构建与零泄漏审计、平板 `1.30×` 触控与浮动摇杆修复、内嵌 SIL OFL `Noto Sans SC` 安卓中文兜底字体 | ✅ 已通过验收 | [m4b_export_checks.gd](tests/m4b_export_checks.gd) |
 | **M4C** | **电影级主封面重构与皮肤联动**、**8 套皮肤真差异化（分层饰品 / 独立画稿肖像 / 专属刀光与 Q 巨幽灵）**、往生堂前厅重绘、无妄煞影精修与顶部血条零遮挡、4 首原创国风 BGM 与音效强化、M3B.3 遗留 3 项边界全清零（**2,593 / 2,593** + 外部复审 **10 / 10**） | ✅ 已通过验收 | [CODEX_M4C_PROMPT.md](CODEX_M4C_PROMPT.md) · [M4C_PLAYTEST.md](M4C_PLAYTEST.md) |
+| **M4D** | **真机移动端体验与核心手感重构**：主封面朱红鎏金开始游戏主 CTA、全 UI 四类古风音效/按压反馈与 0.18s 墨韵转场、前厅石门出发指引；**彻底修复二段跳爬台阶**（40–50ms 快点跳高由 41–49px 提升至 106–108px、30° 斜下防误落枪、矮台阶不反踢、边缘自动翻台与顶角微推）；手机触控大钮重构与四场景按需精简；**固定摇杆 / 随手摇杆双模式自选**与手机端桌面词清理（**3,126 / 3,126** + 96 组布局矩阵全绿） | ✅ 已通过验收 | [CODEX_M4D_MOBILE_UX_PROMPT.md](CODEX_M4D_MOBILE_UX_PROMPT.md) · [M4D_PLAYTEST.md](M4D_PLAYTEST.md) |
 | **M4A** | 第二大关新生物群落、关间「往生驿站」、4～5 种高阶新敌人与二号双阶段关底 Boss（完整双大关肉鸽循环） | 📋 规划中 | 待立项 |
 
 ---

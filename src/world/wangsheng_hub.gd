@@ -25,6 +25,8 @@ const UiType = preload("res://src/ui/ui_type.gd")
 const HUB_WIDTH: float = 960.0
 const FLOOR_Y: int = 240
 const SLACK_SECONDS: float = 25.0
+const STATION_ACTIONS := {&"courtyard_door":"练功", &"wardrobe":"衣柜", &"weapon_rack":"兵器架",
+	&"soul_furnace":"魂炉", &"archive_wall":"碑廊", &"wuwang_gate":"出发闯关"}
 
 
 class Station extends RefCounted:
@@ -79,7 +81,8 @@ func _ready() -> void:
 	_setup_shadows([player])
 	GameEvents.screen_shake.connect(_shake)
 	SettingsManager.settings_changed.connect(_on_settings_changed)
-	hud.notice("往生堂前厅 · 靠近站点按 F 互动，最右侧石门开启无妄夜行")
+	_refresh_hints(true)
+	InputRouter.device_changed.connect(_on_device_changed)
 
 
 func _load_saved_loadout() -> void:
@@ -245,8 +248,6 @@ func _setup_ui() -> void:
 	hud = Hud.new()
 	hud.player = player
 	hud.custom_header = "往生堂 · 前厅"
-	hud.custom_subline = "F 互动站点   ·   魂晶 %d   ·   最高 %d 劫" % [int(meta.get("soul_crystals", 0)), int(meta.get("highest_heat", 0))]
-	hud.custom_controls_hint = "A D  走动     空格  跳跃     F  站点互动     Esc  前厅菜单     B  气泡"
 	hud.back_label = "菜单"
 	hud.hide_training_hints = true
 	ui_layer.add_child(hud)
@@ -255,6 +256,7 @@ func _setup_ui() -> void:
 	_prompt_layer.set(&"hub", self)
 	ui_layer.add_child(_prompt_layer)
 	touch = Touch.new()
+	touch.set_context(&"hub")
 	touch.player = player
 	ui_layer.add_child(touch)
 	_last_touch_mode = SettingsManager.touch_mode
@@ -286,6 +288,39 @@ func _on_settings_changed() -> void:
 			_touch_enabled = SettingsManager.default_touch_visible()
 			touch.set_overlay(_touch_enabled)
 			hud.set_touch_shown(_touch_enabled)
+			_refresh_hints(true)
+
+
+func _on_device_changed(_device: StringName) -> void:
+	_refresh_hints()
+
+
+func _refresh_hints(welcome := false) -> void:
+	var pad := InputRouter.active_device == &"gamepad"
+	var mobile := _touch_enabled and not pad
+	var stats := "魂晶 %d   ·   最高 %d 劫" % [int(meta.get("soul_crystals",0)), int(meta.get("highest_heat",0))]
+	hud.custom_subline = stats if mobile else (hud._gamepad(&"interact") if pad else "F") + " 互动站点   ·   " + stats
+	hud.custom_controls_hint = "左摇杆走动，靠近站点轻触「互动」" if mobile else "A D  走动     空格  跳跃     F  站点互动     Esc  前厅菜单     B  气泡"
+	if welcome:
+		if mobile:
+			hud.notice("向右走到无妄坡石门，轻触「出发闯关」")
+		else:
+			hud.notice("往生堂前厅 · 靠近站点按 %s 互动，最右侧石门开启无妄夜行" % [hud._gamepad(&"interact") if pad else "F"])
+
+
+func station_hint(st: Station) -> String:
+	if InputRouter.active_device == &"gamepad":
+		return hud._gamepad(&"interact") + " 互动 · " + st.subtitle
+	return ("互动 · " if _touch_enabled else "F 互动 · ") + st.subtitle
+
+
+func gate_guide_alpha() -> float:
+	if has_open_modal() or stations.is_empty():
+		return 0.0
+	var gate: Station = stations.back()
+	if nearest_station() == gate:
+		return 0.0
+	return lerpf(0.33,1.0,smoothstep(52,245,absf(gate.at.x-player.position.x)))
 
 
 func has_open_modal() -> bool:
@@ -318,6 +353,10 @@ func _physics_process(delta: float) -> void:
 		_touch_enabled = not _touch_enabled
 		touch.set_overlay(_touch_enabled)
 		hud.set_touch_shown(_touch_enabled)
+		_refresh_hints(true)
+	if _touch_enabled:
+		var near := nearest_station()
+		touch.set_interact_prompt(near != null, STATION_ACTIONS[near.id] if near != null else "互动")
 	if InputRouter.consume(&"toggle_bubbles"):
 		hud.toggle_bubbles()
 	if InputRouter.consume(&"pause"):
@@ -375,7 +414,7 @@ func interact() -> bool:
 		return false
 	var st := nearest_station()
 	if st == null:
-		hud.notice("走到站点前按 F 互动")
+		hud.notice("走近站点，轻触亮起的互动按钮" if _touch_enabled else "走到站点前按 F 互动")
 		return false
 	idle_seconds = 0.0
 	if slacking_triggered:
@@ -448,7 +487,7 @@ func _open_weapon_slot_picker(slot_idx: int) -> void:
 		var detail: String = _weapon_brief(id) if legal else ("尚未收录（地牢装备解锁）" if not owned else ("另一槽位已携带" if id == other else "至少保留一把主武器"))
 		opts.append(Menu.Option.new(w.display_name, detail, Armory.icon(id), Armory.COLORS[id], legal))
 	menu.present("选择槽位 %d 兵器" % (slot_idx + 1), "兵器陈列架    /    已藏 %d / 6" % unlocked.size(),
-		"选定合法起手兵器，按 Esc 返回陈列架。", opts)
+		"选定起手兵器，轻触返回可回到陈列架。" if _touch_enabled else "选定合法起手兵器，按 Esc 返回陈列架。", opts)
 
 
 func _weapon_brief(id: StringName) -> String:
@@ -601,7 +640,7 @@ func _on_wardrobe_closed(equipped_id: StringName) -> void:
 
 func _on_furnace_closed(updated_meta: Dictionary) -> void:
 	meta = updated_meta
-	hud.custom_subline = "F 互动站点   ·   魂晶 %d   ·   最高 %d 劫" % [int(meta.get("soul_crystals", 0)), int(meta.get("highest_heat", 0))]
+	_refresh_hints()
 	touch.set_modal(false)
 
 
@@ -698,6 +737,25 @@ class _HallDetails extends Node2D:
 class _HubOverlay extends Control:
 	var hub: Node
 
+	func _draw_guide(alpha: float) -> void:
+		var safe := UiType.safe_rect(get_viewport())
+		var side := 1.0 if hub.player.position.x <= hub.stations.back().at.x else -1.0
+		var pulse := 0.5+0.5*sin(hub._clock * 3.2)
+		var origin := Vector2(safe.end.x-172,safe.position.y+142).round()
+		draw_set_transform(origin)
+		var shape := PackedVector2Array([Vector2(-138,0),Vector2(-116,-24),Vector2(106,-24),
+			Vector2(133,0),Vector2(106,24),Vector2(-116,24),Vector2(-138,0)])
+		draw_colored_polygon(shape.slice(0,6),Color("#451922",0.94*alpha))
+		draw_polyline(shape,Color("#f6c279",alpha),1.7,true)
+		draw_line(Vector2(-110,-19),Vector2(100,-19),Color("#fd936b",alpha*0.48))
+		draw_line(Vector2(-110,19),Vector2(100,19),Color("#fd936b",alpha*0.48))
+		draw_string(UiType.font(),Vector2(-106,6),"无妄坡石门 · 出发闯关",HORIZONTAL_ALIGNMENT_CENTER,189,18,Color("#ffedbc",alpha))
+		for j: int in 2:
+			var tip := Vector2(97 + side * (5*pulse+10*j),0)
+			draw_polyline(PackedVector2Array([tip-Vector2(8*side,9),tip,tip-Vector2(8*side,-9)]),
+				Color("#ffd675",alpha*(1.0-0.4*j)),3.0,true)
+		draw_set_transform(Vector2.ZERO)
+
 	func _ready() -> void:
 		mouse_filter = MOUSE_FILTER_IGNORE
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -708,17 +766,15 @@ class _HubOverlay extends Control:
 		var font: Font = UiType.font()
 		var disp: Font = UiType.display_font()
 		var near: Station = hub.call(&"nearest_station")
-		var button := "F"
-		if InputRouter.active_device == &"gamepad":
-			button = hub.hud._gamepad(&"interact")
-		elif hub.get(&"_touch_enabled"):
-			button = "记录"
+		var guide: float = hub.call("gate_guide_alpha")
+		if guide > 0.0:
+			_draw_guide(guide)
 		for st: Station in hub.get(&"stations"):
 			var active: bool = st == near
 			var height := 136 if st.id == &"wuwang_gate" else 94
 			var p: Vector2 = (hub.player.get_canvas_transform() * (st.at - Vector2(0, height))).round()
 			var sz := 18 if active else 17
-			var label := button + " 互动 · " + st.subtitle if active else st.label
+			var label: String = hub.call("station_hint",st) if active else st.label
 			var face := font if active else disp
 			var w := face.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 			if p.x < w * 0.5 + 14.0 or p.x > size.x - w * 0.5 - 14.0:

@@ -11,8 +11,11 @@ const UP_GRAVITY: float = 980.0
 const DOWN_GRAVITY: float = 1540.0
 const MAX_FALL_SPEED: float = 480.0
 const JUMP_VELOCITY: float = -348.0
-const DOUBLE_JUMP_VELOCITY: float = -318.0
-const JUMP_CUT: float = 0.48
+const DOUBLE_JUMP_VELOCITY: float = -338.0
+const MIN_JUMP_HOLD: float = 0.095
+const JUMP_CUT: float = 0.62
+# Preserve part of the first arc when a second tap replaces it before the apex.
+const QUICK_JUMP_RISE: float = 51.0
 const WALL_SLIDE_SPEED: float = 65.0
 const WALL_JUMP_X: float = 215.0
 const WALL_JUMP_Y: float = -335.0

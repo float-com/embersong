@@ -281,6 +281,7 @@ func _check_input_and_wardrobe(room: Court, saves: SaveService) -> void:
 	await _frames(2)
 	_key(KEY_F9, false)
 	_check(room.touch.overlay_visible(), "F9 enables desktop touch preview")
+	SettingsManager.set_value(&"joystick_mode","floating",false)
 	var touch_down: InputEventScreenTouch = InputEventScreenTouch.new()
 	touch_down.index = 0
 	touch_down.position = Vector2(110, 560)
@@ -307,6 +308,7 @@ func _check_input_and_wardrobe(room: Court, saves: SaveService) -> void:
 	release.pressed = false
 	get_tree().root.push_input(release, true)
 	_check(InputRouter.axis().is_zero_approx(), "Releasing touch clears movement")
+	SettingsManager.set_value(&"joystick_mode","fixed",false)
 	_mouse(MOUSE_BUTTON_LEFT, true, _touch_center(room, 3))
 	_check(InputRouter.consume(&"parry") and not InputRouter.consume(&"attack"), "F9 mouse press on umbrella is not a weapon strike")
 	_mouse(MOUSE_BUTTON_LEFT, false, _touch_center(room, 3))

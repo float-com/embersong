@@ -69,6 +69,7 @@ func _ready() -> void:
 	hud.dummy = dummy
 	interface.add_child(hud)
 	touch = Touch.new()
+	touch.set_context(&"training")
 	touch.player = player
 	interface.add_child(touch)
 	_last_touch_mode = SettingsManager.touch_mode

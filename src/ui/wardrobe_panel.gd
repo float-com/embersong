@@ -12,6 +12,7 @@ const Accessories = preload("res://src/art/outfit_accessories.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
@@ -61,6 +62,7 @@ func open_for_slot(slot: int) -> void:
 
 
 func dismiss() -> void:
+	Feedback.play(self,_back_rect(),&"ui_cancel")
 	hide()
 	get_tree().paused = false
 	InputRouter.clear()
@@ -77,6 +79,7 @@ func is_owned(id: StringName) -> bool:
 
 
 func try_equip_selected() -> bool:
+	Feedback.play(self,_equip_rect())
 	var outfit: Outfits.Outfit = selected_outfit()
 	if not is_owned(outfit.id):
 		status_message = "尚未永久解锁该装束，仅可预览。"
@@ -103,6 +106,7 @@ func try_equip_selected() -> bool:
 
 
 func cycle_pose() -> void:
+	Feedback.play(self,_pose_rect())
 	pose_idx = (pose_idx + 1) % POSES.size()
 	_clock = 0.48 if enhanced else 0.0
 	_update_preview()
@@ -153,6 +157,7 @@ func _back_rect() -> Rect2:
 
 
 func toggle_dance() -> void:
+	Feedback.play(self,_dance_rect())
 	enhanced = not enhanced
 	_clock = 0
 	_update_preview()
@@ -233,6 +238,7 @@ func _input(event: InputEvent) -> void:
 
 func _move_sel(delta: int) -> void:
 	selected_idx = posmod(selected_idx + delta, _outfits.size())
+	Feedback.play(self,_card_rect(selected_idx),&"ui_hover")
 	status_message = ""
 	_sync_preview_palette()
 	queue_redraw()
@@ -257,6 +263,7 @@ func _click(at: Vector2) -> void:
 				try_equip_selected()
 			else:
 				selected_idx = i
+				Feedback.play(self,_card_rect(i),&"ui_slot")
 				status_message = ""
 				_sync_preview_palette()
 				queue_redraw()
@@ -374,13 +381,14 @@ func _draw() -> void:
 	draw_string(UiType.font(), title + Vector2(181, -4), o.subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, PAPER)
 	_button(_back_rect(), "返回", GOLD)
 	_live_stage(o, tone)
-	_button(_pose_rect(), "X   切换动作  ·  " + POSE_LABELS[pose_idx], GOLD)
-	_button(_dance_rect(), "E   " + ("收起蝶舞" if enhanced else "试招  ·  彼岸蝶舞"), tone, enhanced)
+	var touch := InputRouter.touch_prompts()
+	_button(_pose_rect(), ("" if touch else "X   ")+"切换动作  ·  " + POSE_LABELS[pose_idx], GOLD)
+	_button(_dance_rect(), ("" if touch else "E   ") + ("收起蝶舞" if enhanced else "试招  ·  彼岸蝶舞"), tone, enhanced)
 	var label := "已穿着出战" if equipped else ("换装出战" if owned else "尚未解锁  ·  仅可预览")
 	_button(_equip_rect(), label, JADE if owned else SMOKE, owned and not equipped)
 	if not status_message.is_empty():
 		_center(status_message, _equip_rect().get_center() + Vector2(0, 55), 14, JADE if owned else RED)
-	var hint := "方向键挑选     Enter / F 换装     Esc 返回"
+	var hint := "轻触装束预览，再次轻触换装" if touch else "方向键挑选     Enter / F 换装     Esc 返回"
 	draw_string(UiType.font(), Vector2(p.position.x + 27, p.end.y - 39), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, SMOKE)
 
 

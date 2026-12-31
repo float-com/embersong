@@ -3,6 +3,7 @@ extends Control
 ## The overlay alone continues to receive input while the world is paused.
 
 const Type = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 const Gen = preload("res://src/core/dungeon_generator.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 const Bestiary = preload("res://src/art/night_bestiary.gd")
@@ -570,17 +571,27 @@ func _back_rect() -> Rect2:
 	return _back_rect_for(_panel())
 
 
+func _choose(item: int) -> void:
+	if item < 0:
+		Feedback.play(self,_back_rect(),&"ui_cancel")
+	else:
+		Feedback.play(self,_item_rect(item))
+	chosen.emit(item)
+
+
 func _point(at: Vector2, pressed: bool) -> void:
 	if allow_back and (_back_rect().has_point(at) or not _panel().has_point(at) or run_map != null):
 		if pressed:
-			chosen.emit(-1)
+			_choose(-1)
 		return
 	for i: int in options.size():
 		if options[i].enabled and _item_rect(i).has_point(at):
+			if choice != i and not pressed:
+				Feedback.play(self,_item_rect(i),&"ui_hover")
 			choice = i
 			queue_redraw()
 			if pressed:
-				chosen.emit(i)
+				_choose(i)
 			return
 
 
@@ -601,7 +612,7 @@ func _input(event: InputEvent) -> void:
 		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
 			_point(mouse.position, true)
 		elif mouse.pressed and mouse.button_index == MOUSE_BUTTON_RIGHT and allow_back:
-			chosen.emit(-1)
+			_choose(-1)
 		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -623,30 +634,33 @@ func _input(event: InputEvent) -> void:
 		return
 	var pad_back: bool = event is InputEventJoypadButton and event.is_action_pressed(&"dash")
 	if allow_back and (pad_back or event.is_action_pressed(&"ui_cancel") or event.is_action_pressed(&"pause") or (run_map != null and event.is_action_pressed(&"map"))):
-		chosen.emit(-1)
+		_choose(-1)
 		return
 	if run_map != null:
 		if event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"jump") or event.is_action_pressed(&"interact"):
-			chosen.emit(-1)
+			_choose(-1)
 		return
 	if event is InputEventKey:
 		var key: int = (event as InputEventKey).physical_keycode - KEY_1
 		if key >= 0 and key < options.size() and options[key].enabled:
-			chosen.emit(key)
+			_choose(key)
 			return
 	if event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"jump") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"attack"):
 		if choice < options.size() and options[choice].enabled:
-			chosen.emit(choice)
+			_choose(choice)
 		return
 	var step: int = 0
 	if event.is_action_pressed(&"move_down") or event.is_action_pressed(&"move_right"):
 		step = 1
 	elif event.is_action_pressed(&"move_up") or event.is_action_pressed(&"move_left"):
 		step = -1
+	var previous := choice
 	for i: int in options.size():
 		choice = posmod(choice + step, options.size())
 		if options[choice].enabled:
 			break
+	if previous != choice:
+		Feedback.play(self,_item_rect(choice),&"ui_hover")
 	queue_redraw()
 
 
@@ -695,7 +709,7 @@ func _draw() -> void:
 		hint = "Enter  或  F 确认"
 	if _pad:
 		hint = ("方向键选择     " if options.size() > 1 else "") + InputRouter.confirm_button() + " 确认"
-	elif OS.has_feature("mobile"):
+	elif InputRouter.touch_prompts():
 		hint = "轻触选择"
 	if not options.is_empty() and not options[choice].enabled and allow_back:
 		hint = "暂无可选项目，请返回"

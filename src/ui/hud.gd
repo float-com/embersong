@@ -4,6 +4,8 @@ signal back_requested
 
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
+const Touch = preload("res://src/ui/touch_controls.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 const OutfitCatalog = preload("res://src/core/outfit_catalog.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
@@ -308,6 +310,7 @@ func _input(event: InputEvent) -> void:
 	else:
 		return
 	if _back_box().has_point(at):
+		Feedback.play(self,_back_box())
 		get_viewport().set_input_as_handled()
 		back_requested.emit()
 
@@ -390,6 +393,8 @@ func controls_hint_text() -> String:
 				_gamepad(&"jump"), _gamepad(&"interact"), _gamepad(&"pause")
 			]
 		return "左摇杆  移动      %s  跳跃 / 滑翔      ↓ + 跳  下穿      ↓ + 攻击  落枪      %s  安神秘法" % [_gamepad(&"jump"), _gamepad(&"ultimate")]
+	if _touch_shown:
+		return "左摇杆移动    轻点两次跳跃    摇杆向下 + 跳 下穿    向下 + 攻击 落枪"
 	if not custom_controls_hint.is_empty():
 		return custom_controls_hint
 	return "A D  移动     空格  跳跃 / 滑翔     ↓ + 跳  下穿     ↓ + 攻击  落枪     Q  安神秘法     F  记录断点     B  气泡"
@@ -476,16 +481,12 @@ func _dock_layout(safe: Rect2, at: Vector2, count: int, compact_dock: bool, wide
 	var base_cell: float = (125.0 if compact_dock else 148.0) if (player.in_dungeon or wide_name) else (113.0 if compact_dock else 139.0)
 	if not compact_dock or count <= 0:
 		return {"cell": base_cell, "start_x": at.x - base_cell * float(count) * 0.5}
-	var aspect: float = safe.size.x / maxf(safe.size.y, 1.0)
-	var base_k: float = 0.90 if aspect > 1.72 else 1.10
-	var is_tablet: bool = SettingsManager.touch_preset == "tablet"
-	if is_tablet:
-		base_k *= 1.08
-	var spread: float = 1.16 if is_tablet else 1.0
-	var max_k: float = maxf(0.60, (safe.size.y - 242.0) / (264.0 * spread + 71.0))
-	var k: float = minf(SettingsManager.touch_scale * base_k, max_k)
-	var left_bound: float = safe.position.x + (145.0 + 59.0) * k + 10.0
-	var right_bound: float = safe.end.x - (260.0 * spread + 24.0 + 4.0) * k - 10.0
+	if InputRouter.active_device != &"gamepad":
+		base_cell = 111.0 if wide_name else 104.0
+	var k := Touch.layout_scale_for(safe,SettingsManager.touch_preset,SettingsManager.touch_scale)
+	var span := Touch.dock_span(safe,k,SettingsManager.touch_preset)
+	var left_bound := span.x
+	var right_bound := span.y
 	var avail_w: float = maxf(0.0, right_bound - left_bound)
 	var max_cell: float = floorf((avail_w - pad * 2.0) / float(count))
 	var cell: float = clampf(minf(base_cell, max_cell), 52.0, base_cell)
@@ -778,7 +779,7 @@ func _spawn_floater(at: Vector2, message: String, tint: Color, pixels: int, life
 
 
 func _input_label(action: StringName) -> String:
-	if InputRouter.active_device == &"touch" and _touch_shown:
+	if InputRouter.active_device != &"gamepad" and _touch_shown:
 		return "触控"
 	if InputRouter.active_device == &"gamepad":
 		if action in [&"gadget_1", &"gadget_2"]:

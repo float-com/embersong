@@ -125,6 +125,7 @@ func _enter() -> void:
 	level.hud = hud
 	layer.add_child(hud)
 	level.touch = Touch.new()
+	level.touch.set_context(&"dungeon")
 	level.touch.player = level.player
 	layer.add_child(level.touch)
 	_show_touch(touch_enabled)
@@ -154,7 +155,7 @@ func _enter() -> void:
 				hud.notice("金门应约而开，整备后直面「无妄煞影」")
 			elif run.map.layout >= Gen.M3A:
 				hud.notice("金门应约而开，穿过朱门结算本局")
-		Gen.START: hud.notice("靠近宝匣和石门，按互动键查看")
+		Gen.START: hud.notice("靠近宝匣和石门，轻触「互动」查看" if touch_enabled else "靠近宝匣和石门，按互动键查看")
 	_transitioning = false
 
 
@@ -162,11 +163,18 @@ func _show_touch(enabled: bool) -> void:
 	touch_enabled = enabled
 	level.touch.set_overlay(enabled)
 	hud.set_touch_shown(enabled)
+	_sync_interaction()
+
+
+func _sync_interaction() -> void:
+	if touch_enabled and is_instance_valid(level.touch):
+		level.touch.set_interact_prompt(level.nearest() != null)
 
 
 func _physics_process(delta: float) -> void:
 	if _transitioning or ended:
 		return
+	_sync_interaction()
 	run.elapsed += delta
 	if run.coupon_window > 0.0:
 		run.coupon_window = maxf(0.0, run.coupon_window - delta)

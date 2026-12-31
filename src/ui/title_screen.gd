@@ -5,6 +5,7 @@ extends Control
 const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
 const Art = preload("res://src/art/courtyard_art.gd")
 const Type = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Achievements = preload("res://src/core/achievement_catalog.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
@@ -37,7 +38,8 @@ var accent: Color
 var _key := TextureRect.new()
 var _light := ShaderMaterial.new()
 var _drift := Vector2.ZERO
-var _focus: float = 1.0
+var _pressed := -1
+var _pressed_at := -1.0
 
 
 static func painting(path: String) -> Texture2D:
@@ -114,7 +116,6 @@ func _process(delta: float) -> void:
 	_clock += delta
 	var target := (get_local_mouse_position() / size.max(Vector2.ONE) - Vector2.ONE * 0.5).clamp(Vector2.ONE * -0.5, Vector2.ONE * 0.5)
 	_drift = _drift.lerp(target, 1.0 - exp(-delta * 3.0))
-	_focus = lerpf(_focus, float(mini(choice, 3)), 1.0 - exp(-delta * 19.0))
 	var art := art_rect()
 	_key.position = art.position + _drift * 8 + Vector2(0, sin(_clock * 1.25) * 2.4)
 	_key.size = art.size
@@ -123,22 +124,51 @@ func _process(delta: float) -> void:
 
 
 func item_rect(index: int) -> Rect2:
-	if index < 4:
-		return Rect2(_origin()+Vector2(94,235+index*58),Vector2(418,54))
-	return Rect2(_origin() + Vector2(91 + (index - 4) * 144, 487), Vector2(132,43))
+	var base := _origin()+Vector2(79,0)
+	if index == primary_index():
+		return Rect2(base+Vector2(0,218),Vector2(442,80))
+	if index < 2:
+		return Rect2(base+Vector2(0,309),Vector2(442,49))
+	if index == 2:
+		return Rect2(base+Vector2(0,365),Vector2(442,49))
+	if index == 3:
+		return Rect2(base+Vector2(0,421),Vector2(442,60))
+	return Rect2(base+Vector2((index-4)*150,490),Vector2(142,50))
+
+
+func primary_index() -> int:
+	return 0 if can_continue() else 1
+
+
+func _badge_rect(i: int) -> Rect2:
+	return Rect2(item_rect(3).position+Vector2(188+i*68,6),Vector2(60,48))
+
+
+func _activate(i: int) -> void:
+	_pressed = i
+	_pressed_at = _clock
+	Feedback.play(self,item_rect(i),&"ui_slot" if i == 3 else &"ui_confirm")
+	selected.emit(i)
+
+
+func _switch_slot(number: int) -> void:
+	Feedback.play(self,_badge_rect(number-1),&"ui_slot")
+	reload_slot(number)
 
 
 func _point(at: Vector2, click: bool) -> void:
 	for i: int in TOTAL_ITEMS:
 		if item_rect(i).has_point(at) and (i > 0 or can_continue()):
+			if not click and choice != i:
+				Feedback.play(self,item_rect(i),&"ui_hover")
 			choice = i
 			if click:
 				if i == 3:
-					var number: int = roundi((at.x - item_rect(3).position.x - 226) / 53.0)
-					if number >= 0 and number < 3:
-						reload_slot(number + 1)
-						return
-				selected.emit(i)
+					for j: int in 3:
+						if _badge_rect(j).grow(4).has_point(at):
+							_switch_slot(j+1)
+							return
+				_activate(i)
 			return
 
 
@@ -175,14 +205,16 @@ func _input(event: InputEvent) -> void:
 		choice = posmod(choice + delta, TOTAL_ITEMS)
 		if choice == 0 and not can_continue():
 			choice = posmod(choice + delta, TOTAL_ITEMS)
+		Feedback.play(self,item_rect(choice),&"ui_hover")
 	elif event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"jump") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"attack"):
-		selected.emit(choice)
+		_activate(choice)
 	elif event.is_action_pressed(&"move_left") or event.is_action_pressed(&"move_right"):
 		if choice >= 4:
 			var step_u: int = 1 if event.is_action_pressed(&"move_right") else -1
 			choice = 4 + posmod(choice - 4 + step_u, 3)
+			Feedback.play(self,item_rect(choice),&"ui_hover")
 		else:
-			reload_slot(1 + posmod(slot - 1 + (1 if event.is_action_pressed(&"move_right") else -1),3))
+			_switch_slot(1 + posmod(slot - 1 + (1 if event.is_action_pressed(&"move_right") else -1),3))
 
 
 func _draw() -> void:
@@ -332,71 +364,107 @@ func _logo(base: Vector2) -> void:
 		_diamond(start,3.6,GOLD)
 
 
+func _checkpoint() -> String:
+	if slot_status == &"future":
+		return "新版存档 · 只读"
+	if slot_status == &"corrupted":
+		return "存档损坏 · 已保护"
+	if not can_continue():
+		return "暂无断点"
+	if data.get("mode") != Run.MODE:
+		return "练功庭院"
+	var info: Dictionary = data.get("extras",{})
+	if info.get("pending_settlement","") == "victory":
+		return "待结算 · 无妄煞影已斩"
+	if info.get("pending_settlement","") == "defeat":
+		return "待结算 · 血月终战"
+	if info.get("stage","") == "boss_arena":
+		return "血月终战 · 无妄煞影"
+	return "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]
+
+
+func _bevel(r: Rect2, cut: float, top: Color, bottom: Color, line: Color, thickness := 1.0) -> void:
+	var a := r.position
+	var b := r.end
+	var pts := PackedVector2Array([a+Vector2(cut,0),Vector2(b.x-cut,a.y),Vector2(b.x,a.y+cut),
+		b-Vector2(0,cut),b-Vector2(cut,0),Vector2(a.x+cut,b.y),Vector2(a.x,b.y-cut),a+Vector2(0,cut)])
+	draw_polygon(pts,PackedColorArray([top,top,top,bottom,bottom,bottom,bottom,top]))
+	pts.append(pts[0])
+	draw_polyline(pts,line,thickness,true)
+
+
+func _start_button(r: Rect2, active: bool) -> void:
+	var pulse := 0.5+0.5*sin(_clock*2.05)
+	var center := r.get_center()
+	var gold := Color("#f9c678").lerp(CREAM,0.28*pulse)
+	_glow(center,Color("#ff4624",0.38+0.16*pulse),610,160)
+	_bevel(Rect2(r.position+Vector2(0,5),r.size),13,Color("#8c431f"),Color("#35101a"),Color("#8d5530"),1.6)
+	_bevel(r,13,Color("#cb4025"),Color("#6c0e1a"),gold,2.4)
+	_bevel(r.grow(-5),10,Color("#fc944d42"),Color("#a1161911"),Color("#ffc46c",0.74),1.1)
+	var shine := r.position+Vector2(20,5)
+	draw_line(shine,shine+Vector2(r.size.x-40,0),Color("#fff0a48b"),1.6,true)
+	_glow(shine+Vector2((r.size.x-40)*(0.5+0.46*sin(_clock*1.05)),0),Color("#fff3b2bd"),95,14)
+	_glow(center+Vector2(-123,-15),Color("#ff9e3d56"),224,84)
+	var crest := Vector2(r.position.x+46,center.y)
+	_diamond(crest,24,Color("#ffce82"))
+	_diamond(crest,22,Color("#7f1d1e"))
+	_butterfly(crest,Color("#ffe5a1"),0.82)
+	_text("继续闯关" if can_continue() else "开始游戏",r.position+Vector2(87,38),33,CREAM,Type.display_font())
+	_text(_checkpoint() if can_continue() else "前往往生堂整备并出发",r.position+Vector2(89,62),16,Color("#ffe3b6"))
+	var arrow := Vector2(r.end.x-47,center.y)
+	draw_circle(arrow,23,Color("#570f18a0"),true,-1,true)
+	draw_arc(arrow,23,0,TAU,48,Color(gold,0.86),1.5,true)
+	arrow.x += 2.0+pulse*2.0
+	draw_colored_polygon(PackedVector2Array([arrow+Vector2(-8,-12),arrow+Vector2(10,0),arrow+Vector2(-8,12)]),gold)
+	if active:
+		_diamond(Vector2(r.position.x-12,center.y),4+pulse,GOLD)
+
+
 func _options() -> void:
-	if choice < 4:
-		var point := item_rect(0).position + Vector2(0,27+58*_focus)
-		_glow(point+Vector2(138,0),Color("#c63126c0"),452,87)
-		for i: int in 14:
-			var a := point+Vector2(-8+sin(i*43.0)*12,i*3.15-20)
-			var b := a+Vector2(277+sin(i*47.0)*58,cos(i*67)*3)
-			draw_polygon(PackedVector2Array([a,b,b+Vector2(0,3),a+Vector2(0,3.6)]),
-				PackedColorArray([Color("#b72421a1"),Color("#ab152300"),Color("#ab152300"),Color("#ac271ba0")]))
-		var line := point + Vector2(13,23)
-		_gradient(Rect2(line,Vector2(319,1.4)),GOLD,Color(GOLD,0),0.1,1.0)
-		_glow(line+Vector2(125+sin(_clock*1.6)*121,0),Color("#ffc15bb8"),52,8)
-		_butterfly(point+Vector2(-21,sin(_clock*3)*2),Color("#ff5527"),1.0)
-	for i: int in 4:
-		var box := item_rect(i)
-		var active: bool = i == choice
-		var available: bool = i != 0 or can_continue()
-		var hue: Color = Color("#ffe2a7") if active else (Color("#e1d8c5") if available else Color("#9794a3"))
-		var edge := box.position + Vector2(0,27)
-		_diamond(edge+Vector2(9,0),4.5 if active else 3.0,Color(hue,0.85))
-		_text(NAMES[i],edge+Vector2(29,10),30 if active else 27,hue,Type.display_font())
-		var hint: String = ["暂无断点","无妄坡","自由试招",""][i]
-		if i == 0:
-			if slot_status == &"future":
-				hint = "新版存档（只读）"
-			elif slot_status == &"corrupted":
-				hint = "存档损坏（已保护）"
-			elif available:
-				if data.get("mode") == Run.MODE:
-					var ex: Variant = data.get("extras")
-					if ex is Dictionary and String((ex as Dictionary).get("pending_settlement", "")) == "victory":
-						hint = "待结算 · 无妄煞影已斩"
-					elif ex is Dictionary and String((ex as Dictionary).get("pending_settlement", "")) == "defeat":
-						hint = "待结算 · 血月终战"
-					elif ex is Dictionary and String((ex as Dictionary).get("stage", "dungeon")) == "boss_arena":
-						hint = "血月竞技场 · 无妄煞影"
-					else:
-						hint = "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]
-				else:
-					hint = "练功庭院"
+	for i: int in TOTAL_ITEMS:
+		var r := item_rect(i)
+		var selected_now := choice == i
+		var disabled := i == 0 and not can_continue()
+		if i == _pressed:
+			r = r.grow(-2.8*maxf(0,1-(_clock-_pressed_at)/0.12))
+		if i == primary_index():
+			_start_button(r,selected_now)
+			continue
+		var rim := Color("#93774e") if not selected_now else GOLD
+		var upper := Color("#223941db") if not selected_now else Color("#355055fa")
+		var low := Color("#0e1621ec")
+		if disabled:
+			rim = Color("#41404b")
+			upper = Color("#10101c77")
+			low = Color("#15182088")
+		_bevel(r,7,upper,low,rim,1.75 if selected_now else 1.0)
+		var mid := r.get_center()
+		var color := Color("#8a8890") if disabled else (GOLD if selected_now else CREAM)
+		if selected_now:
+			_diamond(Vector2(r.position.x-11,mid.y),5,GOLD)
+		if i >= 4:
+			var label := UTILITY_NAMES[i-4]
+			var w := Type.font().get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x
+			_text(label,mid+Vector2(-w*0.5,6),18,color)
+			continue
+		var edge := Vector2(r.position.x,mid.y)
+		_diamond(edge + Vector2(23,0),4.0,rim)
+		_text(NAMES[i],edge+Vector2(42,8),21 if disabled else 23,color,Type.display_font())
 		if i == 3:
 			for j: int in 3:
-				var x := edge+Vector2(226+j*53, 0)
-				if j+1 == slot:
-					_diamond(x,19,Color("#7f392e"))
-					_diamond(x,16,Color("#422032"))
-				_text(str(j+1),x+Vector2(-5,7),20,GOLD if slot == j+1 else MIST,Type.numeric_font())
+				var badge := _badge_rect(j)
+				var current := j+1 == slot
+				var bg := Color("#854127") if current else Color("#12202c")
+				_bevel(badge,7,bg,Color("#341b24") if current else low,GOLD if current else rim,1.6)
+				if current:
+					_diamond(badge.get_center()+Vector2(0,16),3,GOLD)
+				_text(str(j+1),badge.get_center()+Vector2(-6,6),23,CREAM if current else MIST,Type.numeric_font())
 		else:
-			_text(hint,edge+Vector2(207,6),16,JADE if i == 0 and available else Color(hue,0.83))
-	for i: int in 3:
-		var box := item_rect(i+4)
-		var sel := i+4 == choice
-		var center := box.get_center()
-		var ink := Color("#6f2327") if sel else Color("#13232bce")
-		var rim := GOLD if sel else Color("#b49369a8")
-		var plate := PackedVector2Array()
-		for p: Vector2 in [Vector2(-66,0),Vector2(-55,-19),Vector2(55,-19),Vector2(66,0),Vector2(55,19),Vector2(-55,19),Vector2(-66,0)]:
-			plate.append(center+p)
-		draw_colored_polygon(plate,ink)
-		draw_polyline(plate,rim,1.1,true)
-		for s: int in [-1,1]:
-			_diamond(center+Vector2(59*s,0),3.5,rim)
-		var name_text := UTILITY_NAMES[i]
-		var w := Type.font().get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
-		_text(name_text,center+Vector2(-w/2,6),17,GOLD if sel else CREAM)
+			var hint: String = [_checkpoint(),"前往往生堂","自由试招"][i]
+			_text(hint,edge+Vector2(218,6),16,color if disabled else JADE)
+			if not disabled:
+				var tip := edge+Vector2(406,0)
+				draw_polyline(PackedVector2Array([tip-Vector2(7,7),tip,tip-Vector2(7,-7)]),GOLD,2,true)
 
 
 func _footer(base: Vector2) -> void:
@@ -421,9 +489,9 @@ func _footer(base: Vector2) -> void:
 	var hint: String = "↑ ↓  选择       Enter  确认       ← →  切换槽位"
 	if _pad:
 		hint = "方向键选择     %s 确认     左右切换槽位" % InputRouter.confirm_button()
-	elif OS.has_feature("mobile"):
-		hint = "轻触菜单进入"
-	_text(hint, base+Vector2(100,682),15,MIST)
+	elif InputRouter.touch_prompts():
+		hint = "轻触「继续闯关」回到断点" if can_continue() else "轻触「开始游戏」进入往生堂，向右走到石门出发"
+	_text(hint, base+Vector2(87,678),16,CREAM if InputRouter.touch_prompts() else MIST)
 
 
 func _text(value: String, at: Vector2, font_size: int, tint: Color, font: Font = null) -> void:

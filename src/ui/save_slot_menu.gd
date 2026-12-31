@@ -11,6 +11,7 @@ const Run = preload("res://src/core/dungeon_run.gd")
 const Achievements = preload("res://src/core/achievement_catalog.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
+const Feedback = preload("res://src/ui/ui_feedback.gd")
 
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
@@ -49,6 +50,7 @@ func open_for_slot(current_slot: int) -> void:
 
 
 func dismiss() -> void:
+	Feedback.play(self,_back_rect(),&"ui_cancel")
 	confirming_delete = false
 	delete_choice = 0
 	hide()
@@ -100,6 +102,7 @@ func _refresh_summaries() -> void:
 
 
 func select_focused_slot() -> void:
+	Feedback.play(self,_use_btn_rect(focus_slot-1),&"ui_slot")
 	active_slot = focus_slot
 	AchievementService.set_active_slot(active_slot)
 	status_message = "已切换至存档槽 %d。" % active_slot
@@ -108,6 +111,7 @@ func select_focused_slot() -> void:
 
 func request_delete(slot: int) -> bool:
 	focus_slot = clampi(slot, 1, 3)
+	Feedback.play(self,_del_btn_rect(focus_slot-1))
 	var sum: Dictionary = _summaries[focus_slot - 1]
 	if sum.state == &"future":
 		status_message = "槽位 %d 含新版存档，已只读锁定，禁止删除。" % focus_slot
@@ -130,6 +134,7 @@ func request_delete(slot: int) -> bool:
 func confirm_delete_action() -> Error:
 	if not confirming_delete:
 		return ERR_INVALID_PARAMETER
+	Feedback.play(self,_confirm_btn_rect(delete_choice),&"ui_cancel" if delete_choice == 0 else &"ui_confirm")
 	if delete_choice != 1:
 		confirming_delete = false
 		status_message = "已取消删除，槽位 %d 原样保留。" % focus_slot
@@ -197,6 +202,7 @@ func _input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			if confirming_delete:
+				Feedback.play(self,_confirm_btn_rect(0),&"ui_cancel")
 				confirming_delete = false
 				queue_redraw()
 			else:
@@ -220,21 +226,25 @@ func _input(event: InputEvent) -> void:
 		_stick = true
 		if confirming_delete and m.axis == JOY_AXIS_LEFT_X:
 			delete_choice = 1 - delete_choice
+			Feedback.play(self,_confirm_btn_rect(delete_choice),&"ui_hover")
 			queue_redraw()
 		elif not confirming_delete and m.axis == JOY_AXIS_LEFT_Y:
 			focus_slot = 1 + posmod(focus_slot - 1 + (1 if m.axis_value > 0.0 else -1), 3)
+			Feedback.play(self,_slot_rect(focus_slot-1),&"ui_hover")
 			queue_redraw()
 		return
 	if not event.is_pressed():
 		return
 	if confirming_delete:
 		if event.is_action_pressed(&"ui_cancel") or event.is_action_pressed(&"pause") or (event is InputEventJoypadButton and event.is_action_pressed(&"dash")):
+			Feedback.play(self,_confirm_btn_rect(0),&"ui_cancel")
 			confirming_delete = false
 			delete_choice = 0
 			status_message = "已取消删除，槽位 %d 原样保留。" % focus_slot
 			queue_redraw()
 		elif event.is_action_pressed(&"move_left") or event.is_action_pressed(&"move_right"):
 			delete_choice = 1 - delete_choice
+			Feedback.play(self,_confirm_btn_rect(delete_choice),&"ui_hover")
 			queue_redraw()
 		elif event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"jump"):
 			confirm_delete_action()
@@ -243,9 +253,11 @@ func _input(event: InputEvent) -> void:
 		dismiss()
 	elif event.is_action_pressed(&"move_down"):
 		focus_slot = 1 + posmod(focus_slot, 3)
+		Feedback.play(self,_slot_rect(focus_slot-1),&"ui_hover")
 		queue_redraw()
 	elif event.is_action_pressed(&"move_up"):
 		focus_slot = 1 + posmod(focus_slot - 2, 3)
+		Feedback.play(self,_slot_rect(focus_slot-1),&"ui_hover")
 		queue_redraw()
 	elif event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"jump"):
 		select_focused_slot()
@@ -318,7 +330,8 @@ func _draw() -> void:
 		_center("新版锁定" if st == &"future" else "删除此槽", db.get_center() + Vector2(0, 5), 14, RED if can_del else SMOKE)
 
 	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 42.0), status_message, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, GOLD)
-	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 18.0), "↑↓ 选槽   Enter 切换使用   Delete 删除（需二次确认）   Esc 返回", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, SMOKE)
+	var hint := "轻触槽位切换使用   ·   删除需要二次确认" if InputRouter.touch_prompts() else "↑↓ 选槽   Enter 切换使用   Delete 删除（需二次确认）   Esc 返回"
+	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 18.0),hint,HORIZONTAL_ALIGNMENT_LEFT,-1,14,SMOKE)
 
 	if confirming_delete:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#050712c4"))

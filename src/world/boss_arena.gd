@@ -147,6 +147,8 @@ func controls_hint() -> String:
 			hud._gamepad(&"interact"),
 			hud._gamepad(&"pause"),
 		]
+	if touch_enabled:
+		return "左摇杆移动   %s   %s   %s   右上角暂停可保存退出" % [jump_desc,r0,r1]
 	return "A D 移动   空格 %s   J %s   K %s   X 换手   R 饮药   Q 安神   F 断点   Esc 暂停" % [jump_desc, r0, r1]
 
 
@@ -308,7 +310,9 @@ func _setup_ui() -> void:
 	_boss_hud.set(&"arena", self)
 	ui_layer.add_child(_boss_hud)
 	touch = Touch.new()
+	touch.set_context(&"boss")
 	touch.player = player
+	touch.boss = boss
 	ui_layer.add_child(touch)
 	_show_touch(touch_enabled)
 

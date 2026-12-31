@@ -35,6 +35,11 @@ const DUNGEON_CUES: Dictionary[StringName, float] = {
 	&"boss_teleport": 0.28, &"boss_pillar": 0.52, &"boss_break": 0.62,
 	&"boss_kill": 0.96, &"hub_forge": 0.52, &"hub_wardrobe": 0.38
 }
+signal ui_cue(cue: StringName)
+
+const UI_CUES: Dictionary[StringName,float] = {
+	&"ui_hover": 0.075, &"ui_confirm": 0.19, &"ui_cancel": 0.14, &"ui_slot": 0.16
+}
 var _coins: Array[AudioStreamPlayer] = []
 var _last_take: int = -1000000
 var _step: int = 0
@@ -55,17 +60,17 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	process_mode = PROCESS_MODE_ALWAYS
-	var cues: Array[StringName] = CUES + DUNGEON_CUES.keys()
+	var cues: Array[StringName] = CUES + DUNGEON_CUES.keys() + UI_CUES.keys()
 	for index: int in cues.size():
 		var cue: StringName = cues[index]
 		var voice: AudioStreamPlayer = AudioStreamPlayer.new()
-		voice.process_mode = PROCESS_MODE_PAUSABLE
+		voice.process_mode = PROCESS_MODE_ALWAYS if UI_CUES.has(cue) else PROCESS_MODE_PAUSABLE
 		voice.name = String(cue).capitalize()
 		voice.max_polyphony = 4
 		voice.volume_db = -7.0
 		voice.stream = _external(cue)
 		if voice.stream == null:
-			var duration: float = DURATIONS[index] if index < CUES.size() else DUNGEON_CUES[cue]
+			var duration: float = DURATIONS[index] if index < CUES.size() else UI_CUES.get(cue,DUNGEON_CUES.get(cue))
 			voice.stream = _synthesize(cue, duration, index)
 		add_child(voice)
 		_voices[cue] = voice
@@ -195,6 +200,8 @@ func pickup() -> void:
 func play(cue: StringName) -> void:
 	if SettingsManager.effective_sfx_gain() <= 0.001:
 		return
+	if UI_CUES.has(cue):
+		ui_cue.emit(cue)
 	var voice: AudioStreamPlayer = _voices.get(cue)
 	if voice != null:
 		voice.play()
@@ -254,6 +261,14 @@ func _impact_layer(profile: Vector4, t: float, noise: float) -> float:
 
 func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> float:
 	match cue:
+		&"ui_hover":
+			return _tone(t,794,0.014)*0.26 + _tone(t,1630,0.009)*0.13 + soft*exp(-68*t)*0.23
+		&"ui_confirm":
+			return _bell(t,986,0.068)*0.61 + _tone(t,470,0.025)*0.28 + _bell(t-0.018,2048,0.034)*0.19
+		&"ui_cancel":
+			return _sweep(t,312,267,0.041)*0.26 + (soft*0.53+noise*0.055)*sin(PI*x)*exp(-11.0*t)
+		&"ui_slot":
+			return _tone(t,525,0.027)*0.35 + _bell(t-0.032,1324,0.041)*0.39 + soft*exp(-47*t)*0.3
 		&"step_stone":
 			return (_tone(t, 215.0, 0.016) * 0.26 + noise * exp(-85.0 * t) * 0.34 + soft * exp(-42.0 * t) * 0.22) * 0.72
 		&"step_wood":

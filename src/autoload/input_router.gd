@@ -20,6 +20,19 @@ var _released: Dictionary[StringName, int] = {}
 var _touch_buttons: Dictionary[StringName, bool] = {}
 var _touch_axis: Vector2 = Vector2.ZERO
 var _trigger_held: Dictionary[StringName, bool] = {}
+var _touch_overlay: Control
+
+
+func touch_prompts() -> bool:
+	return active_device != &"gamepad" and (active_device == &"touch" or OS.has_feature("mobile") or
+		SettingsManager.default_touch_visible() or is_instance_valid(_touch_overlay))
+
+
+func track_touch_overlay(overlay: Control, enabled: bool) -> void:
+	if enabled:
+		_touch_overlay = overlay
+	elif _touch_overlay == overlay:
+		_touch_overlay = null
 
 
 func _ready() -> void:

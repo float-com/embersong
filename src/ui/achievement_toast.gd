@@ -1,6 +1,6 @@
 extends Control
 ## Non-blocking queued notification banner for achievements, outfits, and weapons.
-## Anchored top-center-right above HUD vitals and clear of Boss telegraphs; never steals input.
+## During a boss fight, keep the health bar visible even for queued rewards.
 
 const UiType = preload("res://src/ui/ui_type.gd")
 
@@ -15,6 +15,7 @@ var _active: Dictionary = {}
 var _age: float = 0.0
 var _font: Font
 var _display: Font
+var boss_active := false
 
 
 func _ready() -> void:
@@ -63,21 +64,27 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
-func _draw() -> void:
-	if _active.is_empty() or _font == null:
-		return
+func banner_rect(title: String, sub: String) -> Rect2:
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
-	var alpha: float = clampf(_age / FADE_IN, 0.0, 1.0) * clampf((DISPLAY_SECONDS - _age) / FADE_OUT, 0.0, 1.0)
 	var slide: float = (1.0 - smoothstep(0.0, FADE_IN, _age)) * 18.0
-	var accent: Color = _active.get("color", Color("#ffcf83"))
-	var heading: String = String(_active.get("heading", "成就解锁"))
-	var title: String = String(_active.get("title", ""))
-	var sub: String = String(_active.get("subtitle", ""))
 	var title_w: float = _display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
 	var sub_w: float = _font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 	var w: float = clampf(maxf(title_w, sub_w) + 56.0, 236.0, minf(392.0, safe.size.x - 40.0))
 	var h: float = 68.0 if not sub.is_empty() else 52.0
-	var box := Rect2(roundf(safe.get_center().x - w * 0.5), roundf(safe.position.y + 18.0 - slide), w, h)
+	if boss_active:
+		return Rect2((safe.position + Vector2(28,134-slide)).round(),Vector2(w,h))
+	return Rect2(roundf(safe.get_center().x - w * 0.5), roundf(safe.position.y + 18.0 - slide), w, h)
+
+
+func _draw() -> void:
+	if _active.is_empty() or _font == null:
+		return
+	var alpha: float = clampf(_age / FADE_IN, 0.0, 1.0) * clampf((DISPLAY_SECONDS - _age) / FADE_OUT, 0.0, 1.0)
+	var accent: Color = _active.get("color", Color("#ffcf83"))
+	var heading: String = String(_active.get("heading", "成就解锁"))
+	var title: String = String(_active.get("title", ""))
+	var sub: String = String(_active.get("subtitle", ""))
+	var box := banner_rect(title,sub)
 	var bg := Color(PLATE, PLATE.a * alpha)
 	draw_rect(box, bg)
 	draw_rect(box, Color(accent, 0.85 * alpha), false, 1.5)

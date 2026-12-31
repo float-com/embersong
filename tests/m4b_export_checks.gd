@@ -161,6 +161,7 @@ func _test_tablet_and_multi_aspect_touch() -> void:
 
 func _test_floating_joystick_clears_dock() -> void:
 	screen.size = Vector2i(1280, 720)
+	SettingsManager.set_value(&"joystick_mode","floating",false)
 	SettingsManager.set_value(&"touch_preset", "phone")
 	SettingsManager.set_value(&"touch_scale", 1.0)
 	var arena := _spawn_boss_arena()

@@ -898,6 +898,8 @@ func _item5_courtyard_f9_preview_and_cross_scene(cfg_path: String) -> void:
 	await _ticks(1)
 	var style_ok: bool = court.touch.overlay_visible() and is_equal_approx(court.touch.control_scale, 1.22) and is_equal_approx(court.touch.control_opacity, 0.55) and court.touch.layout_preset == "tablet"
 	# Hold touch attack + joystick drag while F9 preview is ON, then toggle F9 OFF -> held inputs MUST release!
+	# The drag below starts at an arbitrary point and is measured from that finger, not the fixed base.
+	SettingsManager.set_value(&"joystick_mode", "floating", false)
 	var safe_vp := Rect2(Vector2.ZERO, Vector2(screen.size))
 	var k_s: float = court.touch._layout_scale(safe_vp)
 	var atk_center: Vector2 = court.touch._button_center(0, safe_vp, k_s)
@@ -912,6 +914,7 @@ func _item5_courtyard_f9_preview_and_cross_scene(cfg_path: String) -> void:
 	await _ticks(2)
 	var after_f9_off: bool = not court.touch.overlay_visible() and not court.hud._touch_shown
 	var released_after_hide: bool = not InputRouter.pressed(&"attack") and InputRouter.axis().length() < 0.01
+	SettingsManager.set_value(&"joystick_mode", "fixed", false)
 	_key(KEY_B)
 	await _ticks(2)
 	var after_b2_off: bool = not court.touch.overlay_visible() and not court.hud._touch_shown
