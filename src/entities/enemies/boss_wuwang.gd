@@ -243,7 +243,8 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 	_flash_material.set_shader_parameter("flash_color", Color("#ffc65d") if critical else Color("#fff1d7"))
 	var label_kind: StringName = &"critical" if critical and damage_kind == &"normal" else damage_kind
 	var tint: Color = Color("#ff4454") if damage_kind == &"blossom" else Color("#ff7230")
-	CombatEffect.new().play(get_parent(), combat_center(), label_kind if is_alive() else &"death", -facing, tint)
+	var theme := CombatEffect.blossom_theme(owner if damage_kind == &"blossom" else null)
+	CombatEffect.new().play(get_parent(), combat_center(), label_kind if is_alive() else &"death", -facing, tint, 1.0, false, false, theme)
 	GameEvents.damage_number.emit(combat_center(), last_damage, label_kind)
 
 	# LETHAL PRIORITY: if HP hits 0 on the same frame it crosses 50%, Boss dies immediately!
@@ -724,12 +725,14 @@ func _update_visuals() -> void:
 	elif move == &"flame_pillars":
 		pose = BossArt.POSE_ENRAGE
 	_sprite.visible = not hidden_vanish
-	_sprite.texture = BossArt.frame(pose)
+	_sprite.texture = BossArt.frame(pose, phase)
 	_sprite.flip_h = facing < 0.0
 	_deform()
 	_sprite.modulate = Color("#9ceaff") if status.frosted() else (Color("#c5b3e8") if status.oiled() else Color.WHITE)
 	_flash_material.set_shader_parameter("hit_flash", clampf(_flash_left * 4.8, 0.0, 0.65))
 	_mark_sprite.visible = is_alive() and not hidden_vanish and blossom.stacks > 0
+	if _mark_sprite.visible:
+		CombatEffect.dress_blossom(_mark_sprite, _blossom_owner)
 	_mark_sprite.position = Vector2(-12, -62.0 + 2.0 * sin(_clock * 5.0))
 	_light.color = Color("#ff3c4e") if phase == 2 else (Color("#ff4a38") if move == &"wall_charge" else Color("#72dcff"))
 	_light.energy = 0.0 if hidden_vanish else (1.45 if phase == 2 else 1.05) + (0.65 if _windup_left > 0.0 else 0.0)

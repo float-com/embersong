@@ -7,9 +7,9 @@ extends Control
 signal closed(equipped_outfit: StringName)
 
 const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
-const Armory = preload("res://src/art/armory_art.gd")
+const Preview = preload("res://src/art/outfit_preview.gd")
+const Accessories = preload("res://src/art/outfit_accessories.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
-const Weapons = preload("res://src/core/weapon_catalog.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
 
@@ -30,12 +30,8 @@ var status_message: String = ""
 
 var _clock: float = 0.0
 var _outfits: Array[Outfits.Outfit] = []
-var _preview_root := Node2D.new()
-var _body := Sprite2D.new()
-var _layers: Array[Sprite2D] = []
-var _ghost := Sprite2D.new()
-var _pal_mat: ShaderMaterial
-var _ghost_mat: ShaderMaterial
+var _preview_root := Preview.new()
+var enhanced: bool = false
 var _stick: bool = false
 
 
@@ -45,11 +41,6 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_outfits = Outfits.all_outfits()
 	add_child(_preview_root)
-	_preview_root.add_child(_body)
-	_preview_root.add_child(_ghost)
-	_pal_mat = Pixel.palette_material(Outfits.DIRECTOR_COLORS)
-	_ghost_mat = Pixel.palette_material(Outfits.DIRECTOR_COLORS)
-	_ghost.material = _ghost_mat
 	resized.connect(queue_redraw)
 	hide()
 
@@ -60,6 +51,7 @@ func open_for_slot(slot: int) -> void:
 	current_equipped = MetaUpgrades.formal_outfit_for_meta(meta)
 	selected_idx = maxi(0, Outfits.ALL_IDS.find(current_equipped))
 	pose_idx = 0
+	enhanced = false
 	status_message = ""
 	_sync_preview_palette()
 	InputRouter.clear()
@@ -112,75 +104,78 @@ func try_equip_selected() -> bool:
 
 func cycle_pose() -> void:
 	pose_idx = (pose_idx + 1) % POSES.size()
-	queue_redraw()
+	_clock = 0.48 if enhanced else 0.0
+	_update_preview()
 
 
 func _sync_preview_palette() -> void:
-	var o: Outfits.Outfit = selected_outfit()
-	Pixel.set_palette(_pal_mat, o.palette)
-	Pixel.set_palette(_ghost_mat, o.palette)
-	_ghost_mat.set_shader_parameter(&"slot_5", o.bow_color)
-	_ghost_mat.set_shader_parameter(&"slot_1", o.bow_color.lightened(0.25))
+	_clock = 0.0
+	_update_preview()
 
 
 func _panel() -> Rect2:
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
-	var w: float = minf(1020.0, safe.size.x - 48.0)
-	var h: float = minf(610.0, safe.size.y - 36.0)
-	return Rect2((safe.get_center() - Vector2(w, h) * 0.5).round(), Vector2(w, h))
+	var span := Vector2(minf(1160, safe.size.x - 36), minf(660, safe.size.y - 24))
+	return Rect2((safe.get_center() - span * 0.5).round(), span)
+
+
+func _stage() -> Rect2:
+	var p := _panel()
+	var left := roundf(p.size.x * 0.47)
+	return Rect2(p.position + Vector2(left, 87), Vector2(p.size.x - left - 26, p.size.y - 377))
 
 
 func _card_rect(index: int) -> Rect2:
-	var p: Rect2 = _panel()
-	var list_w: float = clampf(p.size.x * 0.52, 260.0, 520.0)
-	var cols: int = 2 if list_w >= 390.0 else 1
-	var col: int = index % cols
-	var row: int = index / cols
-	var cw: float = (list_w - 14.0 * float(cols - 1)) / float(cols)
-	var ch: float = 96.0 if cols == 2 else 52.0
-	var top_y: float = p.position.y + 104.0
-	return Rect2(p.position.x + 28.0 + float(col) * (cw + 14.0), top_y + float(row) * (ch + 10.0), cw, ch)
+	var p := _panel()
+	var span := Vector2(roundf((_stage().position.x - p.position.x - 62) * 0.5), floorf((p.size.y - 199) * 0.25))
+	return Rect2(p.position + Vector2(26, 87) + Vector2(index % 2, index / 2) * (span + Vector2(10, 10)), span)
 
 
 func _equip_rect() -> Rect2:
-	var p: Rect2 = _panel()
-	var rx: float = p.position.x + clampf(p.size.x * 0.52, 260.0, 520.0) + 52.0
-	var rw: float = p.end.x - rx - 28.0
-	return Rect2(rx, p.end.y - 108.0, rw, 44.0)
+	var s := _stage()
+	return Rect2(s.position.x, _panel().end.y - 103, s.size.x, 50)
 
 
 func _pose_rect() -> Rect2:
-	var eq: Rect2 = _equip_rect()
-	return Rect2(eq.position.x, eq.position.y - 46.0, eq.size.x * 0.48, 36.0)
+	var eq := _equip_rect()
+	return Rect2(eq.position - Vector2(0, 57), Vector2(floorf(eq.size.x * 0.5) - 5, 46))
+
+
+func _dance_rect() -> Rect2:
+	var r := _pose_rect()
+	r.position.x = _equip_rect().end.x - r.size.x
+	return r
 
 
 func _back_rect() -> Rect2:
-	var p: Rect2 = _panel()
-	return Rect2(p.end.x - 94.0, p.position.y + 16.0, 76.0, 40.0)
+	var p := _panel()
+	return Rect2(p.end.x - 108, p.position.y + 22, 82, 42)
+
+
+func toggle_dance() -> void:
+	enhanced = not enhanced
+	_clock = 0
+	_update_preview()
+
+
+func _update_preview() -> void:
+	var s := _stage()
+	var pose: StringName = POSES[pose_idx]
+	var seconds := _clock
+	if enhanced and _clock < 0.48:
+		pose = &"skill_e"
+	elif enhanced:
+		seconds -= 0.48
+	_preview_root.position = Vector2(s.position.x + s.size.x * 0.735, s.end.y - 20).round()
+	_preview_root.scale = Vector2.ONE * minf(s.size.x / 153.0, (s.size.y - 26) / 62.0)
+	_preview_root.show_frame(selected_outfit().id, pose, seconds, enhanced)
+	queue_redraw()
 
 
 func _process(delta: float) -> void:
-	if not visible:
-		return
-	var dt: float = delta / maxf(Engine.time_scale, 0.001)
-	_clock += dt
-	var p: Rect2 = _panel()
-	var rx: float = p.position.x + clampf(p.size.x * 0.52, 260.0, 520.0) + 52.0
-	var rw: float = p.end.x - rx - 28.0
-	var pose: StringName = POSES[pose_idx]
-	var clip := Pixel.player_clip(pose)
-	var frame: int = clip.index_at(_clock) if clip != null else floori(_clock * 6.0) % maxi(1, Pixel.frame_count(pose))
-	var encoded: bool = Pixel.apply_player_frame(_body, pose, frame, 1.0)
-	Pixel.apply_weapon_layers(_body, clip, frame, _layers)
-	_body.material = _pal_mat if encoded else null
-	var draw_scale: float = 2.65 / maxf(_body.scale.x, 0.01) if clip != null else 3.5
-	_preview_root.scale = Vector2.ONE * draw_scale
-	_preview_root.position = Vector2(rx + rw * 0.5 + 8.0, p.position.y + 322.0).round()
-	_ghost.texture = Pixel.ghost_frame(floori(_clock * 7.0))
-	_ghost.position = Vector2(-34.0, -30.0 + sin(_clock * 3.0) * 2.0)
-	_ghost.scale = Vector2.ONE * 0.62
-	_ghost.flip_h = false
-	queue_redraw()
+	if visible:
+		_clock += delta / maxf(Engine.time_scale, 0.001)
+		_update_preview()
 
 
 func _input(event: InputEvent) -> void:
@@ -222,6 +217,8 @@ func _input(event: InputEvent) -> void:
 		dismiss()
 	elif event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"jump"):
 		try_equip_selected()
+	elif event.is_action_pressed(&"skill"):
+		toggle_dance()
 	elif event.is_action_pressed(&"swap_weapons") or event.is_action_pressed(&"map"):
 		cycle_pose()
 	elif event.is_action_pressed(&"move_right"):
@@ -248,6 +245,9 @@ func _click(at: Vector2) -> void:
 	if _equip_rect().has_point(at):
 		try_equip_selected()
 		return
+	if _dance_rect().has_point(at):
+		toggle_dance()
+		return
 	if _pose_rect().has_point(at):
 		cycle_pose()
 		return
@@ -263,95 +263,127 @@ func _click(at: Vector2) -> void:
 			return
 
 
+func _portrait(o: Outfits.Outfit, center: Vector2, radius: float, edge: Color) -> void:
+	draw_circle(center, radius + 4, Color("#180f1d"))
+	draw_arc(center, radius + 3, 0, TAU, 96, Color(edge, 0.67), 1.4, true)
+	draw_arc(center, radius, 0, TAU, 96, GOLD, 1.5, true)
+	var half := Vector2.ONE * roundf(radius * 256 / 228)
+	draw_texture_rect(Pixel.portrait(o.portrait_id), Rect2(center - half, half * 2), false)
+
+
+func _diamond(at: Vector2, radius: float, tone: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([
+		at + Vector2.UP * radius, at + Vector2.RIGHT * radius,
+		at + Vector2.DOWN * radius, at + Vector2.LEFT * radius]), tone)
+
+
+func _card(index: int) -> void:
+	var r := _card_rect(index)
+	var outfit := _outfits[index]
+	var active: bool = index == selected_idx
+	var equipped: bool = outfit.id == current_equipped
+	var owned := is_owned(outfit.id)
+	var edge := outfit.particle_color
+	var width := mini(36, floori(r.size.x * 0.15))
+	draw_rect(r, Color("#211923").lerp(edge, 0.19 if active else 0.025))
+	draw_rect(r, Color(edge, 1.0 if active else 0.18), false, 2.0 if active else 1.0)
+	if active:
+		draw_rect(r.grow(-5), Color(GOLD, 0.48), false, 1.0)
+		_diamond(Vector2(r.position.x + 1, r.get_center().y), 6, GOLD)
+	var origin := Vector2(r.position.x + width + 17, r.get_center().y).round()
+	_portrait(outfit, origin, width, edge)
+	var info := origin + Vector2(width + 16, 0)
+	var label: String = "已穿着" if equipped else ("已收藏" if owned else "未解锁")
+	var tone: Color = JADE if equipped else (GOLD if owned else SMOKE)
+	draw_string(UiType.display_font(), info - Vector2(0, 12), outfit.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, PAPER)
+	draw_string(UiType.font(), info + Vector2(0, 13), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, tone)
+	for i: int in 8:
+		draw_rect(Rect2(info + Vector2(i * 14, 25), Vector2(12, 6)), outfit.palette[i])
+
+
+func _live_stage(outfit: Outfits.Outfit, tone: Color) -> void:
+	var s := _stage()
+	var center := s.get_center()
+	var ink := Accessories.colors(outfit.id)
+	var head := Vector2(s.position.x + s.size.x * 0.232, center.y).round()
+	var stage := Vector2(_preview_root.position.x, center.y)
+	var radius: float = floorf(minf(s.size.x * 0.19, s.size.y * 0.41))
+	draw_rect(s, Color("#130f1b"))
+	for i: int in range(20, 0, -1):
+		var r: float = radius * 1.16 * i / 20
+		draw_circle(stage, r, Color(ink[1], 0.035 if enhanced else 0.018))
+		draw_circle(head, r, Color(ink[2], 0.025))
+	draw_arc(stage, radius, -2.85, -0.15, 64, Color(tone, 0.44), 1.2, true)
+	draw_arc(stage, radius - 6, 0.12, 2.8, 64, Color(tone, 0.21), 1, true)
+	for i: int in 29:
+		var u: float = fposmod(_clock * 0.09 + i * 0.27, 1.0)
+		var at := s.position + Vector2(13 + (i * 83) % int(s.size.x - 26), s.size.y * (1.0 - u))
+		_diamond(at, 1 + i % 3, Color(tone, 0.68 * sin(PI * u)))
+	draw_rect(s, Color(tone, 0.42), false, 1.0)
+	for side: int in [-1, 1]:
+		var at := head + Vector2(0, side * (radius + 12))
+		_diamond(at, 4, GOLD)
+		draw_arc(head, radius + 8, side * PI * 0.5 - 1.31, side * PI * 0.5 + 1.31, 64, Color(GOLD, 0.63), 1.2, true)
+	_portrait(outfit, head, radius, tone)
+	draw_line(_preview_root.position + Vector2(-103, 1), _preview_root.position + Vector2(103, 1), Color(tone, 0.46), 1)
+	var labels := Accessories.details(outfit.id)
+	for i: int in 3:
+		var x: float = s.position.x + s.size.x * [0.211, 0.585, 0.862][i]
+		var tag: String = ["造型饰品", "刀光", "大招"][i]
+		_center(tag, Vector2(x, s.end.y + 25), 14, tone)
+		_center(labels[i], Vector2(x, s.end.y + 51), 17, PAPER)
+		if i > 0:
+			var border: float = s.position.x + s.size.x * (0.44 if i == 1 else 0.73)
+			draw_line(Vector2(border, s.end.y + 14), Vector2(border, s.end.y + 53), Color(GOLD, 0.23))
+	var owned := is_owned(outfit.id)
+	var rule := ("已解锁   " if owned else "解锁条件   ") + outfit.unlock_condition
+	_center(rule, Vector2(center.x, s.end.y + 91), 15, JADE if owned else GOLD)
+
+
+func _button(r: Rect2, label: String, color: Color, highlighted: bool = false) -> void:
+	draw_rect(r, Color("#261a25").lerp(color, 0.22 if highlighted else 0.04))
+	draw_rect(r, Color(color, 0.9 if highlighted else 0.43), false, 1.5)
+	if highlighted:
+		_diamond(Vector2(r.position.x + 15, r.get_center().y), 4, GOLD)
+		_diamond(Vector2(r.end.x - 15, r.get_center().y), 4, GOLD)
+	_center(label, r.get_center() + Vector2(0, 6), 17, PAPER if highlighted else color)
+
+
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#060a19c2"))
-	var p: Rect2 = _panel()
-	var font: Font = UiType.font()
-	var disp: Font = UiType.display_font()
-	draw_rect(p, Color("#111727fa"))
-	draw_rect(p, Color("#926e55"), false, 2.0)
-	draw_rect(p.grow(-6.0), Color("#624842"), false, 1.0)
-	var owned_count: int = 0
-	for o: Outfits.Outfit in _outfits:
-		if is_owned(o.id):
-			owned_count += 1
-	draw_string(font, p.position + Vector2(28.0, 34.0), "往生堂前厅 / 妆奁衣柜 / 已藏 %d / %d" % [owned_count, _outfits.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, GOLD)
-	draw_string(disp, p.position + Vector2(28.0, 74.0), "堂主衣橱", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, PAPER)
-	var back: Rect2 = _back_rect()
-	draw_rect(back, Color("#242a3d"))
-	draw_rect(back, Color(SMOKE, 0.5), false, 1.0)
-	_center("返回", back.get_center() + Vector2(0, 5), 15, SMOKE)
-
-	# Left grid of 8 outfits
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#06050edd"))
+	var p := _panel()
+	var o := selected_outfit()
+	var tone := o.particle_color.lerp(PAPER, 0.33)
+	var owned := is_owned(o.id)
+	var equipped := o.id == current_equipped
+	var count := 0
+	for outfit: Outfits.Outfit in _outfits:
+		if is_owned(outfit.id):
+			count += 1
+	draw_rect(p, Color("#17121bee"))
+	draw_rect(p, Color("#997354"), false, 2)
+	draw_rect(p.grow(-6), Color("#714438"), false, 1)
+	for corner: Vector2 in [p.position, p.end, Vector2(p.position.x, p.end.y), Vector2(p.end.x, p.position.y)]:
+		_diamond(corner, 6, GOLD)
+	draw_string(UiType.display_font(), p.position + Vector2(26, 59), "堂主衣橱", HORIZONTAL_ALIGNMENT_LEFT, -1, 35, PAPER)
+	draw_string(UiType.font(), p.position + Vector2(201, 54), "往生堂  ·  妆奁    已藏 %d / %d" % [count, _outfits.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, GOLD)
 	for i: int in _outfits.size():
-		var o: Outfits.Outfit = _outfits[i]
-		var r: Rect2 = _card_rect(i)
-		var owned: bool = is_owned(o.id)
-		var sel: bool = i == selected_idx
-		var eq: bool = o.id == current_equipped
-		draw_rect(r, Color("#352230") if sel else Color("#1c2234"))
-		draw_rect(r, o.particle_color if sel else Color("#52586c", 0.55), false, 2.0 if sel else 1.0)
-		draw_rect(Rect2(r.position, Vector2(4.0, r.size.y)), o.particle_color if owned else Color("#5c6070"))
-		var tag: String = "已出战" if eq else ("已拥有" if owned else "未解锁")
-		var tag_col: Color = JADE if eq else (GOLD if owned else SMOKE)
-		draw_string(disp, r.position + Vector2(14.0, 28.0), o.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, PAPER if owned else SMOKE)
-		var tw: float = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		draw_string(font, Vector2(r.end.x - 10.0 - tw, r.position.y + 24.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tag_col)
-		if r.size.y >= 72.0:
-			draw_string(font, r.position + Vector2(14.0, 50.0), o.subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(o.particle_color, 0.9) if owned else SMOKE)
-			for si: int in 8:
-				var sw := Rect2(r.position.x + 14.0 + float(si) * 18.0, r.position.y + 66.0, 14.0, 14.0)
-				draw_rect(sw, o.palette[si])
-				draw_rect(sw, Color("#0d101b"), false, 1.0)
-
-	# Right live stage box
-	var sel_o: Outfits.Outfit = selected_outfit()
-	var rx: float = p.position.x + clampf(p.size.x * 0.52, 260.0, 520.0) + 52.0
-	var rw: float = p.end.x - rx - 28.0
-	var stage_box := Rect2(rx, p.position.y + 104.0, rw, 232.0)
-	draw_rect(stage_box, Color("#171e31"))
-	draw_rect(stage_box, Color(sel_o.particle_color, 0.55), false, 1.5)
-	draw_string(disp, Vector2(rx, stage_box.end.y + 26.0), sel_o.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, sel_o.particle_color)
-	draw_string(font, Vector2(rx, stage_box.end.y + 46.0), sel_o.subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, PAPER)
-	# Unlock / rule description
-	var rule_y: float = stage_box.end.y + 70.0
-	var rule_text: String = ("已解锁 · " + sel_o.unlock_condition) if is_owned(sel_o.id) else ("解锁条件：" + sel_o.unlock_condition)
-	var wrapped := _wrap(rule_text, rw - 8.0, 14)
-	for li: int in mini(2, wrapped.size()):
-		draw_string(font, Vector2(rx, rule_y + float(li) * 20.0), wrapped[li], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, JADE if is_owned(sel_o.id) else GOLD)
-	# Pose button
-	var pb: Rect2 = _pose_rect()
-	draw_rect(pb, Color("#242b3f"))
-	draw_rect(pb, Color(GOLD, 0.55), false, 1.0)
-	_center("动作：%s (X)" % POSE_LABELS[pose_idx], pb.get_center() + Vector2(0, 5), 13, PAPER)
-	# Equip button
-	var eb: Rect2 = _equip_rect()
-	var can_eq: bool = is_owned(sel_o.id) and sel_o.id != current_equipped
-	draw_rect(eb, Color("#402532") if can_eq else Color("#232736"))
-	draw_rect(eb, JADE if can_eq else Color(SMOKE, 0.45), false, 2.0 if can_eq else 1.0)
-	var btn_label: String = "已穿着出战" if sel_o.id == current_equipped else ("换装出战 (Enter/F)" if is_owned(sel_o.id) else "尚未解锁（仅预览）")
-	_center(btn_label, eb.get_center() + Vector2(0, 6), 17, PAPER if is_owned(sel_o.id) else SMOKE)
+		_card(i)
+	var title := Vector2(_stage().position.x, p.position.y + 57)
+	draw_string(UiType.display_font(), title, o.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 31, tone)
+	draw_string(UiType.font(), title + Vector2(181, -4), o.subtitle, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, PAPER)
+	_button(_back_rect(), "返回", GOLD)
+	_live_stage(o, tone)
+	_button(_pose_rect(), "X   切换动作  ·  " + POSE_LABELS[pose_idx], GOLD)
+	_button(_dance_rect(), "E   " + ("收起蝶舞" if enhanced else "试招  ·  彼岸蝶舞"), tone, enhanced)
+	var label := "已穿着出战" if equipped else ("换装出战" if owned else "尚未解锁  ·  仅可预览")
+	_button(_equip_rect(), label, JADE if owned else SMOKE, owned and not equipped)
 	if not status_message.is_empty():
-		draw_string(font, Vector2(rx, p.end.y - 38.0), status_message, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, JADE if is_owned(sel_o.id) else RED)
-	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 18.0), "方向键挑选    Enter/F 确认装备    X 切换展示动作    Esc 返回（取消预览）", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, SMOKE)
+		_center(status_message, _equip_rect().get_center() + Vector2(0, 55), 14, JADE if owned else RED)
+	var hint := "方向键挑选     Enter / F 换装     Esc 返回"
+	draw_string(UiType.font(), Vector2(p.position.x + 27, p.end.y - 39), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, SMOKE)
 
 
 func _center(text: String, at: Vector2, px: int, col: Color) -> void:
 	var w: float = UiType.font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 	draw_string(UiType.font(), (at - Vector2(w * 0.5, 0.0)).round(), text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
-
-
-static func _wrap(text: String, max_w: float, px: int) -> PackedStringArray:
-	var out := PackedStringArray()
-	var font: Font = UiType.font()
-	var cur: String = ""
-	for i: int in text.length():
-		var ch: String = text[i]
-		if not cur.is_empty() and font.get_string_size(cur + ch, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > max_w:
-			out.append(cur)
-			cur = ch
-		else:
-			cur += ch
-	if not cur.is_empty():
-		out.append(cur)
-	return out

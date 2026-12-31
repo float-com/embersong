@@ -4,6 +4,8 @@ extends "res://src/art/pixel_brush.gd"
 
 const SIZE := Vector2i(112, 84)
 const FRAMES: int = 10
+const O = preload("res://src/core/outfit_catalog.gd")
+const Accessories = preload("res://src/art/outfit_accessories.gd")
 const INK := Color("#30233d")
 const RIM := Color("#334265")
 const DEEP := Color("#668abf")
@@ -24,9 +26,13 @@ const ICE := Color("#a3fffa")
 
 var _phase: float
 var _bob: float
+var _id: StringName
+var _ink: PackedColorArray
 
 
-func draw_frame(index: int) -> Image:
+func draw_frame(index: int, outfit_id: StringName = O.DEFAULT_ID) -> Image:
+	_id = outfit_id
+	_ink = Accessories.colors(_id)
 	_phase = TAU * index / FRAMES
 	_bob = roundf(1.2 * sin(_phase))
 	_backfire()
@@ -36,6 +42,13 @@ func draw_frame(index: int) -> Image:
 	_expression()
 	_bow()
 	_front_fire()
+	if _id != O.DEFAULT_ID:
+		var brush := Accessories.new(SIZE)
+		brush.image = image
+		var k: float = 1.60 if _id in [O.PAJAMAS_ID, O.REINDEER_ID] else 1.96
+		brush.crown(_id, Vector2(69, 18 + _bob), k, roundi(cos(_phase)))
+		if _id == O.PAJAMAS_ID:
+			brush._pillow(Vector2(49, 51 + _bob), 1.88)
 	return image
 
 
@@ -44,6 +57,11 @@ func _flame(root: Vector2, a: Vector2, b: Vector2, tip: Vector2, width: float, c
 	var mid: Color = SKY if cool else Color("#fe491c")
 	var edge: Color = CYAN if cool else AMBER
 	var core: Color = ICE if cool else CREAM
+	if _id != O.DEFAULT_ID:
+		tint = _ink[0]
+		mid = _ink[1] if not cool else _ink[1].lerp(_ink[2], 0.56)
+		edge = _ink[2] if not cool else _ink[2].lerp(_ink[3], 0.55)
+		core = _ink[3]
 	ribbon(root, a, b, tip, width, tint, 0.43)
 	ribbon(root + Vector2(0, 1), a, b, tip, width * 0.79, mid, 0.46)
 	ribbon(root + Vector2(0, 1), a - Vector2(0, 2), b, tip, width * 0.53, edge, 0.5)
@@ -124,12 +142,13 @@ func _expression() -> void:
 		# Rounded, upturned crescents, tapering into a single outer eyelash.
 		for x: int in range(-5, 6):
 			var v: float = x * 0.2
-			var y: int = roundi(v * v * 4.5) - 3
+			var y: int = roundi(3.0 - v * v * 2.0) if _id == O.PAJAMAS_ID else roundi(v * v * 4.5) - 3
 			var h: int = 3 + int(absi(x) <= 3) - int(absi(x) == 5)
 			dot(eye + Vector2(x, y), INK, 1, h)
 		dot(eye + Vector2(6 * side, 1), INK, 1, 2)
 		dot(eye + Vector2(7 * side, 0), INK)
-		dot(eye + Vector2(-2, -3), Color("#755068"), 3)
+		if _id != O.PAJAMAS_ID:
+			dot(eye + Vector2(-2, -3), Color("#755068"), 3)
 		var cheek: Vector2 = eye + Vector2(side * 3, 8)
 		oval(cheek, Vector2(5, 2), Color("#ffcfb5"))
 		oval(cheek, Vector2(4, 1), Color("#ff918d"))
@@ -137,6 +156,18 @@ func _expression() -> void:
 		dot(cheek - Vector2(0, 1), CREAM, 2)
 		dot(cheek + Vector2(2, 0), CREAM)
 	var mouth := Vector2(73, 36 + _bob)
+	if _id == O.PAJAMAS_ID:
+		var yawn: float = 4 + roundf(3.5 * (1.0 - cos(_phase)))
+		oval(mouth + Vector2(0, 5), Vector2(5, yawn), INK)
+		oval(mouth + Vector2(0, 5), Vector2(4, yawn - 1), Color("#86213d"))
+		oval(mouth + Vector2(0, 3 + yawn), Vector2(2, 1), Color("#ff7a80"))
+		for i: int in 2:
+			var start := Vector2(92 + 9 * i, 12 - i * 6 + _bob)
+			dot(start, GOLD, 7, 2)
+			dot(start + Vector2(0, 7), GOLD, 7, 2)
+			for j: int in 6:
+				dot(start + Vector2(j, 6 - j), GOLD, 2, 2)
+		return
 	var deep: int = 10 + roundi(sin(_phase + 0.7))
 	for y: int in deep:
 		var half: int = roundi(7.0 * sqrt(1.0 - pow(float(y) / deep, 2.0)) - y * 0.08)

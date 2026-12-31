@@ -34,6 +34,7 @@ class Station extends RefCounted:
 	var at: Vector2
 	var sprite: Sprite2D
 	var glow: PointLight2D
+	var aura: Sprite2D
 
 
 @export_range(1, 3, 1) var save_slot: int = 1
@@ -57,6 +58,10 @@ var _window_focused: bool = true
 var _touch_enabled: bool = false
 var _last_touch_mode: String = ""
 var _prompt_layer: Control
+var _bamboo: Array[Sprite2D] = []
+var _ornaments: _HallDetails
+var _unlit := CanvasItemMaterial.new()
+var _additive := CanvasItemMaterial.new()
 
 
 func _ready() -> void:
@@ -90,172 +95,95 @@ func _load_saved_loadout() -> void:
 	random_weapon_enabled = bool(up.get("random_starting_weapon", false))
 
 
+func _decor(texture: Texture2D, at: Vector2, depth: int, parent: Node2D = null) -> Sprite2D:
+	var sprite := Sprite2D.new()
+	sprite.position = at
+	sprite.centered = false
+	sprite.z_index = depth
+	sprite.texture = texture
+	sprite.material = _unlit
+	(parent if parent != null else _terrain).add_child(sprite)
+	return sprite
+
+
+func _aura(at: Vector2, extent: Vector2, tint: Color, depth: int, parent: Node2D = null) -> Sprite2D:
+	var sprite := _decor(Art.light_texture(), at, depth, parent)
+	sprite.material = _additive
+	sprite.scale = extent / 128.0
+	sprite.centered = true
+	sprite.modulate = tint
+	return sprite
+
+
 func _build_hub_architecture() -> void:
-	_sky._panorama.self_modulate = Color("#b2d2f4")
+	_unlit.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	_additive.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	_additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_sky._panorama.self_modulate = Color("#d0eeff")
 	_sky.travel_width = HUB_WIDTH
-	# Bright, warm Liyue parlor interior (left -> center) opening to cool moonlit bamboo sky at the eastern stone gate!
 	var ambient := CanvasModulate.new()
 	ambient.name = "HubAmbient"
-	ambient.color = Color("#a897a6")
+	ambient.color = Color("#c8b7bf")
 	add_child(ambient)
 	var moon := DirectionalLight2D.new()
 	moon.name = "HubMoonlight"
-	moon.color = Color("#bed6fa")
-	moon.energy = 0.56
+	moon.color = Color("#c6e9ff")
+	moon.energy = 0.46
 	moon.rotation_degrees = -32.0
 	add_child(moon)
-	# Layered warm rosewood hall interior (x = 16..768) with moonlight lattice windows showing night sky!
-	var wall_bg := ColorRect.new()
-	wall_bg.position = Vector2(16, -24)
-	wall_bg.size = Vector2(752, 264)
-	wall_bg.color = Color("#3b252e")
-	wall_bg.z_index = -12
-	_terrain.add_child(wall_bg)
-	# Lower carved wainscot band & warm gold trim rail
-	var wainscot := ColorRect.new()
-	wainscot.position = Vector2(16, 178)
-	wainscot.size = Vector2(752, 62)
-	wainscot.color = Color("#4c2831")
-	wainscot.z_index = -11
-	_terrain.add_child(wainscot)
-	var dado := ColorRect.new()
-	dado.position = Vector2(16, 176)
-	dado.size = Vector2(752, 4)
-	dado.color = Color("#c88a55")
-	dado.z_index = -10
-	_terrain.add_child(dado)
-	# Decorative moonlit lattice windows (花格木窗) breaking up the back wall with rich indigo depth!
-	for wx: int in [116, 264, 428, 560, 668]:
-		var win_frame := ColorRect.new()
-		win_frame.position = Vector2(wx - 3, 86)
-		win_frame.size = Vector2(58, 72)
-		win_frame.color = Color("#6e3238")
-		win_frame.z_index = -11
-		_terrain.add_child(win_frame)
-		var win_sky := ColorRect.new()
-		win_sky.position = Vector2(wx, 89)
-		win_sky.size = Vector2(52, 66)
-		win_sky.color = Color("#1b2a4a")
-		win_sky.z_index = -10
-		_terrain.add_child(win_sky)
-		var win_glow := ColorRect.new()
-		win_glow.position = Vector2(wx + 4, 94)
-		win_glow.size = Vector2(44, 24)
-		win_glow.color = Color("#2e4874")
-		win_glow.z_index = -10
-		_terrain.add_child(win_glow)
-		# Crisp lattice mullions
-		for gx: int in [wx + 17, wx + 34]:
-			var bar_v := ColorRect.new()
-			bar_v.position = Vector2(gx, 89)
-			bar_v.size = Vector2(2, 66)
-			bar_v.color = Color("#7d3c3f")
-			bar_v.z_index = -9
-			_terrain.add_child(bar_v)
-		for gy: int in [110, 132]:
-			var bar_h := ColorRect.new()
-			bar_h.position = Vector2(wx, gy)
-			bar_h.size = Vector2(52, 2)
-			bar_h.color = Color("#7d3c3f")
-			bar_h.z_index = -9
-			_terrain.add_child(bar_h)
-		# Outer golden rim highlight
-		var win_gold := ReferenceRect.new()
-		win_gold.position = Vector2(wx - 3, 86)
-		win_gold.size = Vector2(58, 72)
-		win_gold.border_color = Color("#cf9458", 0.72)
-		win_gold.border_width = 1.0
-		win_gold.editor_only = false
-		win_gold.z_index = -9
-		_terrain.add_child(win_gold)
-	# Vertical carved timber ribs
-	for rib_x: int in range(64, 760, 76):
-		var rib := ColorRect.new()
-		rib.position = Vector2(rib_x, 42)
-		rib.size = Vector2(5, 198)
-		rib.color = Color("#542a31")
-		rib.z_index = -11
-		_terrain.add_child(rib)
-	# Crimson-gold floor runner carpet (织金红毯) stretching across the main parlor floor!
-	var carpet := ColorRect.new()
-	carpet.position = Vector2(68, 237)
-	carpet.size = Vector2(688, 5)
-	carpet.color = Color("#9b2638")
-	carpet.z_index = -4
-	_terrain.add_child(carpet)
-	var carpet_trim := ColorRect.new()
-	carpet_trim.position = Vector2(68, 237)
-	carpet_trim.size = Vector2(688, 1)
-	carpet_trim.color = Color("#f0be74")
-	carpet_trim.z_index = -4
-	_terrain.add_child(carpet_trim)
-	# Top wooden beam & dougong brackets + decorative plaque with crisp gold calligraphy
-	var beam := ColorRect.new()
-	beam.position = Vector2(16, 24)
-	beam.size = Vector2(756, 18)
-	beam.color = Color("#742e39")
-	beam.z_index = -9
-	_terrain.add_child(beam)
-	var beam_gold := ColorRect.new()
-	beam_gold.position = Vector2(16, 40)
-	beam_gold.size = Vector2(756, 2)
-	beam_gold.color = Color("#e0a65c")
-	beam_gold.z_index = -9
-	_terrain.add_child(beam_gold)
-	for px: int in [56, 336, 616, 758]:
-		var pillar := _picture(_terrain, HubArt.station(&"pillar"), Vector2(px, 60))
-		pillar.z_index = -8
-	var plaque_box := ColorRect.new()
-	plaque_box.position = Vector2(432, 46)
-	plaque_box.size = Vector2(104, 32)
-	plaque_box.color = Color("#2a131c")
-	plaque_box.z_index = -7
-	_terrain.add_child(plaque_box)
-	var plaque_border := ReferenceRect.new()
-	plaque_border.position = Vector2(432, 46)
-	plaque_border.size = Vector2(104, 32)
-	plaque_border.border_color = Color("#f2be72")
-	plaque_border.border_width = 2.0
-	plaque_border.editor_only = false
-	plaque_border.z_index = -6
-	_terrain.add_child(plaque_border)
-	var plaque_lbl := Label.new()
-	plaque_lbl.position = Vector2(432, 46)
-	plaque_lbl.size = Vector2(104, 32)
-	plaque_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	plaque_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	plaque_lbl.text = "往 生 堂"
-	plaque_lbl.add_theme_font_override("font", UiType.display_font())
-	plaque_lbl.add_theme_font_size_override("font_size", 17)
-	plaque_lbl.add_theme_color_override("font_color", Color("#ffe098"))
-	plaque_lbl.z_index = -6
-	_terrain.add_child(plaque_lbl)
-	_add_light(_terrain, Vector2(484, 72), Color("#ffd28e"), 1.25, 224.0)
-	# Hanging warm red lanterns inside the hall + cool blue lantern by the eastern gate
-	for lx: int in [176, 368, 592, 696]:
-		_hang_lantern(Vector2(lx, 44), 10)
-	_add_light(_terrain, Vector2(160, 182), Color("#ffad70"), 1.20, 310.0)
-	_add_light(_terrain, Vector2(420, 182), Color("#ffa668"), 1.25, 340.0)
-	_add_light(_terrain, Vector2(640, 182), Color("#ffae6c"), 1.15, 290.0)
-	_add_light(_terrain, Vector2(855, 175), Color("#8cd0ff"), 1.35, 280.0)
-	# Floor & walls + loft play-testing wooden gallery
-	_solid(Rect2i(16, FLOOR_Y, int(HUB_WIDTH) - 32, 16), &"stone_edge", Layers.WORLD)
-	for row: int in 4:
-		for col: int in int(HUB_WIDTH) / 16:
-			var tile := _tile(_terrain, &"stone", Vector2(col * 16, 256 + row * 16), (col + row) % 3 == 0)
-			var v: float = 0.78 - 0.14 * float(row)
-			tile.modulate = Color(v * 0.94, v * 0.88, v)
-	_solid(Rect2i(0, -160, 16, 460), &"wall", Layers.WORLD)
-	_solid(Rect2i(int(HUB_WIDTH) - 16, -160, 16, 460), &"wall", Layers.WORLD)
+	# The lattice is open, showing the same parallax mountains as the courtyard.
+	for x: int in range(48, 768, 144):
+		var bamboo := _decor(HubArt.decor(&"bamboo"), Vector2(x + 8, 35), -17)
+		bamboo.flip_h = _bamboo.size() % 2 == 0
+		_bamboo.append(bamboo)
+		_aura(Vector2(x + 72, 104), Vector2(166, 158), Color("#5bbfff", 0.21), -18)
+		_decor(HubArt.decor(&"bay"), Vector2(x, -48), -15)
+	_decor(HubArt.decor(&"bay"), Vector2(-96, -48), -15)
+	for x: int in range(48, 769, 144):
+		_decor(HubArt.station(&"pillar"), Vector2(x - 42, 0), -12)
+		_aura(Vector2(x, 234), Vector2(216, 72), Color("#ff8438", 0.37), -6)
+		var hanger := Node2D.new()
+		hanger.position = Vector2(x, 23 if x == 480 else 33)
+		hanger.z_index = -10
+		_terrain.add_child(hanger)
+		# Central beam carries the inscribed board instead of a lamp.
+		if x == 480:
+			_decor(HubArt.station(&"plaque"), Vector2(-62, 36), 0, hanger)
+			var inscription := Label.new()
+			inscription.position = Vector2(-50, 40)
+			inscription.size = Vector2(100, 36)
+			inscription.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			inscription.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			inscription.text = "往 生 堂"
+			inscription.add_theme_font_override("font", UiType.display_font())
+			inscription.add_theme_font_size_override("font_size", 20)
+			inscription.add_theme_color_override("font_color", Color("#ffe294"))
+			inscription.material = _unlit
+			hanger.add_child(inscription)
+			_aura(Vector2(0, 57), Vector2(180, 65), Color("#ff9d46", 0.15), 1, hanger)
+			continue
+		_decor(HubArt.decor(&"lamp"), Vector2(-18, 0), 0, hanger)
+		_aura(Vector2(0, 32), Vector2(200, 188), Color("#ff5823", 0.48), -1, hanger)
+		_aura(Vector2(0, 32), Vector2(74, 88), Color("#ff872c", 0.26), 1, hanger)
+		_add_light(hanger, Vector2(0, 32), Color("#ffac5c"), 1.3, 202).name = "Flame"
+		_lanterns.append(hanger)
+	for x: int in [14, 330, 592, 750]:
+		var branch := _decor(HubArt.decor(&"plum"), Vector2(x, 18), -11)
+		branch.flip_h = x == 592
+		branch.flip_v = true
+		branch.modulate = Color("#db9e89")
+	_decor(HubArt.decor(&"floor"), Vector2(0, FLOOR_Y), -8)
+	_decor(HubArt.decor(&"loft"), Vector2(356, 152), -7)
+	_solid(Rect2i(16, FLOOR_Y, int(HUB_WIDTH) - 32, 16), &"", Layers.WORLD)
+	_solid(Rect2i(0, -160, 16, 460), &"", Layers.WORLD)
+	_solid(Rect2i(int(HUB_WIDTH) - 16, -160, 16, 460), &"", Layers.WORLD)
 	_solid(Rect2i(0, -48, int(HUB_WIDTH), 16), &"", Layers.WORLD)
-	# Walkable upper loft ledge for testing jumps/combos safely
-	_solid(Rect2i(356, 152, 248, 16), &"platform", Layers.ONEWAY, true)
-	_picture(_terrain, Props.bracket(), Vector2(356, 152))
-	_picture(_terrain, Props.bracket(), Vector2(579, 152), true)
-	# Plum blossoms & railing near eastern porch
-	for rx: int in range(772, 920, 48):
-		var rail := _picture(_terrain, Props.railing(), Vector2(rx, 213))
-		rail.modulate = Color("#a88caf")
+	_solid(Rect2i(356, 152, 248, 16), &"", Layers.ONEWAY, true)
+	_ornaments = _HallDetails.new()
+	_ornaments.hub = self
+	_ornaments.material = _unlit
+	_ornaments.z_index = -1
+	_terrain.add_child(_ornaments)
 
 
 func _spawn_hero() -> void:
@@ -292,6 +220,7 @@ func _build_stations() -> void:
 		st.sprite.centered = true
 		st.sprite.position = st.at - Vector2(0.0, tex.get_height() * 0.5)
 		st.sprite.z_index = -3
+		st.aura = _aura(st.sprite.position, Vector2(172, 136), Color("#ffbc54", 0.0), -4)
 		st.glow = _add_light(_terrain, st.sprite.position, d[4], 0.85, 118.0)
 		stations.append(st)
 
@@ -406,8 +335,12 @@ func _process(delta: float) -> void:
 	for i: int in stations.size():
 		var st: Station = stations[i]
 		var lit: bool = st == near
-		st.glow.energy = (1.35 if lit else 0.72) + 0.16 * sin(_clock * 4.0 + float(i))
+		st.glow.energy = (0.95 if lit else 0.42) + 0.08 * sin(_clock * 4.0 + float(i))
+		st.aura.modulate.a = move_toward(st.aura.modulate.a, 0.40 if lit else 0.0, delta * 2.2)
 		st.sprite.modulate = Color(1.16, 1.12, 1.08) if lit else Color.WHITE
+	for j: int in _bamboo.size():
+		_bamboo[j].position.x = 56.0 + j * 144 + roundf(sin(_clock * 1.1 + j) * 2.5)
+	_ornaments.queue_redraw()
 	if is_instance_valid(_prompt_layer):
 		_prompt_layer.queue_redraw()
 
@@ -677,6 +610,91 @@ func _on_archive_closed() -> void:
 	touch.set_modal(false)
 
 
+class _HallDetails extends Node2D:
+	var hub: Node
+	var clock: float
+	const HEAT := [Color("#ffb340"), Color("#ff5d21"), Color("#ec0e3c")]
+
+	func _glow(at: Vector2, extent: Vector2, tint: Color) -> void:
+		draw_texture_rect(Art.light_texture(), Rect2(at - extent * 0.5, extent), false, tint)
+
+	func _diamond(at: Vector2, r: float, color: Color) -> void:
+		var p := at.round()
+		draw_colored_polygon(PackedVector2Array([p - Vector2(0, r * 1.5), p + Vector2(r, 0),
+				p + Vector2(0, r * 1.5), p - Vector2(r, 0)]), color)
+		draw_line(p - Vector2(0, r), p + Vector2(0, r * 0.5), HubArt.SILK, 1)
+
+	func _fire(at: Vector2, tint: Color, scale_factor: float) -> void:
+		_glow(at - Vector2(0, 8), Vector2(76, 68) * scale_factor, Color(tint, 0.55))
+		for j: int in range(-3, 4):
+			var t := clock * 6.0 + j * 2.7 + at.x
+			var h := (24.0 - absf(j) * 4.0 + 3.0 * sin(t)) * scale_factor
+			for k: int in ceili(h):
+				var f := k / h
+				var dx := 4.0 * f * sin(f * 6.0 - t)
+				var x := at.x + (float(j) * 4.0 + dx) * scale_factor
+				var r := roundf(4.3 * (1.0 - f) * scale_factor)
+				var c := tint.lerp(Color.WHITE, (1.0 - f) * 0.72)
+				draw_rect(Rect2(roundf(x) - r, at.y - k, r * 2 + 1, 1), c)
+			var lift := fposmod(t * 1.7, 15.0)
+			draw_rect(Rect2(at.x + j * 5 + sin(t), at.y - h - lift, 1, 2), Color(tint, 1.0 - lift / 15))
+
+	func _draw() -> void:
+		clock = hub.get(&"_clock")
+		var progress: Dictionary = hub.get(&"meta")
+		for st: Station in hub.get(&"stations"):
+			var base := st.at
+			match st.id:
+				&"wardrobe":
+					var mirror := base + Vector2(43, -36)
+					_glow(mirror, Vector2(42, 42), Color("#fff0ae", 0.23 + 0.12 * sin(clock * 2)))
+					_diamond(mirror + Vector2(4, -3), 1.8 + 0.9 * sin(clock * 2), Color.WHITE)
+				&"weapon_rack":
+					var owned: Array = progress.get("unlocked_weapons", [])
+					var ids: Array[StringName] = Weapons.MAINS.duplicate()
+					ids.append(Weapons.OFF_ID)
+					var n := 0
+					for id: StringName in ids:
+						if not owned.has(String(id)):
+							continue
+						var px := (n - (owned.size() - 1) * 0.5) * 14
+						var point := base + Vector2(px - 9.0, -64.0)
+						draw_texture(HubArt.station(id), point)
+						if id == Weapons.MAIN_ID:
+							_glow(point + Vector2(9, 10), Vector2(44, 48), Color("#ff5517", 0.30 + 0.1 * sin(clock * 4)))
+							_diamond(point + Vector2(9, 11), 2, HubArt.GOLD)
+						n += 1
+				&"soul_furnace":
+					_fire(base + Vector2(-1, -40), Color("#27efd3"), 1.06)
+					for j: int in 7:
+						var t := j * 2.6 + clock * 1.26
+						var p := base + Vector2(32.0 * cos(t), -47 - 12.0 * sin(t) - j % 3 * 4)
+						_diamond(p, 2 + j % 2, HubArt.JADE)
+				&"archive_wall":
+					var count := Achievements.unlocked_count(progress)
+					var lore: Array = progress.get("discovered_lore", [])
+					for j: int in 3:
+						var origin := base + Vector2((j - 1) * 24, -69 + absi(j - 1) * 13)
+						if j < lore.size():
+							_glow(origin, Vector2(33, 38), Color("#ffc24e", 0.38))
+							_diamond(origin, 3, HubArt.GOLD)
+						for k: int in 6:
+							if k * 3 + j < count:
+								var p := origin + Vector2(0, 12 + k * 5)
+								draw_rect(Rect2(p.x - 5, p.y, 11, 1), HubArt.GOLD)
+								draw_rect(Rect2(p.x - 3 + k % 3, p.y - 1, 1, 3), HubArt.SILK)
+				&"wuwang_gate":
+					var tint: Color = HEAT[hub.get(&"selected_heat")]
+					_diamond(base + Vector2(0, -87), 5, tint)
+					for d: int in [-1, 1]:
+						_fire(base + Vector2(d * 32, -99), tint, 0.85)
+		for k: int in 100:
+			var x := fposmod(k * 79.7 + sin(clock * 0.45 + k) * 9.0, 960.0)
+			var y := 240.0 - fposmod(k * 17.3 + clock * (2.5 + k % 5), 232.0)
+			var a := 0.56 + 0.38 * sin(k * 1.7 + clock * 1.9)
+			draw_rect(Rect2(roundf(x), roundf(y), 1, 1 if k % 12 else 2), Color(HubArt.GOLD, a))
+
+
 class _HubOverlay extends Control:
 	var hub: Node
 
@@ -690,18 +708,26 @@ class _HubOverlay extends Control:
 		var font: Font = UiType.font()
 		var disp: Font = UiType.display_font()
 		var near: Station = hub.call(&"nearest_station")
+		var button := "F"
+		if InputRouter.active_device == &"gamepad":
+			button = hub.hud._gamepad(&"interact")
+		elif hub.get(&"_touch_enabled"):
+			button = "记录"
 		for st: Station in hub.get(&"stations"):
-			var p: Vector2 = hub.player.get_canvas_transform() * (st.at - Vector2(0.0, 68.0))
 			var active: bool = st == near
-			var col: Color = Color("#ffd588") if active else Color("#f0e4d2", 0.92)
-			var sz: int = 16 if active else 14
-			var w: float = disp.get_string_size(st.label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
-			draw_string_outline(disp, Vector2(p.x - w * 0.5, p.y).round(), st.label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 3, Color("#110d1ce8"))
-			draw_string(disp, Vector2(p.x - w * 0.5, p.y).round(), st.label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
-			if active:
-				var hint: String = "F 互动 · " + st.subtitle
-				var hw: float = font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 24.0
-				var box := Rect2(roundf(p.x - hw * 0.5), roundf(p.y + 8.0), hw, 24.0)
-				draw_rect(box, Color("#151123eb"))
-				draw_rect(box, Color("#ffcf83", 0.85), false, 1.0)
-				draw_string(font, Vector2(box.position.x + 12.0, box.position.y + 17.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#fff3d9"))
+			var height := 136 if st.id == &"wuwang_gate" else 94
+			var p: Vector2 = (hub.player.get_canvas_transform() * (st.at - Vector2(0, height))).round()
+			var sz := 18 if active else 17
+			var label := button + " 互动 · " + st.subtitle if active else st.label
+			var face := font if active else disp
+			var w := face.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+			if p.x < w * 0.5 + 14.0 or p.x > size.x - w * 0.5 - 14.0:
+				continue
+			var color := HubArt.SILK if active else Color("#fff0cd")
+			var at := Vector2(roundf(p.x - w * 0.5), p.y)
+			draw_texture_rect(Art.light_texture(), Rect2(p.x - w * 1.2 - 34, p.y - 31, w * 2.4 + 68, 48), false, Color("#140f1c", 0.93))
+			for d: int in [-1, 1]:
+				var x := p.x + d * (w * 0.5 + 10)
+				draw_colored_polygon(PackedVector2Array([Vector2(x - 3, p.y - 6), Vector2(x, p.y - 10), Vector2(x + 3, p.y - 6), Vector2(x, p.y - 2)]), HubArt.GOLD)
+			draw_string_outline(face, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 3, Color("#211324"))
+			draw_string(face, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, color)

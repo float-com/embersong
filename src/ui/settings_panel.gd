@@ -15,7 +15,7 @@ const RED := Color("#ff8879")
 const ROWS: Array[Dictionary] = [
 	{"key": &"master_volume", "label": "主音量", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
 	{"key": &"sfx_volume", "label": "音效音量", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
-	{"key": &"shake_scale", "label": "屏幕震动", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
+	{"key": &"bgm_volume", "label": "音乐音量", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
 	{"key": &"combat_bubbles", "label": "战斗气泡（与 B 键同步）", "kind": "bool"},
 	{"key": &"touch_mode", "label": "触控按钮（F9 为临时预览）", "kind": "enum", "values": ["auto", "on", "off"], "labels": ["自动", "常开", "关闭"]},
 	{"key": &"touch_scale", "label": "触控按钮缩放", "kind": "float", "step": 0.1, "min": 0.8, "max": 1.3},
@@ -23,7 +23,10 @@ const ROWS: Array[Dictionary] = [
 	{"key": &"touch_preset", "label": "触控布局预设", "kind": "enum", "values": ["phone", "tablet"], "labels": ["手机紧凑", "平板宽屏"]},
 	{"key": &"show_fps", "label": "显示帧率（FPS）", "kind": "bool"},
 	{"key": &"reset_defaults", "label": "恢复默认设置", "kind": "action"},
+	{"key": &"shake_scale", "label": "屏幕震动", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
 ]
+# Keep existing control IDs 3–9 stable while placing shake just below music.
+const ROW_ORDER: Array[int] = [0, 1, 2, 10, 3, 4, 5, 6, 7, 8, 9]
 
 var choice: int = 0
 var status_message: String = ""
@@ -109,7 +112,7 @@ func value_text(index: int) -> String:
 func _panel() -> Rect2:
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
 	var w: float = minf(760.0, safe.size.x - 48.0)
-	var h: float = minf(610.0, safe.size.y - 36.0)
+	var h: float = minf(644.0, safe.size.y - 36.0)
 	return Rect2((safe.get_center() - Vector2(w, h) * 0.5).round(), Vector2(w, h))
 
 
@@ -118,7 +121,12 @@ func _row_rect(index: int) -> Rect2:
 	var top: float = p.position.y + 92.0
 	var avail_h: float = p.size.y - 160.0
 	var pitch: float = minf(44.0, avail_h / float(ROWS.size()))
-	return Rect2(p.position.x + 28.0, top + float(index) * pitch, p.size.x - 56.0, pitch - 5.0)
+	return Rect2(p.position.x + 28.0, top + float(ROW_ORDER.find(index)) * pitch, p.size.x - 56.0, pitch - 5.0)
+
+
+func _move_choice(direction: int) -> void:
+	choice = ROW_ORDER[posmod(ROW_ORDER.find(choice) + direction, ROW_ORDER.size())]
+	queue_redraw()
 
 
 func _back_rect() -> Rect2:
@@ -155,8 +163,7 @@ func _input(event: InputEvent) -> void:
 			return
 		_stick = true
 		if m.axis == JOY_AXIS_LEFT_Y:
-			choice = posmod(choice + (1 if m.axis_value > 0.0 else -1), ROWS.size())
-			queue_redraw()
+			_move_choice(1 if m.axis_value > 0.0 else -1)
 		else:
 			adjust(choice, 1 if m.axis_value > 0.0 else -1)
 		return
@@ -165,11 +172,9 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"ui_cancel") or event.is_action_pressed(&"pause") or (event is InputEventJoypadButton and event.is_action_pressed(&"dash")):
 		dismiss()
 	elif event.is_action_pressed(&"move_down"):
-		choice = posmod(choice + 1, ROWS.size())
-		queue_redraw()
+		_move_choice(1)
 	elif event.is_action_pressed(&"move_up"):
-		choice = posmod(choice - 1, ROWS.size())
-		queue_redraw()
+		_move_choice(-1)
 	elif event.is_action_pressed(&"move_left"):
 		adjust(choice, -1)
 	elif event.is_action_pressed(&"move_right") or event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"interact") or event.is_action_pressed(&"jump"):

@@ -79,7 +79,7 @@ class Outfit extends RefCounted:
 	func _init(
 		outfit_id: StringName, label: String, note: String, colors: Array[Color], afterimage: Color,
 		particle: Color, bow: Color, p_tint: Color, condition: String, trial: bool,
-		accessory: StringName, portrait: StringName
+		accessory: StringName
 	) -> void:
 		id = outfit_id
 		display_name = label
@@ -92,7 +92,7 @@ class Outfit extends RefCounted:
 		unlock_condition = condition
 		training_trial = trial
 		accessory_id = accessory
-		portrait_id = portrait
+		portrait_id = StringName("portrait_" + String(outfit_id))
 
 
 static var _catalog: Dictionary[StringName, Outfit] = {}
@@ -105,42 +105,42 @@ static func _ensure_catalog() -> void:
 		Outfit.new(
 			DEFAULT_ID, "往生堂堂主", "黑红金边 · 朱砂赤蝶", DIRECTOR_COLORS,
 			Color8(255, 90, 49), Color8(255, 127, 51), Color8(227, 44, 39), Color.WHITE,
-			"初始装束", false, &"", &"hu_tao_portrait"
+			"初始装束", false, &"plum_ribbon"
 		),
 		Outfit.new(
 			TRIAL_ID, "宿雪桃红", "素雪白金 · 绯红寒梅", SNOW_COLORS,
 			Color8(246, 156, 216), Color8(255, 166, 196), Color8(232, 88, 125), Color.WHITE,
-			"首次通关无妄坡（练功庭院可提前试穿）", true, &"", &"hu_tao_snow"
+			"首次通关无妄坡（练功庭院可提前试穿）", true, &"snow_branch"
 		),
 		Outfit.new(
 			NETHER_ID, "幽冥青焰", "黛青暗纹 · 幽蓝鬼火", NETHER_COLORS,
 			Color8(78, 232, 224), Color8(118, 246, 240), Color8(58, 186, 204), Color("#c2f4ff"),
-			"成就「弹反宗师」：累计完成 30 次完美弹反", false, &"wisp_halo", &"hu_tao_portrait"
+			"成就「弹反宗师」：累计完成 30 次完美弹反", false, &"wisp_halo"
 		),
 		Outfit.new(
 			LANTERN_ID, "海灯鎏金", "玄墨锦袍 · 暖金灯辉", LANTERN_COLORS,
 			Color8(255, 204, 88), Color8(255, 222, 126), Color8(244, 174, 58), Color("#ffefc6"),
-			"首次实际踏入「海灯密室」", false, &"lantern_spark", &"hu_tao_portrait"
+			"首次实际踏入「海灯密室」", false, &"lantern_spark"
 		),
 		Outfit.new(
 			ECLIPSE_ID, "血月赤蝶", "血黑战衣 · 猩红熔焰", ECLIPSE_COLORS,
 			Color8(255, 48, 72), Color8(255, 96, 84), Color8(204, 24, 52), Color("#ffc4ca"),
-			"亲手击败双阶段 Boss「无妄煞影」", false, &"eclipse_crest", &"hu_tao_portrait"
+			"亲手击败双阶段 Boss「无妄煞影」", false, &"eclipse_crest"
 		),
 		Outfit.new(
 			SHRINE_ID, "绯樱巫女", "赤白巫衣 · 粉金落梅", SHRINE_COLORS,
 			Color8(255, 146, 172), Color8(255, 192, 176), Color8(224, 72, 96), Color("#ffe4eb"),
-			"隐藏成就「大丘丘病了…」：同槽集齐三块碑文", false, &"shrine_petal", &"hu_tao_snow"
+			"隐藏成就「大丘丘病了…」：同槽集齐三块碑文", false, &"shrine_petal"
 		),
 		Outfit.new(
 			PAJAMAS_ID, "堂主摸鱼装", "暖茶睡袍 · 睡帽小幽灵", PAJAMAS_COLORS,
 			Color8(255, 196, 134), Color8(255, 222, 166), Color8(218, 138, 94), Color("#ffebd4"),
-			"隐藏成就「别看我，在摸鱼」：前厅彩蛋解锁", false, &"sleep_cap", &"hu_tao_snow"
+			"隐藏成就「别看我，在摸鱼」：前厅彩蛋解锁", false, &"sleep_cap"
 		),
 		Outfit.new(
 			REINDEER_ID, "冬夜铃鹿", "暖红金铃 · 雪花赤焰", REINDEER_COLORS,
 			Color8(255, 114, 92), Color8(255, 226, 148), Color8(248, 208, 96), Color("#ffe8d6"),
-			"隐藏成就「刀尖上的堂主」：低血斩杀精英或 Boss", false, &"jingle_bell", &"hu_tao_snow"
+			"隐藏成就「刀尖上的堂主」：低血斩杀精英或 Boss", false, &"jingle_bell"
 		),
 	]
 	for item: Outfit in entries:

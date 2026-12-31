@@ -60,6 +60,7 @@ var _last_touch_mode: String = ""
 
 func _ready() -> void:
 	process_mode = PROCESS_MODE_PAUSABLE
+	SfxSynth.play_bgm(&"wuwang")
 	SettingsManager.ensure_loaded()
 	_last_touch_mode = SettingsManager.touch_mode
 	touch_enabled = SettingsManager.default_touch_visible()
@@ -308,7 +309,7 @@ func _on_enemy_killed_detail(payload: Dictionary) -> void:
 	var pre_hp: float = float(payload.get("pre_hp_fraction", 1.0))
 	if is_elite:
 		_unlock_if_slot_owned(Achievements.DEFEAT_GOLEM)
-	if (is_elite or is_boss) and pre_hp > 0.0 and pre_hp <= 0.1501:
+	if (is_elite or is_boss) and pre_hp > 0.0 and pre_hp <= 0.15 + 0.000001:
 		_unlock_if_slot_owned(Achievements.EDGE_OF_DEATH)
 	if run.coupon_window > 0.0:
 		_unlock_if_slot_owned(Achievements.HALF_OFF_COFFIN)
@@ -692,6 +693,7 @@ func _rollback_offer(
 	if not is_gadget:
 		level.player.refresh_equipment()
 	level.refresh_points()
+	level.capture()
 
 
 func _choice(index: int) -> void:
@@ -744,6 +746,9 @@ func _choice(index: int) -> void:
 					returned_to_hub.emit()
 			else:
 				_resume()
+		&"gate_conflict":
+			if index == 0:
+				_resume()
 		&"finish":
 			if index == 0:
 				if run.uses_boss_arena():
@@ -752,6 +757,7 @@ func _choice(index: int) -> void:
 						if gate_owner != OK:
 							last_save = gate_owner
 							_transitioning = false
+							_mode = &"gate_conflict"
 							menu.present("存档槽已被占用", "无妄关 · 煞影门",
 								"检测到槽位 %d 已保存另一局进度，未能写入入场断点，已保留该槽存档。" % save_slot, [
 									Menu.Option.new("留在无妄关"),
@@ -885,7 +891,7 @@ func _choice(index: int) -> void:
 			if needs_catalog_unlock and _offer == Weapons.MAIN_ID:
 				run.record_achievement(Achievements.FIRST_HOMA)
 			if not is_gadget:
-				level.player.refresh_equipment()
+				level.player.refresh_equipment(true)
 			level.refresh_points()
 			# Persist run checkpoint FIRST so a run-only write failure NEVER grants an unpaid permanent weapon!
 			level.capture()
@@ -911,6 +917,9 @@ func _choice(index: int) -> void:
 					var rb_err: Error = SaveManager.rollback_run(save_slot, prev_serialized)
 					if rb_err == OK:
 						_rollback_offer(prev_coins, prev_weapons, prev_ranks, prev_mods, prev_w_syns, prev_drawn, prev_gadgets, prev_g_cds, prev_g_syns, prev_taken, prev_earned_ach, is_gadget)
+					elif not is_gadget:
+						# The new checkpoint is durable even if the catalog failed.
+						level.player.refresh_equipment()
 					last_save = unlock_err
 					_clear_offer()
 					_prepare(&"offer_error")
@@ -922,6 +931,8 @@ func _choice(index: int) -> void:
 					return
 				if _offer == Weapons.MAIN_ID:
 					AchievementService.unlock(save_slot, Achievements.FIRST_HOMA)
+			if not is_gadget:
+				level.player.refresh_equipment()
 			last_save = OK
 			SfxSynth.play(&"loot")
 			_resume()
@@ -977,6 +988,7 @@ func _defeat() -> void:
 
 
 func _settle(won: bool) -> void:
+	SfxSynth.play_bgm(&"title_hub")
 	ended = true
 	cleared = won
 	_prepare(&"result")

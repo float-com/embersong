@@ -140,7 +140,7 @@ func _on_outfit(id: StringName) -> void:
 		_outfit_preview = 1.5
 	_outfit = OutfitCatalog.get_outfit(id)
 	_portrait.texture = Art.portrait(_outfit.portrait_id)
-	_portrait.modulate = _outfit.portrait_tint
+	_portrait.modulate = Color.WHITE
 	_portrait.material = null
 	if _portrait.texture.get_width() == Art.PLAYER_DRAW_SIZE.x:
 		_portrait.material = Art.palette_material(_outfit.palette)
@@ -154,7 +154,7 @@ func notice(message: String) -> void:
 func _process(delta: float) -> void:
 	_clock += delta
 	var elapsed: float = delta / maxf(Engine.time_scale, 0.001)
-	_portrait.position = UiType.safe_rect(get_viewport()).position + Vector2(24, 12)
+	_portrait.position = UiType.safe_rect(get_viewport()).position + Vector2(24, 15)
 	_notice_left = maxf(0.0, _notice_left - elapsed)
 	_outfit_preview = maxf(0.0, _outfit_preview - elapsed)
 	for index: int in range(_floaters.size() - 1, -1, -1):

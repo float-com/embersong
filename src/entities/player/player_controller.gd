@@ -8,6 +8,7 @@ const Outfits := preload("res://src/core/outfit_catalog.gd")
 const State := preload("res://src/core/run_state.gd")
 const Weapons := preload("res://src/core/weapon_catalog.gd")
 const Pixel := preload("res://src/art/procedural_pixel_factory.gd")
+const Accessories = preload("res://src/art/outfit_accessories.gd")
 const Enemy := preload("res://src/entities/enemies/training_enemy.gd")
 const Ghost := preload("res://src/entities/player/ghost_companion.gd")
 const Trail := preload("res://src/entities/player/pixel_trail.gd")
@@ -42,6 +43,7 @@ var tactics: Tactics
 var facing: float = 1.0
 var spawn_position: Vector2
 var _sprite: Sprite2D
+var _accessories: Array[Sprite2D] = []
 var _weapon_sprites: Array[Sprite2D] = []
 var _gear: Array[Sprite2D] = []
 var _weapon: Weapons.Weapon = Weapons.get_weapon(Weapons.MAIN_ID)
@@ -134,7 +136,7 @@ func _ready() -> void:
 	_ghost = Ghost.new()
 	_ghost.bind_player(self)
 	add_child(_ghost)
-	_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color, _outfit.accessory_id)
+	_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color, _outfit.accessory_id, _outfit.id)
 	tactics = Tactics.new()
 	tactics.state = state
 	add_child(tactics)
@@ -200,8 +202,9 @@ func set_outfit(id: StringName) -> void:
 	_outfit = next_outfit
 	if _pal_material != null:
 		Pixel.set_palette(_pal_material, _outfit.palette)
-		_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color, _outfit.accessory_id)
+		_ghost.set_colors(_outfit.bow_color, _outfit.afterimage_color, _outfit.accessory_id, _outfit.id)
 		_flare.color = _outfit.palette[6]
+		Accessories.attach(_sprite, _accessories, Pixel.player_clip(_visual_action), _visual_action, _visual_frame, _outfit.id, _clock, state.skill_active())
 	GameEvents.outfit_changed.emit(state.outfit_id)
 
 
@@ -289,11 +292,15 @@ func use_weapon(slot: int, drop_command: bool = false) -> bool:
 	return true
 
 
-func refresh_equipment() -> void:
+func refresh_equipment(pending_purchase: bool = false) -> void:
 	_clear_attack()
 	_weapon = Weapons.get_weapon(state.drawn_weapon())
+	# Keep the live guard intact until both checkpoint and catalog have committed.
+	if pending_purchase:
+		return
 	if not state.weapon_slots.has(Weapons.OFF_ID):
 		_parry_left = 0.0
+		_parry_whiff_armed = false
 		_gliding = false
 	_update_visuals()
 
@@ -308,6 +315,10 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 	}
 	for key: String in Snapshot.TIMERS:
 		record[key] = get("_"+key)
+	# A tentative checkpoint must already describe the proposed loadout.
+	if not state.weapon_slots.has(Weapons.OFF_ID):
+		record.parry_left = 0.0
+		record.parry_whiff = false
 	if _ghost._ult_age >= 0.0:
 		record.sweep = {"origin": Snapshot.pack(_ghost._ult_origin), "age": _ghost._ult_age,
 			"side": _ghost._ult_direction, "feast": _ghost._ult_reach > _ULT_RADIUS}
@@ -340,7 +351,7 @@ func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 		_attack = _weapon.aerial if _is_dive else _weapon.attacks[_attack_stage-1]
 		if _dive_travel:
 			_meteor = CombatEffect.new()
-			_meteor.play(self,global_position,&"meteor",facing,_outfit.palette[6],_attack.reach,state.skill_active())
+			_meteor.play(self, global_position, &"meteor", facing, _outfit.palette[6], _attack.reach, state.skill_active(), false, _outfit.id)
 		elif _attack_fx and not _is_dive and _attack_frame < _attack.startup + _attack.active:
 			_emit_attack_fx()
 			_strike._age = maxf(0,_attack_frame - _attack.startup) / C.PHYSICS_HZ
@@ -383,7 +394,7 @@ func begin_skill() -> bool:
 	if state.armor_left > 0:
 		Spirit.new().play(get_parent(),combat_center(),&"frenzy")
 	_begin_cast(&"skill_e", 0.22)
-	CombatEffect.new().play(get_parent(), combat_center(), &"skill", facing, _outfit.particle_color)
+	CombatEffect.new().play(get_parent(), combat_center(), &"skill", facing, _outfit.particle_color, 1.0, true, false, _outfit.id)
 	SfxSynth.play(&"skill")
 	GameEvents.combat_bubble.emit(global_position + Vector2(0.0, -46.0), "蝶火燎原！")
 	_butterfly_at(combat_center(), Vector2(-12, -30), 0.35, true)
@@ -641,6 +652,10 @@ func confirm_enemy_defeat(killed_enemy: Node2D = null) -> void:
 		"is_elite": is_elite_target,
 		"is_boss": is_boss_target,
 	})
+
+
+func blossom_outfit() -> StringName:
+	return _outfit.id
 
 
 func blossom_limit() -> int:
@@ -998,7 +1013,7 @@ func _tick_attack(delta: float) -> void:
 		_dive_travel = true
 		_attack_frame = activation_frame
 		_meteor = CombatEffect.new()
-		_meteor.play(self, global_position, &"meteor", facing, _outfit.palette[6], _attack.reach, state.skill_active())
+		_meteor.play(self, global_position, &"meteor", facing, _outfit.palette[6], _attack.reach, state.skill_active(), false, _outfit.id)
 		return
 	if active and _attack_frame + _FRAME_EPSILON < recovery_frame:
 		_open_attack_hitbox()
@@ -1298,6 +1313,7 @@ func _update_visuals() -> void:
 		tip += recoil
 	var active_material: ShaderMaterial = _pal_material if encoded else _raw_material
 	_sprite.material = active_material
+	Accessories.attach(_sprite, _accessories, clip, pose, frame, _outfit.id, _clock, state.skill_active())
 	# Preserve facial features during the long parry freeze. Only taking damage
 	# uses a full white flash, with gold rim light for a successful counter.
 	var flash: float = minf(_flash_left * 4.4, 0.68) if _hurt_left > 0.0 else minf(_flash_left * 1.35, 0.21)
@@ -1354,6 +1370,8 @@ func _emit_afterimage() -> void:
 	var layers: Array[Sprite2D] = []
 	var gear: Array[Sprite2D] = []
 	Armory.attach(effect, &"dash", frame, layers, gear, state.drawn_weapon())
+	var accents: Array[Sprite2D] = []
+	Accessories.attach(effect, accents, clip, &"dash", frame, _outfit.id, _clock, state.skill_active())
 	effect.position += global_position
 	effect.end_scale = effect.scale
 	effect.drift = Vector2(-25.0 * facing, 0)
@@ -1380,7 +1398,7 @@ func _emit_attack_fx() -> void:
 	if _weapon.id != Weapons.MAIN_ID:
 		tint = Armory.COLORS[_weapon.id] * (1.3 if state.skill_active() else 1.0)
 	_strike = CombatEffect.new()
-	_strike.play(get_parent(), origin, style, facing, tint, reach, state.skill_active(), state.is_low_hp())
+	_strike.play(get_parent(), origin, style, facing, tint, reach, state.skill_active(), state.is_low_hp(), _outfit.id)
 	if state.skill_active():
 		for i: int in 3:
 			var at := origin + Vector2(facing * reach * (0.32 + i * 0.26), -3.0 * i)
@@ -1389,12 +1407,13 @@ func _emit_attack_fx() -> void:
 
 func _butterfly_at(origin: Vector2, drift: Vector2, lifetime: float, flip: bool) -> void:
 	var effect := Trail.new()
-	effect.texture = Pixel.asset(&"fx_butterfly")
+	var classic: bool = _outfit.id == Outfits.DEFAULT_ID
+	effect.texture = Pixel.asset(&"fx_butterfly") if classic else Accessories.mote(_outfit.id)
 	effect.position = origin
 	effect.scale = Vector2(0.8, 0.8)
 	effect.end_scale = Vector2(0.38, 0.38)
 	effect.drift = drift
-	effect.tint = Color(_outfit.particle_color * 1.32, 0.85)
+	effect.tint = Color(_outfit.particle_color * 1.32, 0.85) if classic else Color(1.22, 1.22, 1.22, 0.94)
 	effect.flip_h = flip
 	effect.turn = -1.1 if flip else 1.1
 	effect.lifetime = lifetime

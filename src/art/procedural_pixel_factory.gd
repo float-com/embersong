@@ -233,6 +233,16 @@ static func portrait(id: StringName = &"hu_tao_portrait") -> CanvasTexture:
 	if art == null:
 		return procedural_frame(&"idle", 0)
 	art.resize(256, 256, Image.INTERPOLATE_LANCZOS)
+	if String(id).begins_with("portrait_"):
+		# Feather the full-bleed illustrations once inside the HUD's brass bezel.
+		art.convert(Image.FORMAT_RGBA8)
+		for y: int in 256:
+			for x: int in 256:
+				var distance := Vector2(x - 127.5, y - 127.5).length()
+				if distance > 112.0:
+					var tint := art.get_pixel(x, y)
+					tint.a *= 1.0 - smoothstep(112.0, 115.0, distance)
+					art.set_pixel(x, y, tint)
 	var texture: CanvasTexture = _cache_texture(id, art, true)
 	texture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	return texture
@@ -269,12 +279,12 @@ static func ghost_frame(frame: int, mood: StringName = &"idle") -> CanvasTexture
 	return _cache_texture(id, diffuse, external != null)
 
 
-static func ultimate_ghost_frame(frame: int) -> CanvasTexture:
+static func ultimate_ghost_frame(frame: int, outfit_id: StringName = UltimateGhost.O.DEFAULT_ID) -> CanvasTexture:
 	var index: int = posmod(frame, UltimateGhost.FRAMES)
-	var id := StringName("builtin_spirit_%d" % index)
+	var id := StringName("builtin_spirit_%s_%d" % [outfit_id, index])
 	if not _textures.has(id):
 		var art := UltimateGhost.new(UltimateGhost.SIZE)
-		_cache_texture(id, art.draw_frame(index))
+		_cache_texture(id, art.draw_frame(index, outfit_id))
 	return _textures[id]
 
 

@@ -183,7 +183,7 @@ func detonate() -> bool:
 		if enemy.blossom.stacks > 0:
 			marks[enemy] = enemy.blossom.stacks
 			enemy.blossom.clear()
-			Effect.new().play(hero.get_parent(), enemy.combat_center(), &"blossom", 1, Color("#ff486b"))
+			Effect.new().play(hero.get_parent(), enemy.combat_center(), &"blossom", 1, Color("#ff486b"), 1.0, false, false, Effect.blossom_theme(hero))
 	if marks.is_empty():
 		return false
 	# Emit immediately after marks are consumed so a lethal detonation killing the Boss

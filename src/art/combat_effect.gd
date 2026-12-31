@@ -4,6 +4,8 @@ extends Node2D
 
 const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
 const FlameArt = preload("res://src/art/flame_strike_art.gd")
+const Accessories = preload("res://src/art/outfit_accessories.gd")
+const O = preload("res://src/core/outfit_catalog.gd")
 const SWEEP_DURATION: float = preload("res://src/core/combat_constants.gd").ULTIMATE_SWEEP_DURATION
 const STRIKE_FRAMES: int = 12
 const ARMORY: Array[StringName] = [&"dragon", &"butterfly", &"petal", &"harvest", &"execution"]
@@ -12,6 +14,8 @@ const HONEY: Color = Color(1.41, 0.78, 0.31)
 const PALE: Color = Color(1.15, 1.23, 1.34)
 
 var _style: StringName
+var _outfit_id: StringName
+var _ink: PackedColorArray
 var _tint: Color
 var _reach: float
 var _age: float = 0.0
@@ -28,14 +32,32 @@ var _last_contact: float = 0.0
 static var _painted: Dictionary[String, ImageTexture] = {}
 
 
+static func blossom_theme(caster: Node2D) -> StringName:
+	if is_instance_valid(caster) and caster.has_method(&"blossom_outfit"):
+		return caster.call(&"blossom_outfit")
+	return O.DEFAULT_ID
+
+
+static func dress_blossom(mark: Sprite2D, caster: Node2D) -> void:
+	var id := blossom_theme(caster)
+	if id == O.DEFAULT_ID:
+		mark.texture = Pixel.asset(&"blood_blossom")
+		mark.modulate = Color(1.54, 1.07, 0.92, 0.98)
+	else:
+		mark.texture = Accessories.mote(id, true)
+		mark.modulate = Color(1.18, 1.18, 1.18)
+
+
 func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: Color, reach: float = 1.0,
-		enhanced: bool = false, low_hp: bool = false) -> void:
+		enhanced: bool = false, low_hp: bool = false, outfit_id: StringName = O.DEFAULT_ID) -> void:
+	_outfit_id = outfit_id
+	_ink = Accessories.colors(outfit_id)
 	_style = style
 	_reach = reach
 	_enhanced = enhanced
 	_gilded = low_hp and style == &"finisher"
 	_plums = (7 if enhanced else 2) + (5 if style == &"finisher" else 0)
-	_tint = tint
+	_tint = tint if outfit_id == O.DEFAULT_ID else O.get_outfit(outfit_id).particle_color
 	_tint.a = 1.0
 	_lifetime = 0.25
 	var radius: float = 0.34
@@ -77,7 +99,7 @@ func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: 
 	scale.x = -1.0 if direction < 0.0 else 1.0
 	var ink := CanvasItemMaterial.new()
 	ink.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
-	material = ink
+	material = ink if outfit_id == O.DEFAULT_ID else FlameArt.theme_material(outfit_id)
 	_halo = Sprite2D.new()
 	var glow := CanvasItemMaterial.new()
 	glow.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
@@ -99,7 +121,7 @@ func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: 
 		_light.texture = Pixel.light_texture()
 		_light.height = 36.0
 		_light.color = Color("#ffb540") if _gilded else Color("#ff6224")
-		if style in ARMORY:
+		if style in ARMORY or outfit_id != O.DEFAULT_ID:
 			_light.color = _tint
 		_light.texture_scale = (1.21 if enhanced else 0.90) * (1.35 if style == &"dive" else 1.0)
 		add_child(_light)
@@ -226,6 +248,9 @@ func _draw_fire(p: float) -> void:
 		draw_set_transform(-_socket)
 	var bounds: Rect2i = _bounds(_style,_reach)
 	var brilliance: Color = Color(1.46, 1.15, 1.02) if _enhanced or _gilded else Color(1.20, 1.04, 1.0)
+	if _outfit_id != O.DEFAULT_ID:
+		var power: float = 1.28 if _enhanced or _gilded else 1.08
+		brilliance = Color(power, power, power)
 	draw_texture(_painted_frame(p), Vector2(bounds.position), brilliance)
 	if _style == &"sweep" and _anchored and _age - _last_contact < 0.075:
 		_draw_sweep_root(p)
@@ -269,6 +294,8 @@ func _draw_fire(p: float) -> void:
 			var ink: Color = _tint if i % 3 == 0 else (HOT if i % 3 == 1 else HONEY)
 			if _style == &"spirit" and i % 3 == 0:
 				ink = Color("#77edff")
+			if _outfit_id != O.DEFAULT_ID:
+				ink = _ink[1 + i % 3]
 			var size: int = 1 + roundi((1.0 - p) * (i % 6)) if _style not in [&"sweep", &"dive"] else 1 + i % 3
 			for k: int in size:
 				_dot(at - axis * k, ink)
@@ -287,7 +314,9 @@ func _weapon_sparks(p: float, count: int) -> void:
 		var offset: Vector2 = Vector2.from_angle(spin) * (7 + i % 6 * 3 + 19 * p)
 		var at: Vector2 = Vector2(_reach * (0.48 + p * 0.37), -7 - 8 * p) + offset
 		var color: Color = PALE if i % 4 == 0 else _tint
-		if _style == &"butterfly" and i % 4 == 1:
+		if _outfit_id != O.DEFAULT_ID and i % 6 == 1:
+			_petal(at, i, p)
+		elif _style == &"butterfly" and i % 4 == 1:
 			draw_texture(Pixel.asset(&"fx_butterfly"), at.round(), color * 1.28)
 		elif _style == &"petal" and i % 3 == 1:
 			_petal(at, i, p)
@@ -312,13 +341,17 @@ func _draw_sweep_root(p: float) -> void:
 		var curve: float = sin(PI * u)
 		var at: Vector2 = tip + Vector2(x, -rise * u + curve * (2.0 if tip.y > 0 else -2.0))
 		var r: int = roundi((1.0 + curve * (3.0 if _enhanced else 2.0) + u) * (1.0 - tail))
-		_dot(at - Vector2(0, r), FlameArt.RED, 1, 2 * r + 1)
-		_dot(at - Vector2(0, r / 2), FlameArt.GOLD, 1, r + 1)
-		_dot(at, HOT)
+		_dot(at - Vector2(0, r), FlameArt.RED if _outfit_id == O.DEFAULT_ID else _ink[1], 1, 2 * r + 1)
+		_dot(at - Vector2(0, r / 2), FlameArt.GOLD if _outfit_id == O.DEFAULT_ID else _ink[2], 1, r + 1)
+		_dot(at, HOT if _outfit_id == O.DEFAULT_ID else _ink[3])
 
 
 func _petal(at: Vector2, i: int, p: float) -> void:
 	at.y -= 12.0 * p
+	if _outfit_id != O.DEFAULT_ID:
+		var r: int = 3 + i % 3
+		draw_texture_rect(Accessories.mote(_outfit_id), Rect2(at.round() - Vector2.ONE * r, Vector2.ONE * r * 2), false)
+		return
 	if i % 4 == 2 and _style != &"meteor":
 		draw_texture(Pixel.asset(&"blood_blossom"), at.round() - Vector2(5, 5), Color(1.38, 1.06, 1.0, 0.91))
 		return
@@ -336,9 +369,12 @@ func _spiral(p: float) -> void:
 		var theta: float = u * TAU * 1.6 + p * 4.8
 		var radius: float = 20.0 + sin(u * PI) * 9.0 + p * 6.0
 		var at := Vector2(cos(theta) * radius, 14.0 + sin(theta) * 6.0 - u * 25.0 - p * 24.0)
-		_dot(at, HONEY if i % 3 == 0 else _tint, 2, 1 + (i % 2))
+		_dot(at, _ink[2] if i % 3 == 0 else _tint, 2, 1 + (i % 2))
 		if i % 8 == 0:
-			draw_texture(Pixel.asset(&"fx_butterfly"), at.round() - Vector2(4, 3), _tint * 1.3)
+			if _outfit_id == O.DEFAULT_ID:
+				draw_texture(Pixel.asset(&"fx_butterfly"), at.round() - Vector2(4, 3), _tint * 1.3)
+			else:
+				draw_texture(Accessories.mote(_outfit_id), at.round() - Vector2(7, 7))
 
 
 
@@ -350,9 +386,9 @@ func _plum(p: float) -> void:
 		var at: Vector2 = axis * (4.0 + 11.0 * p)
 		_dot(at - Vector2(2, 1), _tint, 5, 3)
 		_dot(at - Vector2(1, 2), _tint, 3, 5)
-		_dot(at - axis * 2, HONEY, 2, 2)
+		_dot(at - axis * 2, HONEY if _outfit_id == O.DEFAULT_ID else _ink[2], 2, 2)
 		_dot(at + axis * 4, _tint)
-	_dot(Vector2(-1, -1), HOT, 3, 3)
+	_dot(Vector2(-1, -1), HOT if _outfit_id == O.DEFAULT_ID else _ink[3], 3, 3)
 
 
 func _contact(p: float) -> void:

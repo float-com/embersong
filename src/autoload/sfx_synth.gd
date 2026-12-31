@@ -3,6 +3,17 @@ extends Node
 const PlayClock = preload("res://src/core/play_clock.gd")
 
 const RATE: int = 24_000
+# Fundamental, metal resonance (Hz), impact gain, ring gain.
+const IMPACTS: Dictionary[StringName, Vector4] = {
+	&"heavy": Vector4(54, 1580, 0.92, 0.59),
+	&"critical": Vector4(62, 2160, 0.88, 0.78),
+	&"parry": Vector4(71, 2620, 0.74, 0.91),
+	&"boss_break": Vector4(47, 1730, 1.04, 0.88),
+	&"boss_kill": Vector4(39, 1270, 1.13, 0.77),
+	&"ultimate": Vector4(48, 1480, 0.98, 0.72),
+	&"cleave": Vector4(51, 1890, 0.93, 0.76),
+	&"slab_break": Vector4(40, 1510, 1.04, 1.05),
+}
 const CUES: Array[StringName] = [
 	&"swing", &"light", &"heavy", &"critical", &"parry", &"dash", &"wall",
 	&"ultimate", &"outfit", &"achievement", &"skill", &"fire"
@@ -29,14 +40,26 @@ var _last_take: int = -1000000
 var _step: int = 0
 var _voices: Dictionary[StringName, AudioStreamPlayer] = {}
 
+const BGM_IDS: Array[StringName] = [&"title_hub", &"wuwang", &"boss_p1", &"boss_p2"]
+const DUCK_GAIN: float = 0.50118723 # -6 dB
+var _bgm_players: Dictionary[StringName, AudioStreamPlayer] = {}
+var _bgm_power: Dictionary[StringName, float] = {}
+var _bgm_track: StringName = &""
+var _fade_remaining: float = 0.0
+var _duck_requested: bool = false
+var _duck_gain: float = 1.0
+
 
 func _ready() -> void:
+	set_process(false)
 	if DisplayServer.get_name() == "headless":
 		return
+	process_mode = PROCESS_MODE_ALWAYS
 	var cues: Array[StringName] = CUES + DUNGEON_CUES.keys()
 	for index: int in cues.size():
 		var cue: StringName = cues[index]
 		var voice: AudioStreamPlayer = AudioStreamPlayer.new()
+		voice.process_mode = PROCESS_MODE_PAUSABLE
 		voice.name = String(cue).capitalize()
 		voice.max_polyphony = 4
 		voice.volume_db = -7.0
@@ -48,6 +71,7 @@ func _ready() -> void:
 		_voices[cue] = voice
 	for i: int in 8:
 		var coin := AudioStreamPlayer.new()
+		coin.process_mode = PROCESS_MODE_PAUSABLE
 		coin.stream = _voices[&"chime"].stream
 		coin.volume_db = -11.0
 		coin.pitch_scale = 0.8 * pow(2.0,i/8.0)
@@ -68,6 +92,94 @@ func _apply_volumes() -> void:
 		voice.volume_db = db_voice
 	for coin: AudioStreamPlayer in _coins:
 		coin.volume_db = db_coin
+	_apply_music_gain()
+
+
+func _load_bgm(id: StringName) -> AudioStreamOggVorbis:
+	if id not in BGM_IDS:
+		return null
+	var path: String = "res://assets/audio/bgm_%s.ogg" % id
+	var stream: AudioStreamOggVorbis
+	# A source checkout may still have .import sidecars from a cleared editor
+	# cache. Exports, in turn, may contain only the imported Vorbis resource.
+	if FileAccess.file_exists(path):
+		stream = AudioStreamOggVorbis.load_from_file(path)
+	elif ResourceLoader.exists(path, "AudioStream"):
+		stream = ResourceLoader.load(path, "AudioStream") as AudioStreamOggVorbis
+	if stream != null:
+		stream.loop = true
+		stream.loop_offset = 0.0
+	return stream
+
+
+func play_bgm(track_id: StringName, fade_sec: float = 0.5) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var id := StringName(String(track_id).trim_prefix("bgm_"))
+	if id == _bgm_track or id not in BGM_IDS:
+		return
+	# Retain a stream per visited area. Reversing an unfinished transition can
+	# reuse its current playback position and gain without cutting a tail.
+	if not _bgm_players.has(id):
+		var stream := _load_bgm(id)
+		if stream == null:
+			return
+		var player := AudioStreamPlayer.new()
+		player.name = "BGM_" + String(id)
+		player.stream = stream
+		player.volume_linear = 0.0
+		add_child(player)
+		_bgm_players[id] = player
+		_bgm_power[id] = 0.0
+	_bgm_track = id
+	_fade_remaining = maxf(0.0, fade_sec)
+	if not _bgm_players[id].playing:
+		_bgm_players[id].play()
+	if _fade_remaining == 0.0:
+		_crossfade(1.0)
+		_apply_music_gain()
+	set_process(true)
+
+
+func stop_bgm() -> void:
+	if _bgm_track.is_empty():
+		return
+	_bgm_track = &""
+	_fade_remaining = 0.36
+
+
+func set_bgm_ducked(ducked: bool) -> void:
+	_duck_requested = ducked
+
+
+func _process(delta: float) -> void:
+	# Music runs on real audio time even during hitstop. All modal panels use
+	# SceneTree.paused, including nested settings opened from the pause menu.
+	var elapsed: float = delta / maxf(Engine.time_scale, 0.0001)
+	var target: float = DUCK_GAIN if _duck_requested or get_tree().paused else 1.0
+	if _fade_remaining <= 0.0 and _duck_gain == target:
+		return
+	_duck_gain = move_toward(_duck_gain, target, elapsed * (2.8 if target < _duck_gain else 1.6))
+	if _fade_remaining > 0.0:
+		_crossfade(minf(1.0, elapsed / _fade_remaining))
+		_fade_remaining = maxf(0.0, _fade_remaining - elapsed)
+	_apply_music_gain()
+	if _bgm_track.is_empty() and _fade_remaining <= 0.0:
+		set_process(false)
+
+
+func _crossfade(weight: float) -> void:
+	for id: StringName in _bgm_players:
+		var goal: float = 1.0 if id == _bgm_track else 0.0
+		_bgm_power[id] = lerpf(_bgm_power[id], goal, weight)
+		if weight >= 1.0 and goal == 0.0:
+			_bgm_players[id].stop()
+
+
+func _apply_music_gain() -> void:
+	var gain: float = SettingsManager.bgm_player_gain() * _duck_gain
+	for id: StringName in _bgm_players:
+		_bgm_players[id].volume_linear = sqrt(_bgm_power[id]) * gain
 
 
 func pickup() -> void:
@@ -113,12 +225,15 @@ func _synthesize(cue: StringName, duration: float, seed_offset: int) -> AudioStr
 	var data: PackedByteArray = PackedByteArray()
 	data.resize(sample_count * 2)
 	var noise_lp: float = 0.0
+	var impact: Vector4 = IMPACTS.get(cue, Vector4.ZERO)
 	for index: int in sample_count:
 		var t: float = float(index) / RATE
 		var x: float = t / duration
 		var noise: float = rng.randf_range(-1.0, 1.0)
 		noise_lp = lerpf(noise_lp, noise, 0.17)
 		var sample: float = _layers(cue, t, x, noise - noise_lp, noise_lp)
+		if impact.x > 0.0:
+			sample += _impact_layer(impact, t, noise - noise_lp)
 		var edge: float = minf(t / 0.003, 1.0) * smoothstep(1.0, 0.81, x)
 		data.encode_s16(index * 2, roundi(tanh(sample) * edge * 31_000.0))
 	var wav: AudioStreamWAV = AudioStreamWAV.new()
@@ -126,6 +241,15 @@ func _synthesize(cue: StringName, duration: float, seed_offset: int) -> AudioStr
 	wav.mix_rate = RATE
 	wav.data = data
 	return wav
+
+
+func _impact_layer(profile: Vector4, t: float, noise: float) -> float:
+	# The sub drops into place after the blade transient. The third and fifth
+	# harmonics carry its pitch on small speakers that roll off below 150 Hz.
+	var phase: float = TAU * (profile.x * t + 1.36 * (1.0 - exp(-t * 76.0)))
+	var body: float = sin(phase) + (sin(phase * 3.0) * 0.39 + sin(phase * 5.0) * 0.24) * exp(-t * 17.0)
+	var edge: float = _bell(t, profile.y, 0.042) + _tone(t, profile.y * 1.63, 0.019) * 0.52
+	return profile.z * body * exp(-t * 11.0) + profile.w * (edge + noise * exp(-t * 114.0) * 0.59)
 
 
 func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> float:

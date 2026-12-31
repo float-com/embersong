@@ -77,6 +77,7 @@ func _ready() -> void:
 	add_child(toast_layer)
 	toast_overlay = AchievementToast.new()
 	toast_layer.add_child(toast_overlay)
+	SfxSynth.play_bgm(&"title_hub")
 
 
 func _uses_hub_flow() -> bool:
@@ -205,6 +206,7 @@ func _enter_hub() -> void:
 	hub.title_requested.connect(_home, CONNECT_DEFERRED)
 	hub.settings_requested.connect(_on_hub_settings)
 	add_child(hub)
+	SfxSynth.play_bgm(&"title_hub")
 
 
 func _on_hub_depart(heat: int) -> void:
@@ -287,6 +289,7 @@ func _practice(from_hub: bool = false) -> void:
 	practice = Courtyard.instantiate() as Training
 	practice.save_slot = title.slot
 	add_child(practice)
+	SfxSynth.play_bgm(&"title_hub")
 	practice.hud.back_requested.connect(_pause_practice)
 
 
@@ -391,6 +394,7 @@ func _on_slots_closed(chosen_slot: int) -> void:
 
 func _home() -> void:
 	_clear_active_world()
+	SfxSynth.play_bgm(&"title_hub")
 	title.reload_slot(title.slot)
 	title.set_process(true)
 	title.show()

@@ -1,11 +1,9 @@
 extends Control
-## The title uses the live idle clip and the same independent equipment
-## planes as combat, at an integer number of screen pixels per source texel.
+## The title shares the save selection contract with the expedition menu.
+## Its painted planes are independent of the combat sprite and its palette.
 
 const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
 const Art = preload("res://src/art/courtyard_art.gd")
-const Props = preload("res://src/art/courtyard_props.gd")
-const Decor = preload("res://src/art/dungeon_art.gd")
 const Type = preload("res://src/ui/ui_type.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Achievements = preload("res://src/core/achievement_catalog.gd")
@@ -31,27 +29,38 @@ var choice: int = 1
 var _clock: float = 0.0
 var _stick: bool = false
 var _pad: bool = false
-var _grove := Art.new()
-var _hero := Node2D.new()
-var _body := Sprite2D.new()
-var _layers: Array[Sprite2D] = []
-var _ghost := Sprite2D.new()
-var _palette: ShaderMaterial
-var _aura := Sprite2D.new()
+const KEY_PATH := "res://assets/scenery/ember_key_art.png"
+const LOGO_PATH := "res://assets/scenery/embersong_logo.png"
+static var _paintings: Dictionary[String, Texture2D] = {}
+var outfit_id: StringName
+var accent: Color
+var _key := TextureRect.new()
+var _light := ShaderMaterial.new()
+var _drift := Vector2.ZERO
+var _focus: float = 1.0
+
+
+static func painting(path: String) -> Texture2D:
+	if not _paintings.has(path):
+		var source := Pixel.load_image(path)
+		if source == null:
+			return null
+		source.generate_mipmaps()
+		_paintings[path] = ImageTexture.create_from_image(source)
+	return _paintings[path]
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
-	_pad = InputRouter.active_device == &"gamepad"
-	add_child(_hero)
-	_hero.add_child(_body)
-	_hero.add_child(_ghost)
-	_hero.add_child(_aura)
-	var mat := CanvasItemMaterial.new()
-	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	_aura.material = mat
-	_aura.texture = Pixel.light_texture()
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_key.name = "KeyArt"
+	_key.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_key.mouse_filter = MOUSE_FILTER_IGNORE
+	_key.texture = painting(KEY_PATH)
+	_light.shader = preload("res://src/art/cover_light.gdshader")
+	_key.material = _light
+	add_child(_key)
 	reload_slot(slot)
 	_process(0)
 
@@ -65,9 +74,14 @@ func reload_slot(value: int) -> void:
 	data = SaveManager.peek_run(slot) if slot_status == &"playable" else {}
 	choice = 0 if can_continue() else 1
 	var outfit := Outfits.get_outfit(MetaUpgrades.formal_outfit_for_meta(meta))
-	_palette = Pixel.palette_material(outfit.palette)
-	_ghost.material = _palette
-	_aura.self_modulate = Color(outfit.palette[6], 0.60)
+	outfit_id = outfit.id
+	accent = outfit.palette[6]
+	if outfit_id == Outfits.TRIAL_ID:
+		accent = Color("#9ad9ff")
+	elif outfit_id == Outfits.REINDEER_ID:
+		accent = Color("#fcce68")
+	_light.set_shader_parameter(&"accent", accent)
+	_light.set_shader_parameter(&"strength", 0.0 if outfit_id == Outfits.DEFAULT_ID else 0.87)
 	queue_redraw()
 
 
@@ -79,32 +93,39 @@ func can_continue() -> bool:
 
 func _origin() -> Vector2:
 	var safe := Type.safe_rect(get_viewport())
-	return (safe.get_center() - Vector2(640,360)).round()
+	return (safe.position + (safe.size - Vector2(1280,720)) * Vector2(0.30,0.49)).round()
+
+
+func logo_rect() -> Rect2:
+	return Rect2(_origin() + Vector2(61,33), Vector2(455,153))
+
+
+func art_rect() -> Rect2:
+	var safe := Type.safe_rect(get_viewport())
+	var room: float = safe.end.x - logo_rect().end.x - 64
+	var side: float = minf(room, safe.size.y * 0.97)
+	return Rect2(safe.end.x - side - 22 - (room - side) * 0.19,
+		safe.position.y + (safe.size.y - side) * 0.70, side, side)
 
 
 func _process(delta: float) -> void:
+	if not visible:
+		return
 	_clock += delta
-	var clip := Pixel.player_clip(&"idle")
-	var frame: int = clip.index_at(_clock) if clip != null else floori(_clock*5.0)
-	var encoded: bool = Pixel.apply_player_frame(_body,&"idle",frame,-1)
-	Pixel.apply_weapon_layers(_body,clip,frame,_layers)
-	_body.material = _palette if encoded else null
-	_hero.scale = Vector2.ONE * (5.0 / _body.scale.x if clip != null else 8.0)
-	_hero.position = _origin() + Vector2(878,608)
-	_aura.position = Pixel.weapon_position(&"idle",frame) * Vector2(-1,1)
-	_aura.scale = Vector2.ONE * (0.164+sin(_clock*4)*0.022)
-	_ghost.position = Vector2(26+sin(_clock*1.5)*1.6, -39+cos(_clock*2)*1.8)
-	_ghost.flip_h = true
-	_ghost.scale = Vector2.ONE * 0.65
-	_ghost.texture = Pixel.ghost_frame(floori(_clock*7))
+	var target := (get_local_mouse_position() / size.max(Vector2.ONE) - Vector2.ONE * 0.5).clamp(Vector2.ONE * -0.5, Vector2.ONE * 0.5)
+	_drift = _drift.lerp(target, 1.0 - exp(-delta * 3.0))
+	_focus = lerpf(_focus, float(mini(choice, 3)), 1.0 - exp(-delta * 19.0))
+	var art := art_rect()
+	_key.position = art.position + _drift * 8 + Vector2(0, sin(_clock * 1.25) * 2.4)
+	_key.size = art.size
+	_light.set_shader_parameter(&"pulse", sin(_clock * 1.65))
 	queue_redraw()
 
 
 func item_rect(index: int) -> Rect2:
 	if index < 4:
-		return Rect2(_origin()+Vector2(104,293+index*67),Vector2(402,58))
-	var col: int = index - 4
-	return Rect2(_origin() + Vector2(104.0 + float(col) * 138.0, 560.0), Vector2(128.0, 36.0))
+		return Rect2(_origin()+Vector2(94,235+index*58),Vector2(418,54))
+	return Rect2(_origin() + Vector2(91 + (index - 4) * 144, 487), Vector2(132,43))
 
 
 func _point(at: Vector2, click: bool) -> void:
@@ -165,92 +186,173 @@ func _input(event: InputEvent) -> void:
 
 
 func _draw() -> void:
-	var corner := _origin()
-	var world := Rect2(Vector2.ZERO,size)
+	var world := Rect2(Vector2.ZERO, size)
+	var base := _origin()
+	var art := art_rect()
 	draw_rect(world, DUSK)
-	var sky := Art.panorama()
+	var sky := painting(Art.PANORAMA_PATH)
 	if sky != null:
-		var scale_factor: float = maxf(size.y / 302.0,size.x / 722.0)
-		var span := sky.get_size() * scale_factor
-		var left: float = clampf(corner.x+797-span.x*0.59,size.x-span.x,0.0)
-		draw_texture_rect(sky,Rect2(Vector2(left,-12),Vector2(-span.x,span.y)),false,Color("#bfd5ee"))
-	var y: float = corner.y+608
-	var tint := Color("#aca6b9")
-	for i: int in 3:
-		var texture: Texture2D = _grove.canopy(i)
-		var pos := Vector2(corner.x - [510,648,877][i] + roundf(sin(_clock*0.42)*i), y-953)
-		draw_texture_rect(texture,Rect2(pos,texture.get_size()*3.0),false,tint)
-	for i: int in range(-1, ceili(size.x/153.0)):
-		draw_texture_rect(Props.railing(),Rect2(i*153,y-86,154,86),false,Color("#867689"))
-	for i: int in range(-1, ceili(size.x/48.0)):
-		draw_texture_rect(Props.bushes(), Rect2(i*48,y-40,136,41),false, Color("#808691") if i%2 else Color("#5c6279"))
-		draw_texture_rect(Pixel.asset(&"stone_edge" if i%3 else &"stone_edge_moss"),Rect2(i*48,y,48,48),false,Color("#767289"))
-		for j: int in range(0, ceili((size.y-y)/48.0)):
-			draw_texture_rect(Pixel.asset(&"stone"),Rect2(i*48,y+48+j*48,48,48),false,Color("#38334b"))
-	# Hanging oil lamps at opposite depths frame the idle figure.
-	for i: int in 3:
-		var zoom: int = 4 if i == 0 else 3
-		var at := corner+Vector2([1176,1250,634][i]+roundf(sin(_clock+i*1.8)*4),[138,231,104][i])
-		draw_line(Vector2(at.x,0),at,GOLD,2)
-		_glow(at, Color("#ff5226",0.62),zoom*57)
-		draw_texture_rect(Pixel.asset(&"lantern"),Rect2(at-Vector2.ONE*8*zoom,Vector2.ONE*16*zoom),false)
-		draw_texture_rect(Props.tassel(),Rect2(at+Vector2(-2*zoom,7*zoom),Vector2(5,15)*zoom),false)
-	_glow(_hero.position-Vector2(0,2),Color("#0b081d",0.95),255,38)
-	_gradient(world,Color("#080916ec"),Color("#06091a00"),0.24,0.64)
-	_gradient(world,Color("#070a1800"),Color("#080716e3"),0.70,1.0,true)
-	for i: int in 85:
-		var u: float = i * 19.736 + _clock * (1.2+i%3*0.56)
-		var at := Vector2(fposmod(i*619+_clock*(12+i%13)+sin(u)*8,size.x),fposmod(i*201+_clock*(16+i%16),size.y))
-		var tint_petal := Color("#ff7769", 0.33 + (i%4)*0.15)
-		draw_rect(Rect2(at.round(),Vector2(3+i%3,2)),tint_petal)
-		draw_rect(Rect2(at.round()+Vector2(2,signf(sin(u))*2),Vector2(3,2)),tint_petal)
-	_logo(corner)
-	_options(corner)
-	_footer(corner)
+		var span := sky.get_size() * maxf(size.y / sky.get_height(), size.x / sky.get_width()) * 1.04
+		var left := clampf(art.position.x + art.size.x * 0.16 - span.x * 0.42, size.x - span.x + 9, -9)
+		draw_texture_rect(sky, Rect2(Vector2(left, -9) - _drift * 9,span), false,Color("#bfc6e0"))
+	var moon := art.position + art.size * Vector2(0.17,0.15)
+	_glow(moon, Color(accent,0.48), 720)
+	for i: int in 5:
+		var ray := moon + Vector2(i * 39 + sin(_clock * 0.4 + i) * 12,-153)
+		draw_polygon(PackedVector2Array([ray,ray+Vector2(19,0),ray+Vector2(-129,790),ray+Vector2(-341,790)]),
+			PackedColorArray([Color(CREAM,0.022),Color(CREAM,0.0),Color(CREAM,0.0),Color(CREAM,0.0)]))
+	_gradient(world,Color("#090912f5"),Color("#0b081500"),(base.x+194)/size.x,(base.x+642)/size.x)
+	_gradient(world,Color("#080e1c00"),Color("#080c16fa"),0.54,1.0,true)
+	_gradient(world,Color("#0a0b17aa"),Color("#0b0c1900"),0,0.25,true)
+	for i: int in 5:
+		var at := Vector2(size.x * 0.44 + sin(_clock * 0.17 + i * 1.63) * 260, size.y - 74 - i * 32)
+		_glow(at, Color("#6b81a226"), 970, 128)
+	_branches()
+	_lantern(Vector2(size.x-54,94), 0.94)
+	_lantern(Vector2(size.x-130,52), 0.60)
+	_lantern(Vector2(32,203), 0.60)
+	_embers(art)
+	_logo(base)
+	_options()
+	_footer(base)
+
+
+func _lantern(at: Vector2, zoom: float) -> void:
+	var swing := sin(_clock*1.48+at.x)
+	var pos := at + Vector2(swing * 4,0) + _drift * 14
+	draw_line(Vector2(at.x,0),pos,Color("#a36149"),1.5,true)
+	_glow(pos, Color("#ff542380"),210*zoom)
+	draw_set_transform(pos, swing*0.07, Vector2.ONE*zoom)
+	draw_line(Vector2(0,31),Vector2(0,48),GOLD,2)
+	for i: int in 7:
+		draw_line(Vector2(i-3,48),Vector2((i-3)*1.45+swing*5,82-abs(i-3)*3), Color("#c13a27"),1.8,true)
+	draw_circle(Vector2(0,47),4,GOLD)
+	draw_set_transform(pos,swing*0.07,Vector2(0.76,1)*zoom)
+	draw_circle(Vector2.ZERO,33,Color("#58111e"),true,-1,true)
+	draw_circle(Vector2.ZERO,30,Color("#c13321"),true,-1,true)
+	_glow(Vector2.ZERO,Color("#ffba45",0.8 + swing*0.13), 100)
+	for i: int in range(-2,3):
+		var arc := PackedVector2Array()
+		for j: int in 13:
+			arc.append(Vector2(i*11*cos((j-6)*0.17),j*4.6-27.6))
+		draw_polyline(arc,Color("#79271b99"),1.4,true)
+	for sign_y: int in [-1,1]:
+		draw_rect(Rect2(-17,sign_y*30-4,34,8),Color("#391726"))
+		draw_line(Vector2(-18,sign_y*27),Vector2(18,sign_y*27),GOLD,1.5)
+	draw_set_transform(Vector2.ZERO)
+
+
+func _branches() -> void:
+	var wind: float = sin(_clock*0.86)
+	for side: int in [-1,1]:
+		var col := Color("#100e19")
+		var root := Vector2(0 if side == 1 else size.x, -4) + _drift * 23
+		for i: int in 4:
+			var twig := root + Vector2(side*i*43, i*10)
+			draw_line(root,twig,col,14-i*2,true)
+			for j: int in 6:
+				var end := twig + Vector2(side*(18.0+7*cos(i*1.7+j)),(6+sin(i*5+j*2)*13+wind)*(-1 if i%2 else 1))
+				draw_line(twig,end,col,5.6-j*0.7,true)
+				twig = end
+				if side == 1:
+					if j > 0 and (i+j)%2 == 0:
+						_plum(end,3+(i*j)%4)
+				else:
+					var tip := end+Vector2(-32+cos(j)*22,26+i*7+wind*4)
+					var normal := (tip - end).normalized().orthogonal() * 4.0
+					var mid := end.lerp(tip, 0.42)
+					draw_colored_polygon(PackedVector2Array([end, mid + normal, tip, mid - normal]),col)
+
+
+func _plum(at: Vector2, radius: float) -> void:
+	for k: int in 5:
+		var pos := at + Vector2.from_angle(k*TAU/5.0 + at.x) * radius
+		draw_circle(pos, radius*0.79,Color("#ac2933") if k%2 else Color("#da493c"),true,-1,true)
+	draw_circle(at,radius*0.45,GOLD,true,-1,true)
+
+
+func _embers(art: Rect2) -> void:
+	var winter := outfit_id in [Outfits.TRIAL_ID,Outfits.REINDEER_ID]
+	for i: int in 102:
+		var beat: float = _clock*(0.72+i%5*0.13)+i*2.67
+		var x := fposmod(i*313 + 45*sin(beat*0.4) + _clock*(i%9+4),size.x)
+		var y := fposmod(i*491 + _clock*(15+i%23)*(1 if winter else -1),size.y)
+		var at := Vector2(x,y) + _drift * (10+i%4*14)
+		if at.x < art.position.x-90 and (i%17 == 0 or i%10 == 0):
+			continue
+		var spark := accent.lerp(CREAM,(i%5)*0.19)
+		spark.a = (0.6+cos(beat)*0.3)*(0.3 if x < art.position.x-95 else 1.0)
+		if i%10 == 0:
+			_glow(at, Color(accent,spark.a*0.52), 48)
+		if i%17 == 0 and not winter:
+			_butterfly(at,accent,0.36+i%4*0.13)
+		elif outfit_id == Outfits.SHRINE_ID and i%3 == 1:
+			_plum(at,2.3)
+		elif winter and i%6 == 0:
+			for j: int in 3:
+				var stem := Vector2.from_angle(j*PI/3.0+beat*0.2)*5
+				draw_line(at-stem, at+stem, spark, 1.4,true)
+		else:
+			draw_line(at,at+Vector2(sin(beat)*2,2+i%4),spark,1+i%3,true)
+
+
+func _butterfly(at: Vector2, color: Color, zoom: float) -> void:
+	var opening := 0.67+0.31*sin(_clock*7.1+at.x)
+	draw_set_transform(at,-0.24,Vector2(opening,1)*zoom)
+	for side: int in [-1,1]:
+		var tip := Vector2(19*side,-13)
+		var mid := Vector2(15*side,2)
+		draw_colored_polygon(PackedVector2Array([Vector2.ZERO,Vector2(7*side,-11),tip,mid,Vector2(5*side,5)]),color)
+		draw_circle(Vector2(7*side,6),5,color,true,-1,true)
+		draw_line(Vector2.ZERO,tip,GOLD,1.35,true)
+		draw_line(Vector2.ZERO,Vector2(6*side,-16),GOLD,0.9,true)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _logo(base: Vector2) -> void:
-	var face: Font = Type.display_font()
-	var name_at := base + Vector2(94,185)
-	for i: int in 4:
-		var at: Vector2 = name_at + Vector2(i*107,[-3,5,-4,3][i])
-		var ch: String = "烬火长歌"[i]
-		draw_string_outline(face,at+Vector2(0,6),ch,HORIZONTAL_ALIGNMENT_LEFT,-1,109,9,Color("#200f1ed4"))
-		draw_string(face,at+Vector2(0,3),ch,HORIZONTAL_ALIGNMENT_LEFT,-1,109,Color("#a24233"))
-		draw_string(face,at,ch,HORIZONTAL_ALIGNMENT_LEFT,-1,109,CREAM)
-	var seal := base + Vector2(532,92)
-	draw_rect(Rect2(seal,Vector2(28,62)), Color("#bf353b"))
-	draw_rect(Rect2(seal+Vector2(2,2),Vector2(24,58)),Color("#ef9068"),false,1)
-	_text("往",seal+Vector2(3,26),22,CREAM,face)
-	_text("生",seal+Vector2(3,51),22,CREAM,face)
-	_text("E  M  B  E  R  S  O  N  G",base+Vector2(191,232),19,GOLD,Type.numeric_font())
-	for i: int in [0,1]:
-		var x: float = base.x + (109 if i == 0 else 444)
-		draw_line(Vector2(x,base.y+225),Vector2(x+62,base.y+225),Color(GOLD,0.78),1.0)
-		_diamond(Vector2(x+62*i,base.y+225),4,GOLD)
+	var box := logo_rect()
+	_glow(box.get_center(), Color("#120711dc"), 595, 231)
+	_glow(box.get_center()+Vector2(163*sin(_clock*0.62),5), Color("#b85d223d"), 329, 144)
+	var logo := painting(LOGO_PATH)
+	if logo != null:
+		draw_texture_rect(logo,box,false)
+	else:
+		_text("烬火长歌",box.position+Vector2(15,110),101,CREAM,Type.display_font())
+	var seal := base + Vector2(514,78)
+	draw_rect(Rect2(seal,Vector2(26,51)), Color("#a32224"))
+	draw_rect(Rect2(seal+Vector2(2,2),Vector2(22,47)),Color("#ff9877"),false,1)
+	_text("往",seal+Vector2(3,21),19,CREAM,Type.display_font())
+	_text("生",seal+Vector2(3,42),19,CREAM,Type.display_font())
+	var title := "E  M  B  E  R  S  O  N  G"
+	var width := Type.numeric_font().get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
+	_text(title,base+Vector2(299-width/2,197),17,GOLD,Type.numeric_font())
+	for side: int in [-1,1]:
+		var start := base+Vector2(299+side*(width/2+18),191)
+		draw_line(start,start+Vector2(side*70,0),Color(GOLD,0.62))
+		_diamond(start,3.6,GOLD)
 
 
-func _options(base: Vector2) -> void:
+func _options() -> void:
+	if choice < 4:
+		var point := item_rect(0).position + Vector2(0,27+58*_focus)
+		_glow(point+Vector2(138,0),Color("#c63126c0"),452,87)
+		for i: int in 14:
+			var a := point+Vector2(-8+sin(i*43.0)*12,i*3.15-20)
+			var b := a+Vector2(277+sin(i*47.0)*58,cos(i*67)*3)
+			draw_polygon(PackedVector2Array([a,b,b+Vector2(0,3),a+Vector2(0,3.6)]),
+				PackedColorArray([Color("#b72421a1"),Color("#ab152300"),Color("#ab152300"),Color("#ac271ba0")]))
+		var line := point + Vector2(13,23)
+		_gradient(Rect2(line,Vector2(319,1.4)),GOLD,Color(GOLD,0),0.1,1.0)
+		_glow(line+Vector2(125+sin(_clock*1.6)*121,0),Color("#ffc15bb8"),52,8)
+		_butterfly(point+Vector2(-21,sin(_clock*3)*2),Color("#ff5527"),1.0)
 	for i: int in 4:
 		var box := item_rect(i)
 		var active: bool = i == choice
 		var available: bool = i != 0 or can_continue()
-		var hue: Color = GOLD if active else (CREAM if available else Color("#8d90a4"))
-		if i == 0 and available and not active:
-			hue = JADE
-		var edge: Vector2 = box.position + Vector2(0,29)
-		if active:
-			_gradient(box,Color("#a12c31e6"),Color("#93203600"),0.0,1.0)
-			for offset: int in [1,56]:
-				var origin := box.position+Vector2(0,offset)
-				draw_line(origin,origin+Vector2(276,0),Color(GOLD,0.65))
-			_diamond(edge,11,GOLD)
-			_diamond(edge,7,Color("#a12831"))
-			_diamond(edge,3,CREAM)
-			draw_texture_rect(Pixel.asset(&"fx_butterfly"),Rect2(edge+Vector2(-47,-9+sin(_clock*3)*3),Vector2(28,21)),false,Color("#ffa372"))
-		else:
-			_diamond(edge,4,Color(hue,0.75))
-		_text(NAMES[i],edge+Vector2(29,10),28,hue,Type.display_font())
+		var hue: Color = Color("#ffe2a7") if active else (Color("#e1d8c5") if available else Color("#9794a3"))
+		var edge := box.position + Vector2(0,27)
+		_diamond(edge+Vector2(9,0),4.5 if active else 3.0,Color(hue,0.85))
+		_text(NAMES[i],edge+Vector2(29,10),30 if active else 27,hue,Type.display_font())
 		var hint: String = ["暂无断点","无妄坡","自由试招",""][i]
 		if i == 0:
 			if slot_status == &"future":
@@ -278,36 +380,50 @@ func _options(base: Vector2) -> void:
 					_diamond(x,16,Color("#422032"))
 				_text(str(j+1),x+Vector2(-5,7),20,GOLD if slot == j+1 else MIST,Type.numeric_font())
 		else:
-			_text(hint,edge+Vector2(206,6),17,JADE if i == 0 and available else Color(hue,0.83))
-	# Utility strip: Hub / Save Slots / Settings (indices 4, 5, 6)
-	for ui_idx: int in 3:
-		var idx: int = 4 + ui_idx
-		var ub: Rect2 = item_rect(idx)
-		var sel: bool = idx == choice
-		draw_rect(ub, Color("#3e202c", 0.92) if sel else Color("#151a2cd4"))
-		draw_rect(ub, GOLD if sel else Color("#7d6456", 0.65), false, 1.5 if sel else 1.0)
-		var lbl: String = UTILITY_NAMES[ui_idx]
-		var lw: float = Type.font().get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		_text(lbl, Vector2(ub.get_center().x - lw * 0.5, ub.get_center().y + 5.0), 15, GOLD if sel else CREAM)
-	var stats: Dictionary = meta.lifetime_stats
-	var footer := base + Vector2(116, 628)
-	draw_texture_rect(Decor.prop(&"crystal"),Rect2(footer-Vector2(4,22),Vector2(27,27)),false)
-	var ach_n: int = Achievements.unlocked_count(meta)
-	var out_n: int = (meta.get("unlocked_outfits", []) as Array).size()
-	var heat_n: int = int(meta.get("highest_heat", 0))
-	_text("%d 魂晶  ·  通关 %d  ·  最高 %d 劫  ·  装束 %d/8  ·  成就 %d/18  ·  碑文 %d/3" % [
-		int(meta.soul_crystals), int(stats.clears), heat_n, out_n, ach_n, meta.discovered_lore.size()
-	], footer + Vector2(32, 0), 14, MIST)
+			_text(hint,edge+Vector2(207,6),16,JADE if i == 0 and available else Color(hue,0.83))
+	for i: int in 3:
+		var box := item_rect(i+4)
+		var sel := i+4 == choice
+		var center := box.get_center()
+		var ink := Color("#6f2327") if sel else Color("#13232bce")
+		var rim := GOLD if sel else Color("#b49369a8")
+		var plate := PackedVector2Array()
+		for p: Vector2 in [Vector2(-66,0),Vector2(-55,-19),Vector2(55,-19),Vector2(66,0),Vector2(55,19),Vector2(-55,19),Vector2(-66,0)]:
+			plate.append(center+p)
+		draw_colored_polygon(plate,ink)
+		draw_polyline(plate,rim,1.1,true)
+		for s: int in [-1,1]:
+			_diamond(center+Vector2(59*s,0),3.5,rim)
+		var name_text := UTILITY_NAMES[i]
+		var w := Type.font().get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
+		_text(name_text,center+Vector2(-w/2,6),17,GOLD if sel else CREAM)
 
 
 func _footer(base: Vector2) -> void:
+	var stats: Dictionary = meta.lifetime_stats
+	var counters: Array[String] = [str(int(meta.soul_crystals)), str(int(stats.clears)), str(int(meta.get("highest_heat", 0))),
+		"%d / 8" % meta.unlocked_outfits.size(), "%d / 18" % Achievements.unlocked_count(meta), "%d / 3" % meta.discovered_lore.size()]
+	var inset := base+Vector2(88,563)
+	var outfit := Outfits.get_outfit(outfit_id)
+	_gradient(Rect2(inset+Vector2(0,5),Vector2(420,80)),Color("#141928be"),Color("#10122000"),0.2,1.0)
+	draw_line(inset+Vector2(3,0),inset+Vector2(416,0),Color(GOLD,0.45))
+	_diamond(inset,4,GOLD)
+	_diamond(inset+Vector2(419,0),4,GOLD)
+	var label := "  存档 %02d   ·   %s  " % [slot,outfit.display_name]
+	var w := Type.font().get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x
+	var p := inset + Vector2(210-w/2,5)
+	draw_rect(Rect2(p-Vector2(0,14),Vector2(w,21)),Color("#0d101d"))
+	_text(label,p,16,accent.lerp(CREAM,0.64))
+	for i: int in 6:
+		var stat_at := inset + Vector2(10+i%3*145,40+floori(i/3.0)*29)
+		_text(["魂晶","通关","劫数","装束","成就","碑文"][i],stat_at,15,MIST)
+		_text(counters[i],stat_at+Vector2(47,0),17,CREAM,Type.numeric_font())
 	var hint: String = "↑ ↓  选择       Enter  确认       ← →  切换槽位"
 	if _pad:
 		hint = "方向键选择     %s 确认     左右切换槽位" % InputRouter.confirm_button()
 	elif OS.has_feature("mobile"):
 		hint = "轻触菜单进入"
-	_text(hint, base+Vector2(110,679),15,MIST)
-	_text("无 妄 坡     ·     夜 行",base+Vector2(1041,676),17,GOLD,Type.display_font())
+	_text(hint, base+Vector2(100,682),15,MIST)
 
 
 func _text(value: String, at: Vector2, font_size: int, tint: Color, font: Font = null) -> void:

@@ -16,63 +16,89 @@ const POSE_KNEEL: int = 6
 const POSE_ENRAGE: int = 7
 const POSE_DISSOLVE: int = 8
 
-static var _frames: Array[CanvasTexture] = []
+static var _frames: Dictionary[int, CanvasTexture] = {}
 static var _gate_tex: CanvasTexture
 static var _banner_tex: CanvasTexture
 
 
-static func frame(pose: int) -> CanvasTexture:
-	if _frames.is_empty():
-		for i: int in 9:
-			_frames.append(Pixel.generated_asset(StringName("m3b_boss_pose_%d" % i), _draw_pose.bind(i)))
-	return _frames[clampi(pose, 0, _frames.size() - 1)]
+static func frame(pose: int, phase: int = 1) -> CanvasTexture:
+	var index := clampi(pose, POSE_IDLE_0, POSE_DISSOLVE)
+	var key := index + (9 if phase >= 2 else 0)
+	if not _frames.has(key):
+		_frames[key] = Pixel.generated_asset(StringName("m4c_boss_pose_%d" % key), _draw_pose.bind(index, phase >= 2))
+	return _frames[key]
 
 
 static func ruined_gate() -> CanvasTexture:
 	if _gate_tex != null:
 		return _gate_tex
-	_gate_tex = Pixel.generated_asset(&"m3b_boss_gate", _draw_ruined_gate)
+	_gate_tex = Pixel.generated_asset(&"m4c_boss_gate", _draw_ruined_gate)
 	return _gate_tex
 
 
 static func _draw_ruined_gate() -> Image:
-	var img := Image.create_empty(144, 128, false, Image.FORMAT_RGBA8)
-	var stone := Color("#4f4766")
-	var stone_hi := Color("#83789e")
-	var stone_dk := Color("#231e33")
-	var red := Color("#a82c3e")
-	var red_hi := Color("#d44656")
-	var gold := Color("#f2be72")
-	# Twin weathered gate pillars with stone plinths & carved horizontal bands
-	_rect(img, 14, 118, 24, 10, stone_dk)
-	_rect(img, 16, 116, 20, 4, stone_hi)
-	_rect(img, 106, 118, 24, 10, stone_dk)
-	_rect(img, 108, 116, 20, 4, stone_hi)
-	_rect(img, 18, 28, 16, 90, stone)
-	_rect(img, 20, 30, 3, 86, stone_hi)
-	_rect(img, 31, 30, 3, 86, stone_dk)
-	_rect(img, 110, 34, 16, 84, stone)
-	_rect(img, 112, 36, 3, 80, stone_hi)
-	_rect(img, 123, 36, 3, 80, stone_dk)
-	for by: int in [52, 82]:
-		_rect(img, 18, by, 16, 2, stone_dk)
-		_rect(img, 110, by, 16, 2, stone_dk)
-	# Swept broken tiled lintel roof with upturned left eave
-	_rect(img, 2, 16, 138, 12, stone_dk)
-	_rect(img, 6, 12, 128, 7, stone)
-	_rect(img, 14, 8, 98, 5, stone_hi)
-	_rect(img, 0, 12, 8, 4, stone_hi)
-	_rect(img, 102, 8, 16, 14, Color(0, 0, 0, 0)) # Cracked battle notch
-	# Crimson crossbeam + weathered gold plaque & hanging talisman
-	_rect(img, 16, 34, 112, 9, red)
-	_rect(img, 16, 34, 112, 2, red_hi)
-	_rect(img, 56, 27, 32, 18, stone_dk)
-	_rect(img, 58, 29, 28, 14, Color("#3a1522"))
-	_rect(img, 58, 29, 28, 1, gold)
-	_rect(img, 58, 42, 28, 1, gold)
-	_rect(img, 62, 33, 20, 2, gold)
-	_rect(img, 65, 37, 14, 2, gold)
-	return img
+	var i := Image.create_empty(144, 128, false, Image.FORMAT_RGBA8)
+	var stone := Color("#665e7b")
+	var rim := Color("#9589a6")
+	var deep := Color("#2c273f")
+	var red := Color("#982b3b")
+	# Weathered plinths and interrupted stone fluting, open in the center.
+	for d: int in [-1, 1]:
+		var x := 72 + 46 * d
+		_rect(i, x - 9, 21, 18, 102, INK)
+		for u: int in range(-8, 8):
+			var shade := 1.0 - absf(float(u) / 8.0 + 0.52)
+			_rect(i, x + u, 24, 1, 95, deep.lerp(stone, clampf(shade, 0.0, 1.0)))
+		_rect(i, x - 6, 34, 1, 84, rim)
+		_rect(i, x - 1, 34, 2, 84, deep)
+		for y: int in [46, 92, 109, 116, 122]:
+			var w := 10 if y < 109 else 14 + (y - 109) / 4
+			_rect(i, x - w, y, 2 * w, 7, INK)
+			_rect(i, x - w + 1, y + 1, 2 * w - 2, 4, stone)
+			_rect(i, x - w + 1, y + 1, 2 * w - 2, 1, rim)
+			if y < 109:
+				_gem(i, Vector2i(x, y + 3), 4, RUST, GOLD)
+		_line(i, Vector2i(x + 7, 67), Vector2i(x, 74), INK, 2)
+		_line(i, Vector2i(x, 74), Vector2i(x + 2, 78), INK)
+		_line(i, Vector2i(x + 2, 78), Vector2i(x - 8, 82), INK)
+		for j: int in 4:
+			var w := 22 - j * 4
+			_rect(i, x - w, 23 + j * 4, w * 2, 4, INK)
+			_rect(i, x - w + 1, 23 + j * 4, w * 2 - 2, 2, red)
+			_rect(i, x - w + 3, 23 + j * 4, 4, 2, RUST)
+		# Funeral ribbons torn away from the beam.
+		for y: int in 32:
+			var dx := roundi(sin(y * 0.18) * 2.0)
+			_rect(i, x - d * 17 + dx, 43 + y, 3 if y > 25 else 6, 1, red)
+			_rect(i, x - d * 17 + dx, 43 + y, 1, 1, RUST)
+			if y % 3 == 0 and y < 22:
+				_rect(i, x - d * 17 + dx + 2, 43 + y, 3, 1, GOLD)
+	# Curved clay tiles. A breach splinters the east eave.
+	for x: int in range(2, 142):
+		var y := 13 - roundi(9.0 * pow(absf(x - 72) / 70.0, 4.0))
+		if x > 100 and x < 119:
+			y += mini(12, 2 * mini(x - 100, 119 - x)) + x % 3
+		var h := 29 - y
+		_rect(i, x, y, 1, h, INK)
+		_rect(i, x, y + 1, 1, 2, rim)
+		_rect(i, x, y + 4, 1, maxi(1, h - 7), stone if x % 4 == 1 else deep)
+		if x % 5 == 2:
+			_rect(i, x - 1, 25, 3, 2, RUST)
+		_rect(i, x, 28, 1, 1, RUST)
+	_rect(i, 10, 34, 124, 11, INK)
+	_rect(i, 11, 35, 122, 8, red)
+	_rect(i, 12, 36, 120, 1, RUST)
+	for x: int in range(17, 134, 10):
+		_gem(i, Vector2i(x, 39), 2, RUST, GOLD)
+	_rect(i, 54, 27, 36, 21, INK)
+	_rect(i, 55, 28, 34, 19, RUST)
+	_rect(i, 56, 29, 32, 17, Color("#391723"))
+	_gem(i, Vector2i(72, 37), 9, GOLD, RUST)
+	_gem(i, Vector2i(72, 37), 7, red, GOLD)
+	for d: int in [-1, 1]:
+		_line(i, Vector2i(72, 44), Vector2i(72 + d * 5, 36), GOLD)
+		_line(i, Vector2i(72 + d * 5, 36), Vector2i(72 + d * 3, 33), GOLD)
+	return i
 
 
 static func tattered_banner() -> CanvasTexture:
@@ -129,265 +155,270 @@ static func _line(img: Image, a: Vector2i, b: Vector2i, col: Color, thickness: i
 		_rect(img, p.x - thickness / 2, p.y - thickness / 2, thickness, thickness, col)
 
 
-static func _draw_pose(pose: int) -> Image:
-	# 80x80 facing RIGHT (+X); feet anchored cleanly at y = 78.
-	var img := Image.create_empty(80, 80, false, Image.FORMAT_RGBA8)
-	var ink := Color("#120e1b")
-	var armor_dk := Color("#211c30")
-	var armor := Color("#3b3552")
-	var armor_hi := Color("#6e6890")
-	var armor_spec := Color("#9ea0c6")
-	var lace := Color("#a82436")
-	var gold_dk := Color("#9e6b32")
-	var gold := Color("#e4ae62")
-	var gold_hi := Color("#ffe59e")
-	var cape_dk := Color("#3c0e1b")
-	var cape := Color("#741a2d")
-	var cape_hi := Color("#b62c42")
-	var mask_bone := Color("#ece4d6")
-	var mask_mid := Color("#c6bbb2")
-	var mask_sh := Color("#83787d")
-	var eye_glow := Color("#ff2e44")
-	var eye_core := Color("#fff5bc")
-	var blade_dk := Color("#7ba0be")
-	var blade := Color("#d8ecfc")
-	var blade_edge := Color("#ffffff")
-	var blade_aura := Color("#5cf2ff")
-	if pose in [POSE_ENRAGE, POSE_CHARGE]:
-		blade_aura = Color("#ff3e56")
+# Coordinate pairs are head, hip, rear boot, front boot, grip and blade tip.
+# All frames share the same root and collision capsule. The lunge leans into
+# the blade, the leap tucks one knee, and the stagger plants the sword.
+const JOINTS := [
+	[Vector2i(44, 21), Vector2i(38, 47), Vector2i(24, 75), Vector2i(54, 75), Vector2i(50, 47), Vector2i(76, 14)],
+	[Vector2i(44, 22), Vector2i(38, 48), Vector2i(24, 75), Vector2i(54, 75), Vector2i(50, 48), Vector2i(77, 18)],
+	[Vector2i(48, 29), Vector2i(34, 52), Vector2i(18, 75), Vector2i(56, 75), Vector2i(48, 48), Vector2i(2, 64)],
+	[Vector2i(50, 26), Vector2i(35, 51), Vector2i(10, 75), Vector2i(56, 75), Vector2i(56, 44), Vector2i(78, 28)],
+	[Vector2i(43, 21), Vector2i(39, 46), Vector2i(20, 65), Vector2i(56, 61), Vector2i(59, 33), Vector2i(76, 1)],
+	[Vector2i(52, 30), Vector2i(31, 50), Vector2i(8, 75), Vector2i(53, 75), Vector2i(53, 50), Vector2i(5, 64)],
+	[Vector2i(46, 40), Vector2i(32, 60), Vector2i(20, 75), Vector2i(51, 75), Vector2i(58, 49), Vector2i(64, 76)],
+	[Vector2i(42, 19), Vector2i(39, 46), Vector2i(21, 75), Vector2i(56, 75), Vector2i(60, 37), Vector2i(69, 1)],
+	[Vector2i(44, 28), Vector2i(37, 54), Vector2i(21, 75), Vector2i(52, 75), Vector2i(52, 56), Vector2i(77, 72)]
+]
+const INK := Color("#100d20")
+const BLACK_IRON := Color("#25223a")
+const STEEL := Color("#484d72")
+const LUSTER := Color("#909dbc")
+const GOLD := Color("#f3c474")
+const RUST := Color("#a05a40")
+const BONE := Color("#eadcb7")
 
-	var body_y: int = 0
-	var lean: int = 0
-	match pose:
-		POSE_IDLE_1:
-			body_y = 1
-		POSE_IAI_WINDUP:
-			body_y = 8
-			lean = 4
-		POSE_IAI_SLASH:
-			body_y = 5
-			lean = 10
-		POSE_LEAP:
-			body_y = -6
-			lean = -2
-		POSE_CHARGE:
-			body_y = 9
-			lean = 11
-		POSE_KNEEL:
-			body_y = 15
-			lean = 5
-		POSE_ENRAGE:
-			body_y = -2
-			lean = -2
-		POSE_DISSOLVE:
-			body_y = 2
 
-	# 1. Multi-layered billowing tattered war cloak behind armor
-	var cape_sway: int = 0 if pose in [POSE_IDLE_0, POSE_KNEEL] else (-7 if pose in [POSE_IAI_SLASH, POSE_CHARGE] else 4)
-	if pose != POSE_DISSOLVE:
-		for row: int in range(26 + body_y, 76):
-			var frac: float = float(row - (26 + body_y)) / 50.0
-			var cx0: int = 23 + lean / 2 - roundi(frac * (16.0 - float(cape_sway)))
-			var cw: int = 18 + roundi(frac * 12.0)
-			if row > 64:
-				var tooth: int = (row * 3 + cx0) % 5
-				if tooth == 0:
-					cw -= 6
-				elif tooth == 2:
-					cw -= 3
-			_rect(img, cx0 - 1, row, 1, 1, ink)
-			_rect(img, cx0, row, cw, 1, cape_dk if (row % 5 == 0 or frac > 0.72) else cape)
-			if row < 68:
-				_rect(img, cx0 + 2, row, 3, 1, cape_hi)
-				_rect(img, cx0 + cw - 4, row, 2, 1, cape_hi)
-			if row == 63 or row == 64:
-				_rect(img, cx0 + 1, row, maxi(2, cw - 3), 1, gold_dk)
-
+static func _draw_pose(pose: int, blood: bool) -> Image:
+	var i := Image.create_empty(80, 80, false, Image.FORMAT_RGBA8)
+	var points: Array = JOINTS[pose]
+	var head: Vector2i = points[0]
+	var hip: Vector2i = points[1]
+	var hand: Vector2i = points[4]
+	var shoulder := Vector2i(head.x - 10, head.y + 10)
+	var eye := Color("#ff1b32") if blood else Color("#63f9ff")
+	var flame := Color("#fa223d") if blood else Color("#30bfe3")
+	var halo := Color("#bc152e") if blood else Color("#27789b")
+	var bright := Color("#ffbd62") if blood else Color("#baffff")
+	# War mantle, throwing off five strips of burning silk. The two idle
+	# frames displace the ends independently of the rigid armor.
+	var lift := 18 if pose in [POSE_IAI_SLASH, POSE_LEAP, POSE_CHARGE] else (11 if pose == POSE_ENRAGE else 0)
+	for x: int in range(1, shoulder.x + 7):
+		var f := clampf(1.0 - float(x) / (shoulder.x + 6), 0.0, 1.0)
+		var wave := roundi(4.0 * sin(f * 6.4 + pose * 0.76))
+		var y := shoulder.y - 5 + wave + roundi((9.0 - lift) * f)
+		var height := maxi(4, roundi(39 - 9 * f - (pose % 2) * 3 * f - 6.0 * sin(f * 18)))
+		for j: int in height:
+			var drop := float(j) / height
+			var fold := sin(drop * 16.0 + f * 4.0)
+			if f > 0.70 and cos(drop * 25 + f) > 1.0 - (f - 0.70) * 2.9:
+				continue
+			var c := Color("#51152d").lerp(Color("#d93345"), (fold * 0.5 + 0.5) * (1.0 - drop * 0.54))
+			if j == 0 or j == height - 1:
+				c = INK
+			elif j == 1 or j == height - 4:
+				c = Color("#ff5535") if blood else RUST
+			_px(i, x, y + j, c)
+	# Braided silk cord over the otherwise ragged flame silhouette.
+	var scarf := head + Vector2i(-7, 9)
+	for k: int in 2:
+		var tip := Vector2i(2, scarf.y - lift / 2 + 7 * k - 5 + pose % 3)
+		var fold := Vector2i(15, tip.y - 5 + pose % 5)
+		_line(i, scarf, fold, INK, 5)
+		_line(i, scarf, fold, Color("#b82842"), 3)
+		_line(i, fold, tip, Color("#ea494d"), 2)
+		_line(i, scarf - Vector2i(0, 1), fold - Vector2i(0, 1), Color("#f48556"))
+	for j: int in 11:
+		var p := Vector2i(3 + (j * 7) % 28, shoulder.y + (j * 11) % 25 - lift)
+		_fire_tip(i, p, 4 + j % 6, halo, flame, pose + j)
+	for d: int in [-1, 1]:
+		var boot: Vector2i = points[2 if d == -1 else 3]
+		var knee := hip + Vector2i(10 * d + 3, 13)
+		if pose == POSE_KNEEL:
+			knee = hip + Vector2i(-2, 14) if d < 0 else hip + Vector2i(17, -1)
+		if pose == POSE_LEAP:
+			knee = hip + Vector2i(3, 12) if d < 0 else hip + Vector2i(14, 0)
+		_leg(i, hip, knee, boot, d)
+	# Waist lames fan out between the legs.
+	for d: int in [1, -1, 0]:
+		var x := hip.x + d * 7
+		for k: int in 4:
+			var a := Vector2i(x + d * k * 2, hip.y + 13 - k * 3)
+			var b := a + Vector2i(8, -2 * d)
+			_line(i, a - Vector2i(5, 0), b - Vector2i(5, 0), INK, 5)
+			_line(i, a - Vector2i(5, 0), b - Vector2i(5, 0), BLACK_IRON if d > 0 else STEEL, 3)
+			_line(i, a - Vector2i(5, 1), b - Vector2i(5, 1), LUSTER if d == -1 else STEEL)
+			_px(i, a.x, a.y, GOLD)
+	# Torso follows the actual body lean. Overlapping scale plates reference
+	# the curve of a rib cage, with lapel gold and a broken central seal.
+	var neck := head + Vector2i(-3, 7)
+	_line(i, neck, hip, INK, 19)
+	for y: int in range(hip.y, neck.y - 2, -1):
+		var f := clampf(float(hip.y - y) / maxi(1, hip.y - neck.y), 0.0, 1.0)
+		var x := roundi(lerpf(hip.x, neck.x, f))
+		var w := 9 + roundi(f * 5)
+		_rect(i, x - w, y, w * 2, 1, BLACK_IRON)
+		_rect(i, x - w + 3, y, w, 1, STEEL)
+		if (hip.y - y) % 4 == 0:
+			_line(i, Vector2i(x - w, y - 2), Vector2i(x + 5, y), INK, 2)
+			_line(i, Vector2i(x + 5, y), Vector2i(x + w, y - 3), INK, 2)
+			_rect(i, x - 3, y - 2, 5, 1, LUSTER)
+			_px(i, x + 5, y - 1, GOLD)
+			_px(i, x + w - 1, y - 4, flame)
+	_line(i, hip - Vector2i(10, 1), hip + Vector2i(11, -3), INK, 5)
+	_line(i, hip - Vector2i(10, 1), hip + Vector2i(11, -3), Color("#9a2541"), 3)
+	_gem(i, hip + Vector2i(4, -2), 3, GOLD, bright)
+	_arm(i, neck + Vector2i(9, 3), hand + Vector2i(3, 1), true)
+	if pose in [POSE_IAI_WINDUP, POSE_CHARGE]:
+		_blade(i, hand, points[5], flame, bright, pose)
+	_arm(i, shoulder, hand - Vector2i(4, -1), false)
+	# Paired gold studs, rim-light and punched leather lacing on the sode.
+	for d: int in [1, -1]:
+		var a := neck + Vector2i(14 * d, 3 + (1 if d < 0 else 0))
+		for k: int in range(3, -1, -1):
+			var b := a + Vector2i(d * k, k * 3)
+			var w := 5 + k
+			_line(i, b - Vector2i(w, -d * 2), b + Vector2i(w, -d * 2), INK, 6)
+			_line(i, b - Vector2i(w, -d * 2), b + Vector2i(w, -d * 2), BLACK_IRON, 4)
+			_line(i, b - Vector2i(w, 1 - d * 2), b + Vector2i(w, -1 - d * 2), LUSTER)
+			_line(i, b - Vector2i(w, -d * 2), b + Vector2i(0, 0), STEEL)
+			_rect(i, b.x - 3, b.y + d, 2, 1, GOLD)
+			_rect(i, b.x + 3, b.y - d, 2, 1, GOLD)
+			_px(i, b.x + d * w, b.y - 2, bright)
+		_fire_tip(i, a + Vector2i(d * 5, -1), 9 if pose == POSE_ENRAGE else 5, halo, flame, d + pose)
+	_mask(i, head, eye, bright, blood)
+	if pose not in [POSE_IAI_WINDUP, POSE_CHARGE]:
+		_blade(i, hand, points[5], flame, bright, pose)
+	_gem(i, hand, 4, BLACK_IRON, GOLD)
+	if pose in [POSE_ENRAGE, POSE_DISSOLVE]:
+		for j: int in 19:
+			var x := 3 + j * 23 % 73
+			var y := 4 + j * 17 % 67
+			_fire_tip(i, Vector2i(x, y), 3 + j % 6, halo, bright, j)
 	if pose == POSE_DISSOLVE:
-		# Shattering armored silhouette disintegrating into crimson embers & butterflies
-		for sy: int in range(16, 74, 3):
-			for sx: int in range(22, 58, 4):
-				if ((sx * 7 + sy * 13) % 5) < 2:
-					_rect(img, sx + (sy % 5) - 2, sy, 3, 2, armor_hi if sy > 36 else cape_hi)
-		for bi: int in 7:
-			var bx: int = 16 + bi * 8
-			var by: int = 14 + (bi * 17) % 44
-			_rect(img, bx, by, 4, 2, Color("#ff4757"))
-			_rect(img, bx + 2, by - 2, 2, 2, gold_hi)
-		return img
+		for y: int in 80:
+			for x: int in 80:
+				if (x * 11 + y * 13 + x * y * 7 + x * x * 3) % 41 < y / 3:
+					_px(i, x, y, Color.TRANSPARENT)
+	return i
 
-	# 2. Sculpted samurai greaves (suneate) & armored boots grounded at y=78
-	if pose == POSE_KNEEL:
-		_rect(img, 26, 65, 13, 13, ink)
-		_rect(img, 27, 66, 11, 11, armor_dk)
-		_rect(img, 27, 72, 13, 5, armor)
-		_rect(img, 29, 73, 4, 2, armor_hi)
-		_rect(img, 41, 61, 11, 17, ink)
-		_rect(img, 42, 62, 9, 15, armor)
-		_rect(img, 44, 63, 3, 10, armor_hi)
-		_rect(img, 42, 66, 9, 2, gold) # Knee guard trim
-		_rect(img, 42, 74, 12, 4, armor_dk)
-	elif pose == POSE_LEAP:
-		_rect(img, 29, 51, 10, 17, ink)
-		_rect(img, 30, 52, 8, 15, armor)
-		_rect(img, 32, 54, 3, 9, armor_hi)
-		_rect(img, 41, 47, 10, 16, ink)
-		_rect(img, 42, 48, 8, 14, armor_hi)
-		_rect(img, 44, 50, 2, 8, armor_spec)
-		_rect(img, 28, 65, 10, 4, armor_dk)
-		_rect(img, 42, 60, 10, 4, armor_dk)
-	else:
-		var stride: int = 8 if pose in [POSE_IAI_SLASH, POSE_CHARGE] else (4 if pose == POSE_IAI_WINDUP else 2)
-		var leg_y: int = 53 + body_y / 2
-		var leg_h: int = 25 - body_y / 2
-		_rect(img, 30 - stride, leg_y, 10, leg_h, ink)
-		_rect(img, 31 - stride, leg_y + 1, 8, leg_h - 2, armor_dk)
-		_rect(img, 33 - stride, leg_y + 2, 3, mini(14, leg_h - 4), armor)
-		_rect(img, 31 - stride, leg_y + 6, 8, 2, gold_dk)
-		_rect(img, 41 + stride, leg_y, 10, leg_h, ink)
-		_rect(img, 42 + stride, leg_y + 1, 8, leg_h - 2, armor)
-		_rect(img, 44 + stride, leg_y + 2, 3, mini(14, leg_h - 4), armor_hi)
-		_rect(img, 42 + stride, leg_y + 6, 8, 2, gold)
-		_rect(img, 29 - stride, 74, 12, 4, ink)
-		_rect(img, 30 - stride, 75, 9, 2, armor)
-		_rect(img, 41 + stride, 74, 13, 4, ink)
-		_rect(img, 42 + stride, 75, 10, 2, armor_hi)
 
-	# 3. Sculpted O-Yoroi Cuirass, Crimson Odoshi Lacing, Tassets (Kusazuri) & Sode Pauldrons
-	var tx: int = 28 + lean
-	var ty: int = 27 + body_y
-	# Hanging kusazuri waist armor flaps (3 distinct plates with gold trim)
-	for flap: int in 3:
-		var fx: int = tx - 2 + flap * 9
-		_rect(img, fx, ty + 24, 8, 9, ink)
-		_rect(img, fx + 1, ty + 25, 6, 7, armor_dk if flap == 0 else armor)
-		_rect(img, fx + 1, ty + 27, 6, 1, lace)
-		_rect(img, fx + 1, ty + 30, 6, 1, gold_dk if flap == 0 else gold)
-	# Main torso cuirass with crisp ink outline & sculpted lamellar plates
-	_rect(img, tx - 1, ty - 1, 25, 27, ink)
-	_rect(img, tx, ty, 23, 25, armor_dk)
-	_rect(img, tx + 2, ty + 2, 19, 21, armor)
-	_rect(img, tx + 5, ty + 3, 7, 17, armor_hi)
-	_rect(img, tx + 7, ty + 4, 2, 12, armor_spec)
-	# Layered gold-riveted odoshi lacing bands + central demon-plum breastplate crest
-	for py: int in [ty + 7, ty + 12, ty + 17]:
-		_rect(img, tx + 2, py, 19, 1, lace)
-		_rect(img, tx + 2, py + 1, 19, 1, gold_dk)
-		for rx: int in range(tx + 4, tx + 19, 5):
-			_px(img, rx, py + 1, gold_hi)
-	_rect(img, tx + 9, ty + 5, 5, 5, gold)
-	_rect(img, tx + 10, ty + 6, 3, 3, cape_hi)
-	_px(img, tx + 11, ty + 7, gold_hi)
-	# Broad crimson waist obi sash + golden buckle knot
-	_rect(img, tx - 1, ty + 20, 25, 5, ink)
-	_rect(img, tx, ty + 21, 23, 3, cape_hi)
-	_rect(img, tx + 8, ty + 20, 7, 5, gold)
-	_rect(img, tx + 10, ty + 21, 3, 3, gold_hi)
-	# Multi-tiered curved Sode shoulder pauldrons with horned spikes
-	for side: int in 2:
-		var sx: int = tx - 8 if side == 0 else tx + 18
-		var col_main: Color = armor if side == 0 else armor_hi
-		_rect(img, sx, ty - 3, 12, 14, ink)
-		_rect(img, sx + 1, ty - 2, 10, 12, col_main)
-		_rect(img, sx + 1, ty - 2, 10, 2, gold)
-		_rect(img, sx + 1, ty + 2, 10, 1, lace)
-		_rect(img, sx + 1, ty + 5, 10, 1, armor_dk)
-		_rect(img, sx + 1, ty + 8, 10, 2, gold_dk)
-		if side == 1:
-			_rect(img, sx + 3, ty - 1, 4, 1, gold_hi)
-		# Upward shoulder horn tips
-		var spike_x: int = sx + 1 if side == 0 else sx + 9
-		_rect(img, spike_x, ty - 6, 2, 3, gold)
-		_px(img, spike_x, ty - 7, gold_hi)
+static func _gem(i: Image, p: Vector2i, r: int, c: Color, center: Color) -> void:
+	for y: int in range(-r, r + 1):
+		var w := r - absi(y)
+		_rect(i, p.x - w, p.y + y, w * 2 + 1, 1, c.darkened(0.40 if y > 0 else 0.0))
+	_rect(i, p.x - 1, p.y - 1, 2, 2, center)
 
-	# 4. Detailed Kabuto Helmet, Shikoro Neck Guard, Crescent Horns & Cracked Oni Mask
-	var hx: int = tx + 3
-	var hy: int = ty - 17 + (4 if pose == POSE_KNEEL else 0)
-	# Flared armored shikoro neck-guard behind helmet
-	_rect(img, hx - 5, hy + 8, 9, 8, ink)
-	_rect(img, hx - 4, hy + 9, 7, 6, armor_dk)
-	_rect(img, hx - 4, hy + 11, 7, 1, lace)
-	_rect(img, hx - 4, hy + 13, 7, 1, gold_dk)
-	# Domed kabuto bowl with ridges & crimson crest cord
-	_rect(img, hx - 2, hy - 1, 20, 16, ink)
-	_rect(img, hx - 1, hy, 18, 14, armor_dk)
-	_rect(img, hx + 1, hy + 1, 14, 10, armor)
-	_rect(img, hx + 3, hy + 1, 6, 4, armor_hi)
-	_rect(img, hx + 4, hy + 2, 3, 2, armor_spec)
-	_rect(img, hx, hy + 5, 16, 2, gold) # Brow visor brim
-	# Dramatic asymmetric curved horns (tall intact left crescent horn + jagged broken right stub)
-	_line(img, Vector2i(hx + 2, hy), Vector2i(hx - 2, hy - 6), gold, 2)
-	_line(img, Vector2i(hx - 2, hy - 6), Vector2i(hx - 6, hy - 12), gold_hi, 2)
-	_px(img, hx - 7, hy - 13, Color("#ffffff"))
-	_line(img, Vector2i(hx + 13, hy), Vector2i(hx + 16, hy - 4), gold, 2)
-	_px(img, hx + 17, hy - 5, gold_dk)
-	# Golden crescent maedate emblem centered on brow
-	_rect(img, hx + 7, hy - 2, 3, 5, gold_hi)
-	# Sculpted bone Hannya/Oni mask faceplate (brow ridge, cheekbone, fangs, glowing crack!)
-	_rect(img, hx + 4, hy + 6, 13, 11, ink)
-	_rect(img, hx + 5, hy + 7, 11, 9, mask_bone)
-	_rect(img, hx + 5, hy + 12, 11, 4, mask_mid)
-	_rect(img, hx + 5, hy + 14, 11, 2, mask_sh)
-	# Fierce sculpted dark brow + fang jawline
-	_rect(img, hx + 6, hy + 7, 9, 1, mask_sh)
-	_rect(img, hx + 8, hy + 13, 6, 2, ink) # Grimacing mouth slit
-	_px(img, hx + 9, hy + 13, mask_bone) # Left fang
-	_px(img, hx + 13, hy + 13, mask_bone) # Right fang
-	# Glowing diagonal crimson crack across mask
-	_line(img, Vector2i(hx + 9, hy + 7), Vector2i(hx + 6, hy + 14), ink, 1)
-	_px(img, hx + 8, hy + 9, eye_glow)
-	_px(img, hx + 7, hy + 11, eye_glow)
-	# Blazing demonic crimson eye + trailing spectral spark
-	_rect(img, hx + 10, hy + 9, 5, 2, eye_glow)
-	_rect(img, hx + 12, hy + 9, 2, 1, eye_core)
-	_px(img, hx + 15, hy + 8, Color(eye_glow, 0.85))
-	_px(img, hx + 17, hy + 7, Color(eye_glow, 0.50))
 
-	# 5. Curved Odachi Blade with Sculpted Guard (Tsuba) & Layered Spectral Aura
-	match pose:
-		POSE_IDLE_0, POSE_IDLE_1:
-			_line(img, Vector2i(tx + 14, ty + 18), Vector2i(tx + 43, ty + 29), Color(blade_aura, 0.65), 4)
-			_line(img, Vector2i(tx + 14, ty + 18), Vector2i(tx + 42, ty + 28), blade_dk, 2)
-			_line(img, Vector2i(tx + 15, ty + 17), Vector2i(tx + 43, ty + 28), blade, 1)
-			_line(img, Vector2i(tx + 7, ty + 14), Vector2i(tx + 13, ty + 17), cape_dk, 2) # Hilt
-			_rect(img, tx + 12, ty + 14, 3, 6, gold)
-			_px(img, tx + 13, ty + 15, gold_hi)
-		POSE_IAI_WINDUP:
-			# Sheathed crimson-lacquered scabbard at hip, blazing gold draw spark!
-			_line(img, Vector2i(tx - 17, ty + 21), Vector2i(tx + 12, ty + 16), ink, 4)
-			_line(img, Vector2i(tx - 16, ty + 21), Vector2i(tx + 11, ty + 16), cape, 2)
-			_rect(img, tx + 10, ty + 13, 4, 6, gold)
-			_rect(img, tx + 14, ty + 13, 4, 4, eye_core)
-			_px(img, tx + 18, ty + 15, gold_hi)
-		POSE_IAI_SLASH:
-			# Wide blazing horizontal cleave with multi-layer edge gleam
-			_line(img, Vector2i(tx + 15, ty + 10), Vector2i(78, ty + 5), Color(blade_aura, 0.78), 5)
-			_line(img, Vector2i(tx + 15, ty + 10), Vector2i(78, ty + 6), blade, 3)
-			_line(img, Vector2i(tx + 16, ty + 9), Vector2i(78, ty + 5), blade_edge, 1)
-			_rect(img, tx + 12, ty + 7, 4, 6, gold)
-			_px(img, tx + 14, ty + 8, gold_hi)
-		POSE_LEAP:
-			_line(img, Vector2i(tx + 18, ty + 4), Vector2i(tx + 39, ty - 17), Color(blade_aura, 0.75), 4)
-			_line(img, Vector2i(tx + 18, ty + 4), Vector2i(tx + 38, ty - 16), blade, 2)
-			_line(img, Vector2i(tx + 19, ty + 3), Vector2i(tx + 39, ty - 17), blade_edge, 1)
-			_rect(img, tx + 15, ty + 2, 4, 5, gold)
-		POSE_CHARGE:
-			# Odachi dragged back wreathed in blazing crimson-gold wall-breaker fire
-			_line(img, Vector2i(tx + 6, ty + 14), Vector2i(tx - 26, ty + 5), Color("#c91d34"), 6)
-			_line(img, Vector2i(tx + 6, ty + 14), Vector2i(tx - 24, ty + 6), Color("#ff6238"), 4)
-			_line(img, Vector2i(tx + 6, ty + 14), Vector2i(tx - 22, ty + 7), blade_edge, 2)
-			_rect(img, tx + 6, ty + 11, 4, 6, gold_hi)
-		POSE_KNEEL:
-			# Odachi thrust straight into arena stone floor propping kneeling Boss!
-			_line(img, Vector2i(tx + 20, ty + 3), Vector2i(tx + 20, 77), ink, 4)
-			_line(img, Vector2i(tx + 20, ty + 4), Vector2i(tx + 20, 76), blade, 2)
-			_line(img, Vector2i(tx + 21, ty + 4), Vector2i(tx + 21, 75), blade_edge, 1)
-			_rect(img, tx + 16, ty + 2, 8, 3, gold)
-			_rect(img, tx + 19, ty - 3, 3, 5, cape_hi)
-		POSE_ENRAGE:
-			# Odachi thrust skyward erupting with Blood Moon crimson pillar flare!
-			_line(img, Vector2i(tx + 14, ty - 2), Vector2i(tx + 14, 1), Color("#a8142b"), 7)
-			_line(img, Vector2i(tx + 14, ty - 2), Vector2i(tx + 14, 2), Color("#ff4658"), 5)
-			_line(img, Vector2i(tx + 14, ty - 2), Vector2i(tx + 14, 2), blade_edge, 2)
-			_rect(img, tx + 10, ty - 4, 8, 4, gold_hi)
-	return img
+static func _leg(i: Image, hip: Vector2i, knee: Vector2i, boot: Vector2i, d: int) -> void:
+	_line(i, hip, knee, INK, 13)
+	_line(i, hip, knee, BLACK_IRON, 10)
+	_line(i, knee, boot, INK, 9)
+	_line(i, knee, boot, STEEL, 7)
+	for j: int in 4:
+		var p := Vector2i(Vector2(knee).lerp(Vector2(boot), 0.25 * j))
+		_rect(i, p.x - 4, p.y, 8, 2, BLACK_IRON)
+		_rect(i, p.x + d, p.y, 2, 1, RUST)
+	_gem(i, knee, 5, STEEL, GOLD)
+	_rect(i, boot.x - 5, boot.y - 3, 13, 7, INK)
+	_rect(i, boot.x - 4, boot.y - 2, 9, 4, BLACK_IRON)
+	_rect(i, boot.x + 4, boot.y, 5, 3, STEEL)
+	_rect(i, boot.x - 4, boot.y + 2, 13, 1, RUST)
+
+
+static func _arm(i: Image, start: Vector2i, hand: Vector2i, far: bool) -> void:
+	var elbow := Vector2i((start.x + hand.x) / 2 - (0 if far else 4), hand.y + (0 if far else 2))
+	_line(i, start, elbow, INK, 10)
+	_line(i, start, elbow, BLACK_IRON, 8)
+	_line(i, elbow, hand, INK, 9)
+	_line(i, elbow, hand, STEEL, 6)
+	for j: int in 4:
+		var p := Vector2i(Vector2(elbow).lerp(Vector2(hand), 0.24 * j))
+		_line(i, p - Vector2i(2, 3), p + Vector2i(1, 2), BLACK_IRON, 2)
+		_rect(i, p.x - 2, p.y - 3, 3, 1, GOLD if j == 3 else LUSTER)
+
+
+static func _mask(i: Image, c: Vector2i, eye: Color, shine: Color, blood: bool) -> void:
+	var x := c.x
+	var y := c.y
+	# Kabuto dome and swept neck guard.
+	for dy: int in range(-13, 5):
+		var r := mini(13, 19 + dy)
+		_rect(i, x - r - 2, y + dy, r * 2 + 2, 1, INK)
+		_rect(i, x - r, y + dy, r * 2 - 2, 1, BLACK_IRON)
+		_rect(i, x - r + 2, y + dy, 4, 1, STEEL)
+		_px(i, x - r + 3, y + dy, LUSTER)
+	for k: int in 4:
+		var p := c + Vector2i(-8, k * 3 - 3)
+		_line(i, p, p + Vector2i(-7 - k, 1), INK, 4)
+		_line(i, p, p + Vector2i(-7 - k, 1), STEEL, 2)
+		_px(i, p.x - 4, p.y - 1, GOLD)
+	# Carved ivory mask, with a narrow jaw and angular sockets.
+	for dy: int in range(-6, 14):
+		var r := mini(10, 16 - dy)
+		_rect(i, x + 2 - r, y + dy, r * 2 + 1, 1, INK)
+		_rect(i, x + 3 - r, y + dy, r * 2 - 2, 1, Color("#af735d") if blood else Color("#aca794"))
+		_rect(i, x + 4 - r / 2, y + dy, maxi(1, r - 2), 1, BONE)
+	for d: int in [-1, 1]:
+		# Gold and dark horn facets.
+		var root := c + Vector2i(d * 7, -6)
+		var end := c + Vector2i(d * 14 - 1, -18)
+		var bend := c + Vector2i(d * 13, -10)
+		_line(i, root, bend, INK, 6)
+		_line(i, root, bend, RUST, 4)
+		_line(i, bend, end, RUST, 2)
+		_line(i, root - Vector2i(0, 1), bend - Vector2i(0, 1), GOLD, 2)
+		_line(i, bend, end, BONE)
+		_line(i, c + Vector2i(0, -5), root + Vector2i(4 * d, -2), INK, 4)
+		_line(i, c + Vector2i(0, -6), root + Vector2i(4 * d, -2), GOLD)
+		var inner := c + Vector2i(3 + d * 2, 1)
+		var outer := c + Vector2i(3 + d * 7, -2)
+		_line(i, inner, outer, INK, 4)
+		_line(i, inner, outer, eye, 2)
+		_px(i, inner.x + d, inner.y - 1, shine)
+		if blood:
+			_line(i, outer, outer + Vector2i(d * 5, -2), eye)
+		_line(i, c + Vector2i(3 + d * 6, 3), c + Vector2i(3 + d * 2, 5), RUST, 2)
+		_line(i, c + Vector2i(3 + d * 6, 3), c + Vector2i(3 + d * 7, 1), INK)
+	_rect(i, x + 2, y + 1, 2, 4, BONE)
+	_rect(i, x + 1, y + 4, 4, 1, INK)
+	_rect(i, x - 2, y + 7, 10, 4, INK)
+	_rect(i, x, y + 9, 6, 1, Color("#c02a36"))
+	for u: int in [0, 2, 4, 6]:
+		_rect(i, x + u, y + 7, 1, 2, BONE)
+	for d: int in [-1, 1]:
+		_line(i, c + Vector2i(3 + d * 4, 9), c + Vector2i(3 + d * 6, 5), BONE, 2)
+	# Asymmetric fracture across the forehead and through one cheek.
+	_line(i, c + Vector2i(-4, -6), c + Vector2i(-2, -4), INK)
+	_line(i, c + Vector2i(-2, -4), c + Vector2i(-5, -2), INK)
+	_line(i, c + Vector2i(-5, 2), c + Vector2i(-3, 4), INK)
+	_line(i, c + Vector2i(-3, 4), c + Vector2i(-5, 7), INK)
+	_gem(i, c + Vector2i(1, -8), 3, RUST, shine)
+
+
+static func _fire_tip(i: Image, at: Vector2i, h: int, rim: Color, core: Color, seed_value: int) -> void:
+	for k: int in h:
+		var x := at.x + roundi(sin(k * 0.81 + seed_value) * (k * 0.36))
+		_rect(i, x - 1, at.y - k, 2 if k > h / 2 else 3, 1, rim)
+		if k < h - 1:
+			_px(i, x, at.y - k, core)
+	_px(i, at.x + 1, at.y - h - 2, core)
+
+
+static func _blade(i: Image, a: Vector2i, b: Vector2i, flame: Color, bright: Color, pose: int) -> void:
+	var direction := Vector2(b - a).normalized()
+	var side := direction.orthogonal()
+	var pommel := a - Vector2i(direction * 10)
+	var guard := a + Vector2i(direction * 6)
+	_line(i, pommel, guard, INK, 5)
+	_line(i, pommel, guard, RUST, 3)
+	_line(i, pommel, guard, GOLD)
+	_gem(i, pommel, 2, RUST, GOLD)
+	for layer: int in 3:
+		for k: int in 48:
+			var f := float(k) / 47.0
+			var path := Vector2(guard).lerp(Vector2(b), f) + side * (sin(f * PI) * 3.6)
+			var p := Vector2i(path.round())
+			if layer == 0:
+				if k % 9 == 2:
+					_fire_tip(i, p, 6 + k % 4, flame.darkened(0.24), flame, pose + k)
+				var w := 2 if f < 0.88 else 1
+				_rect(i, p.x - w, p.y - w, w * 2 + 1, w * 2 + 1, INK)
+			elif layer == 1:
+				if f < 0.92:
+					_rect(i, p.x - 1, p.y - 1, 3, 3, flame)
+			else:
+				_px(i, p.x, p.y, bright)
+	var span := Vector2i(side * 5)
+	_line(i, guard - span, guard + span, INK, 4)
+	_line(i, guard - span, guard + span, GOLD, 2)
+	_gem(i, guard, 2, RUST, bright)

@@ -39,8 +39,14 @@ func _run() -> void:
 	var m3b2_total: int = 0
 	var m3b3_total: int = 0
 	var m3b4_total: int = 0
-	for name: String in ["dungeon", "armory", "expedition", "m3a_core", "m3a_combat", "m3a_field", "m35_core", "m35_combat", "m35_field", "m351_save", "m351_crypt_input", "m351_synergy", "m352", "m3b_core", "m3b_boss", "m3b_hub_ach", "m3b2", "m3b3", "m3b4", "m4b_export"]:
+	var m4b_total := 0
+	var m4c_suites := 0
+	for name: String in ["dungeon", "armory", "expedition", "m3a_core", "m3a_combat", "m3a_field", "m35_core", "m35_combat", "m35_field", "m351_save", "m351_crypt_input", "m351_synergy", "m352", "m3b_core", "m3b_boss", "m3b_hub_ach", "m3b2", "m3b3", "m3b4", "m4b_export",
+		"m4c_polish", "m4c_outfit", "m4c_boss", "m4c_audio"]:
 		var scope: String = "M4B" if name == "m4b_export" else ("M3B.4" if name == "m3b4" else ("M3B.3" if name == "m3b3" else ("M3B.2" if name == "m3b2" else ("M3B" if name.begins_with("m3b_") else ("M3.5.2" if name.begins_with("m352") else ("M3.5.1" if name.begins_with("m351_") else ("M3.5" if name.begins_with("m35_") else ("M3A" if name.begins_with("m3a_") else "M2"))))))))
+		if name.begins_with("m4c_"):
+			scope = "M4C"
+			m4c_suites += 1
 		var script := load("res://tests/%s_checks.gd" % name) as Script
 		if script == null or not script.can_instantiate():
 			push_error(scope+" suite could not load " + name)
@@ -58,7 +64,7 @@ func _run() -> void:
 			printerr("FAIL %s: %s" % [name, failure])
 			failures.append(failure)
 		var label: String = "export" if name == "m4b_export" else ("fixes" if name in ["m352", "m3b2", "m3b3", "m3b4"] else name.trim_prefix("m3a_").trim_prefix("m351_").trim_prefix("m35_").trim_prefix("m3b_"))
-		print("%s %s: %d/%d" % [scope,label,int(report.assertions)-report.failures.size(),report.assertions])
+		print("%s %s: %d/%d" % [scope,label.trim_prefix("m4c_"),int(report.assertions)-report.failures.size(),report.assertions])
 		total += int(report.assertions)
 		if name == "expedition":
 			original = total
@@ -96,10 +102,14 @@ func _run() -> void:
 			m3b4_total = total
 			print("Embersong M3B.4: %d/%d assertions passed (%d M1-M3B.3, %d M3B.4)." % [
 				m3b4_total-failures.size(),m3b4_total,m3b3_total,m3b4_total-m3b3_total])
-	if legacy < 604 or original-legacy < 435 or m3a_total-original < 150 or m35_total-m3a_total < 150 or m351_total-m35_total < 80 or m352_total-m351_total < 60 or m3b_total-m352_total < 190 or m3b2_total-m3b_total < 20 or m3b3_total-m3b2_total < 15 or m3b4_total-m3b3_total < 6 or total-m3b4_total < 5:
+		elif name == "m4b_export":
+			m4b_total = total
+			print("Embersong M4B: %d/%d assertions passed (%d M1-M3B.4, %d M4B)." % [
+				total-failures.size(),total,m3b4_total,total-m3b4_total])
+	if legacy < 604 or original-legacy < 435 or m3a_total-original < 150 or m35_total-m3a_total < 150 or m351_total-m35_total < 80 or m352_total-m351_total < 60 or m3b_total-m352_total < 190 or m3b2_total-m3b_total < 20 or m3b3_total-m3b2_total < 15 or m3b4_total-m3b3_total < 6 or m4b_total-m3b4_total < 9 or m4b_total < 2425 or m4c_suites != 4 or total-m4b_total < 100:
 		push_error("Missing milestone tests")
 		quit(1)
 		return
-	print("Embersong M4B: %d/%d assertions passed (%d M1-M3B.4, %d M4B)." % [
-		total-failures.size(),total,m3b4_total,total-m3b4_total])
+	print("Embersong M4C: %d/%d assertions passed (%d M1-M4B, %d M4C)." % [
+		total-failures.size(),total,m4b_total,total-m4b_total])
 	quit(0 if failures.is_empty() else 1)

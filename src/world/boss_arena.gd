@@ -106,6 +106,7 @@ func _ready() -> void:
 			boss.collision_layer = 0
 		_settle.call_deferred(run.pending_settlement == "victory")
 		return
+	SfxSynth.play_bgm(&"boss_p2" if boss.phase >= 2 else &"boss_p1")
 	GameEvents.player_defeated.connect(_on_player_defeated)
 	GameEvents.perfect_parry.connect(_on_parry)
 	GameEvents.parry_resolved.connect(_on_parry_resolved)
@@ -166,6 +167,16 @@ func _build_arena() -> void:
 	_moon_light.energy = 0.52
 	_moon_light.rotation_degrees = -30.0
 	add_child(_moon_light)
+	# The blood moon turns the actors red. Light the companion's own mask
+	# independently so its eyes, bow and Q costume stay readable in both phases.
+	var spirit_light := DirectionalLight2D.new()
+	spirit_light.name = "SpiritLight"
+	spirit_light.range_item_cull_mask = 2
+	spirit_light.color = Color("#e2f3ff")
+	spirit_light.energy = 0.87
+	spirit_light.height = 0.9
+	spirit_light.rotation = -0.44
+	add_child(spirit_light)
 	# Ruined mountain gate center backdrop + tattered banners + spirit braziers
 	var gate := _picture(_terrain, BossArt.ruined_gate(), Vector2(368, 112))
 	gate.z_index = -8
@@ -503,6 +514,7 @@ func pause_boss() -> void:
 
 
 func _on_boss_phase2() -> void:
+	SfxSynth.play_bgm(&"boss_p2", 0.14)
 	hud.notice("血月升腾！无妄煞影进入二阶段 · 留意瞬移背刺与红梅火柱")
 	if not _standalone_preview:
 		checkpoint.call_deferred()
@@ -510,6 +522,8 @@ func _on_boss_phase2() -> void:
 
 func _on_boss_poise_broken() -> void:
 	run.boss_parry_breaks = boss._parry_break_count
+	if is_instance_valid(_boss_hud):
+		_boss_hud.call(&"shatter")
 	hud.notice("架势崩解！2.2 秒必暴窗口，全力输出！")
 
 
@@ -697,7 +711,7 @@ func _on_enemy_killed_detail(payload: Dictionary) -> void:
 	if not run.pending_settlement.is_empty() and run.pending_settlement != "victory":
 		return
 	var pre_hp: float = float(payload.get("pre_hp_fraction", 1.0))
-	if bool(payload.get("is_boss", false)) and pre_hp > 0.0 and pre_hp <= 0.1501:
+	if bool(payload.get("is_boss", false)) and pre_hp > 0.0 and pre_hp <= 0.15 + 0.000001:
 		_unlock_if_slot_owned(Achievements.EDGE_OF_DEATH)
 	if run.coupon_window > 0.0:
 		_unlock_if_slot_owned(Achievements.HALF_OFF_COFFIN)
@@ -707,6 +721,7 @@ func _on_enemy_killed_detail(payload: Dictionary) -> void:
 func _settle(won: bool) -> void:
 	if ended:
 		return
+	SfxSynth.play_bgm(&"title_hub")
 	if not _standalone_preview and not _pending_outcome_saved:
 		var pend_err: Error = _save_pending_outcome(false)
 		if pend_err == ERR_ALREADY_IN_USE:
@@ -929,75 +944,138 @@ class _ArenaVfx extends Node2D:
 
 class _BossBarOverlay extends Control:
 	var arena: Node
+	var _impact_left: float = 0.0
+	const BREAK_FLASH := 0.34
+	const GOLD := Color("#f3bd71")
+	const PALE := Color("#fff1d4")
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	func shatter() -> void:
+		_impact_left = BREAK_FLASH
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if _impact_left > 0.0:
+			_impact_left = maxf(0.0, _impact_left - delta / maxf(Engine.time_scale, 0.001))
+
 	func bar_rect() -> Rect2:
-		var safe: Rect2 = UiType.safe_rect(get_viewport())
-		# Top-center safe band between Hu Tao's top-left portrait/Q orb (~424px)
-		# and the top-right pause button / title header: ZERO overlap & ZERO floor occlusion!
-		var left_clear: float = safe.position.x + 428.0
-		var right_clear: float = safe.end.x - 404.0
-		if is_instance_valid(arena):
-			var hud_node: Node = arena.get(&"hud")
-			if is_instance_valid(hud_node) and hud_node.has_method(&"_back_box"):
-				var bb: Rect2 = hud_node.call(&"_back_box") as Rect2
-				right_clear = minf(right_clear, bb.position.x - 16.0)
-		var top_span: float = right_clear - left_clear
-		if top_span >= 280.0:
-			var plate_w: float = minf(436.0, top_span - 12.0)
-			var cx: float = (left_clear + right_clear) * 0.5
-			return Rect2(roundf(cx - plate_w * 0.5), roundf(safe.position.y + 14.0), roundf(plate_w), 50.0)
-		# Narrow screen fallback: centered upper sky band well above combatants
-		var narrow_w: float = minf(420.0, safe.size.x - 48.0)
-		return Rect2(roundf(safe.get_center().x - narrow_w * 0.5), roundf(safe.position.y + 92.0), roundf(narrow_w), 50.0)
+		var safe := UiType.safe_rect(get_viewport())
+		# Ultimate orb extends to x=24+374+38. Leave space for its border,
+		# the pause button and the variable width of the stage title.
+		var left := safe.position.x + 446
+		var right := safe.end.x - 374
+		if is_instance_valid(arena) and is_instance_valid(arena.hud):
+			right = minf(right, arena.hud._back_box().position.x - 14)
+		var span := right - left
+		if span >= 294:
+			var w := minf(464, span)
+			var x := clampf(safe.get_center().x - w * 0.5, left, right - w)
+			return Rect2(roundf(x), roundf(safe.position.y + 10), floorf(w), 68)
+		# Very narrow safe areas reserve row two below the portrait and notice.
+		var width := minf(420, safe.size.x - 20)
+		return Rect2(roundf(safe.get_center().x - width * 0.5), roundf(safe.position.y + 138), width, 68)
+
+	func _diamond(p: Vector2, r: float, c: Color) -> void:
+		draw_colored_polygon(PackedVector2Array([
+			p + Vector2(0, -r), p + Vector2(r, 0), p + Vector2(0, r), p + Vector2(-r, 0)
+		]), c)
+
+	func _plate(box: Rect2, blood: bool, flash: float) -> void:
+		var accent := Color("#ab2843") if blood else Color("#b58960")
+		accent = accent.lerp(GOLD, flash)
+		var a := box.position
+		var b := box.end
+		var mid := box.get_center()
+		var path := PackedVector2Array([
+			Vector2(a.x + 15, a.y), Vector2(b.x - 15, a.y), Vector2(b.x, a.y + 15),
+			Vector2(b.x, b.y - 15), Vector2(b.x - 15, b.y), Vector2(a.x + 15, b.y),
+			Vector2(a.x, b.y - 15), Vector2(a.x, a.y + 15), Vector2(a.x + 15, a.y)
+		])
+		draw_colored_polygon(path, Color("#270f1cef") if blood else Color("#100f1def"))
+		draw_polyline(path, accent, 1.25, true)
+		for d: int in [-1, 1]:
+			var p := Vector2(a.x if d < 0 else b.x, mid.y)
+			_diamond(p, 4.0, GOLD)
+			_diamond(p, 2.0, Color("#bd2640") if blood else Color("#375167"))
+			var y := a.y + 3 if d < 0 else b.y - 3
+			draw_line(Vector2(a.x + 20, y), Vector2(b.x - 20, y), Color(accent, 0.45))
+			if blood:
+				# Mirrored traveling highlights on the blood moon filigree.
+				var t: float = fposmod(arena._clock * 0.56, 1.0)
+				var start := a.x + 20 if d < 0 else b.x - 20
+				for j: int in 26:
+					var f := fposmod(t - j * 0.009, 1.0)
+					var x := start - d * f * (box.size.x - 40)
+					var tint := Color("#ff394b").lerp(Color("#ffb887"), 1.0 - j / 26.0)
+					draw_rect(Rect2(roundf(x) - 2, y - 1, 4, 2), Color(tint, 1.0 - j / 26.0))
+		if flash > 0:
+			draw_colored_polygon(path, Color(GOLD, 0.26 * flash))
+			draw_polyline(path, Color(PALE, flash), 2.0)
 
 	func _draw() -> void:
 		if not is_instance_valid(arena):
 			return
-		var boss_node: BossScript = arena.get(&"boss")
-		if not is_instance_valid(boss_node) or not boss_node.is_alive():
+		var boss: BossScript = arena.boss
+		if not is_instance_valid(boss) or not boss.is_alive():
 			return
-		var safe: Rect2 = UiType.safe_rect(get_viewport())
-		var font: Font = UiType.font()
-		var disp: Font = UiType.display_font()
-		var plate: Rect2 = bar_rect()
-		var bar_w: float = plate.size.x - 28.0
-		var cx: float = plate.get_center().x
-		draw_rect(plate, Color("#110d1ce8"))
-		draw_rect(plate, Color("#d49b5c", 0.88), false, 1.5)
-		var phase_tag: String = "二阶段 · 血月狂澜" if boss_node.phase >= 2 else "一阶段 · 孤影拔刀"
-		var name_str: String = "无妄煞影"
-		draw_string(disp, Vector2(plate.position.x + 14.0, plate.position.y + 19.0), name_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#fff1d6"))
-		draw_string(font, Vector2(plate.position.x + 96.0, plate.position.y + 18.0), phase_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#ff7680") if boss_node.phase >= 2 else Color("#f0bb78"))
-		var hp_str: String = "%d / %d" % [ceili(boss_node.health), ceili(boss_node.maximum_hp)]
-		var hw: float = UiType.numeric_font().get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-		draw_string(UiType.numeric_font(), Vector2(plate.end.x - 14.0 - hw, plate.position.y + 18.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#fff1d6"))
-		# HP bar + 50% Blood Moon phase threshold tick
-		var hp_box := Rect2(plate.position.x + 14.0, plate.position.y + 25.0, bar_w, 9.0)
-		draw_rect(hp_box, Color("#2c1926"))
-		var hp_f: float = clampf(boss_node.health / maxf(boss_node.maximum_hp, 1.0), 0.0, 1.0)
-		draw_rect(Rect2(hp_box.position, Vector2(roundf(bar_w * hp_f), 9.0)), Color("#c8263b") if boss_node.phase == 1 else Color("#ff2e48"))
-		draw_rect(Rect2(hp_box.position, Vector2(roundf(bar_w * hp_f), 3.0)), Color("#ff9c7a"))
-		var mid_x: float = hp_box.position.x + bar_w * 0.5
-		draw_line(Vector2(mid_x, hp_box.position.y - 2.0), Vector2(mid_x, hp_box.end.y + 2.0), Color("#ffe388"), 2.0)
-		# Poise bar right underneath
-		var p_box := Rect2(plate.position.x + 14.0, plate.position.y + 38.0, bar_w, 5.0)
-		draw_rect(p_box, Color("#1f2233"))
-		var p_f: float = clampf(boss_node.poise / Patterns.MAX_POISE, 0.0, 1.0)
-		draw_rect(Rect2(p_box.position, Vector2(roundf(bar_w * p_f), 5.0)), Color("#ffd570"))
-		# Execute prompt cleanly below the top Boss bar in the upper sky (NEVER blocking actors!)
-		if boss_node.is_kneeling():
-			var banner: String = "★ 架势崩解 · 必暴处决窗口 (%.1fs) ★" % boss_node.kneel_left
-			var bw: float = disp.get_string_size(banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-			var by: float = plate.end.y + 20.0
-			draw_string_outline(disp, Vector2(roundf(cx - bw * 0.5), by), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 3, Color("#240d18"))
-			draw_string(disp, Vector2(roundf(cx - bw * 0.5), by), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#ffe37e"))
-		# Edge direction cue if Boss is far off-screen during wall charge!
-		var b_screen: Vector2 = boss_node.get_global_transform_with_canvas().origin
-		if boss_node.move == &"wall_charge" and (b_screen.x < safe.position.x + 20.0 or b_screen.x > safe.end.x - 20.0):
-			var ex: float = safe.position.x + 36.0 if b_screen.x < safe.position.x + 20.0 else safe.end.x - 36.0
-			var arrow_s: String = "◀ 煞影冲锋" if b_screen.x < safe.position.x + 20.0 else "煞影冲锋 ▶"
-			draw_string(disp, Vector2(ex - 42.0, safe.get_center().y), arrow_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#ff4757"))
+		var safe := UiType.safe_rect(get_viewport())
+		var font := UiType.font()
+		var disp := UiType.display_font()
+		var digits := UiType.numeric_font()
+		var blood := boss.phase >= 2
+		var broken := boss.is_kneeling()
+		var plate := bar_rect()
+		var flash := _impact_left / BREAK_FLASH
+		var shake := flash * clampf(SettingsManager.shake_scale, 0.0, 1.0)
+		# Keep the entire effect within the reported bounds, even at peak shake.
+		var box := plate.grow_individual(-8, -3, -8, -3)
+		box.position += Vector2(sin(flash * 30) * 3.0, cos(flash * 42) * 2.0).round() * shake
+		box.position = box.position.round()
+		_plate(box, blood, flash)
+		var at := box.position + Vector2(15, 0)
+		var width := box.size.x - 30
+		var narrow := width < 320
+		var phase_label := "血月狂澜" if blood else "孤影拔刀"
+		if not narrow:
+			phase_label = ("二阶段 · " if blood else "一阶段 · ") + phase_label
+		var hp := "%d / %d" % [ceili(boss.health), ceili(boss.maximum_hp)]
+		var number_w := digits.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+		draw_string(disp, at + Vector2(0, 21), "无妄煞影", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, PALE)
+		draw_string(font, at + Vector2(82, 20), phase_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#ff898a") if blood else Color("#a1ecf9"))
+		draw_string(digits, at + Vector2(width - number_w, 20), hp, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, PALE)
+		var bar := Rect2(at + Vector2(0, 27), Vector2(width, 10))
+		var fraction := clampf(boss.health / maxf(1, boss.maximum_hp), 0.0, 1.0)
+		var fill := roundf(width * fraction)
+		draw_rect(bar.grow(1), Color("#795048"))
+		draw_rect(bar, Color("#392030"))
+		draw_rect(Rect2(bar.position, Vector2(fill, 10)), Color("#8c172f"))
+		draw_rect(Rect2(bar.position, Vector2(fill, 7)), Color("#ff2843") if blood else Color("#cf3547"))
+		draw_rect(Rect2(bar.position, Vector2(fill, 2)), Color("#ffae8a"))
+		var half := bar.position + Vector2(roundf(width * 0.5), 0)
+		draw_line(half, half + Vector2(0, 10), PALE, 2.0)
+		_diamond(half - Vector2(0, 1), 3.0, GOLD)
+		_diamond(half + Vector2(0, 11), 3.0, GOLD)
+		var label := "架势"
+		if broken:
+			label = "破防 · 必暴 %.1fs" % boss.kneel_left
+		var offset := ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x) + 8
+		draw_string(font, at + Vector2(0, 54), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, PALE if broken else GOLD)
+		var poise := Rect2(at + Vector2(offset, 46), Vector2(width - offset, 6))
+		var ratio := clampf(boss.poise / Patterns.MAX_POISE, 0.0, 1.0)
+		draw_rect(poise.grow(1), Color("#755448"))
+		draw_rect(poise, Color("#312536"))
+		var length := roundf(poise.size.x * ratio)
+		draw_rect(Rect2(poise.position, Vector2(length, 6)), Color("#d5934c"))
+		draw_rect(Rect2(poise.position, Vector2(length, 3)), Color("#ffdc82"))
+		if flash > 0:
+			draw_rect(poise.grow(1), Color("#fff5a3", flash))
+		if boss.move == &"wall_charge":
+			var bx := boss.get_global_transform_with_canvas().origin.x
+			if bx < safe.position.x + 20 or bx > safe.end.x - 20:
+				var arrow := "◀ 煞影冲锋" if bx < safe.get_center().x else "煞影冲锋 ▶"
+				var w := disp.get_string_size(arrow, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+				var x := safe.position.x + 12 if bx < safe.get_center().x else safe.end.x - w - 12
+				draw_string(disp, Vector2(x, safe.get_center().y), arrow, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#ff6270"))

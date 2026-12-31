@@ -832,7 +832,8 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 	var style: StringName = label_kind if is_alive() else &"death"
 	if damage_kind == &"wall" and is_instance_valid(owner):
 		direction = signf(owner.global_position.x - global_position.x)
-	CombatEffect.new().play(get_parent(), combat_center(), style, direction, tint)
+	var theme := CombatEffect.blossom_theme(owner if damage_kind == &"blossom" else null)
+	CombatEffect.new().play(get_parent(), combat_center(), style, direction, tint, 1.0, false, false, theme)
 	GameEvents.damage_number.emit(combat_center(), last_damage, label_kind)
 	if not is_alive():
 		visible = false
@@ -892,6 +893,8 @@ func _update_visuals() -> void:
 	_sprite.modulate = Color("#9ceaff") if status.frosted() else (Color("#c5b3e8") if status.oiled() else Color.WHITE)
 	_flash_material.set_shader_parameter("hit_flash", clampf(_flash_left * 4.8, 0.0, 0.63))
 	_mark_sprite.visible = blossom.stacks > 0
+	if _mark_sprite.visible:
+		CombatEffect.dress_blossom(_mark_sprite, _blossom_owner)
 	_mark_sprite.position = Vector2(-12, _body_center_height() - 19 + 2 * sin(_clock * 5.0))
 	_light.energy = 0.65 + 0.10 * sin(_clock * 5.0) + (0.45 if _windup_left > 0.0 else 0.0)
 	if kind == GOLEM and _windup_left > 0.0:
@@ -1023,7 +1026,8 @@ func _draw() -> void:
 		draw_rect(Rect2(hp_bar.position + Vector2(1, 1), Vector2(ceilf(22 * health / maximum_hp), 1)), Color("#ff7360"))
 	if _mark_sprite.visible:
 		for i: int in blossom.stacks:
-			draw_rect(Rect2(_mark_sprite.position + Vector2(-4 + i * 3, 6), Vector2(2, 1)), Color(1.5, 0.35, 0.25))
+			var theme := CombatEffect.blossom_theme(_blossom_owner)
+			draw_rect(Rect2(_mark_sprite.position + Vector2(-4 + i * 3, 6), Vector2(2, 1)), CombatEffect.O.get_outfit(theme).particle_color)
 	if kind != DUMMY and is_alive() and _windup_left > 0.0:
 		var top: float = crown - 18.0
 		var pulse: float = 1.18 + 0.21 * sin(_clock * 30.0)

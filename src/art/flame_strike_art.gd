@@ -25,6 +25,50 @@ const WHITE := Color("#fffad5")
 const BLUE := Color("#2b69db")
 const AQUA := Color("#3acbeb")
 const ICE := Color("#b9fff8")
+const Accessories = preload("res://src/art/outfit_accessories.gd")
+
+# Share all the geometric strike keyframes across outfits. A four-stop ramp
+# restores shadow, body, edge and core in the active canvas color space.
+# Tiny texture motifs and solid rects are already authored in theme colors.
+static var _shader: Shader
+static var _ramps: Dictionary[StringName, ShaderMaterial] = {}
+
+
+static func theme_material(id: StringName) -> ShaderMaterial:
+	if _shader == null:
+		_shader = Shader.new()
+		_shader.code = """
+shader_type canvas_item;
+render_mode unshaded;
+uniform vec4 shadow_ink : source_color;
+uniform vec4 body_ink : source_color;
+uniform vec4 edge_ink : source_color;
+uniform vec4 core_ink : source_color;
+varying vec4 tint;
+void vertex() {
+	tint = COLOR;
+}
+void fragment() {
+	vec4 src = texture(TEXTURE, UV);
+	if (TEXTURE_PIXEL_SIZE.x < 0.03125) {
+		float v = dot(src.rgb, vec3(0.265, 0.595, 0.14));
+		vec3 c = mix(shadow_ink.rgb, body_ink.rgb, smoothstep(0.15, 0.37, v));
+		c = mix(c, edge_ink.rgb, smoothstep(0.37, 0.67, v));
+		src.rgb = mix(c, core_ink.rgb, smoothstep(0.67, 0.94, v));
+	}
+	COLOR = tint * src;
+}
+"""
+	if not _ramps.has(id):
+		var ramp := ShaderMaterial.new()
+		ramp.shader = _shader
+		var ink := Accessories.colors(id)
+		ramp.set_shader_parameter(&"shadow_ink", ink[0])
+		ramp.set_shader_parameter(&"body_ink", ink[1])
+		ramp.set_shader_parameter(&"edge_ink", ink[2])
+		ramp.set_shader_parameter(&"core_ink", ink[3])
+		_ramps[id] = ramp
+	return _ramps[id]
 
 var p: float
 var reach: float

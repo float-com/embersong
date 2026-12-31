@@ -5,11 +5,13 @@ extends Node
 signal settings_changed
 
 const DEFAULT_PATH: String = "user://settings.cfg"
+const DEFAULT_BGM_VOLUME: float = 0.78
 const TOUCH_MODES: Array[String] = ["auto", "on", "off"]
 const TOUCH_PRESETS: Array[String] = ["phone", "tablet"]
 
 var master_volume: float = 1.0
 var sfx_volume: float = 1.0
+var bgm_volume: float = DEFAULT_BGM_VOLUME
 var shake_scale: float = 1.0
 var combat_bubbles: bool = true
 var touch_mode: String = "auto"
@@ -64,6 +66,7 @@ func ensure_loaded() -> void:
 	var data: Dictionary = parsed.data
 	master_volume = _dict_clamped(data, "audio", "master_volume", 1.0, 0.0, 1.0)
 	sfx_volume = _dict_clamped(data, "audio", "sfx_volume", 1.0, 0.0, 1.0)
+	bgm_volume = _dict_clamped(data, "audio", "bgm_volume", DEFAULT_BGM_VOLUME, 0.0, 1.0)
 	shake_scale = _dict_clamped(data, "display", "shake_scale", 1.0, 0.0, 1.0)
 	combat_bubbles = _dict_bool(data, "display", "combat_bubbles", true)
 	show_fps = _dict_bool(data, "display", "show_fps", false)
@@ -137,6 +140,7 @@ static func _dict_str(data: Dictionary, section: String, key: String, fallback: 
 func _reset_in_memory() -> void:
 	master_volume = 1.0
 	sfx_volume = 1.0
+	bgm_volume = DEFAULT_BGM_VOLUME
 	shake_scale = 1.0
 	combat_bubbles = true
 	touch_mode = "auto"
@@ -162,6 +166,8 @@ func set_value(key: StringName, value: Variant, persist: bool = true) -> Error:
 			master_volume = clampf(float(value), 0.0, 1.0)
 		&"sfx_volume":
 			sfx_volume = clampf(float(value), 0.0, 1.0)
+		&"bgm_volume":
+			bgm_volume = clampf(float(value), 0.0, 1.0) if is_finite(float(value)) else DEFAULT_BGM_VOLUME
 		&"shake_scale":
 			shake_scale = clampf(float(value), 0.0, 1.0)
 		&"combat_bubbles":
@@ -209,10 +215,22 @@ func sfx_player_gain() -> float:
 	return clampf(sfx_volume, 0.0, 1.0)
 
 
+func effective_bgm_gain() -> float:
+	ensure_loaded()
+	return clampf(master_volume * bgm_volume, 0.0, 1.0)
+
+
+func bgm_player_gain() -> float:
+	# Master gain is already applied on the bus. Preserve the loop while muted.
+	ensure_loaded()
+	return clampf(bgm_volume, 0.0, 1.0) if master_volume > 0.001 else 0.0
+
+
 func save() -> Error:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "bgm_volume", bgm_volume)
 	cfg.set_value("display", "shake_scale", shake_scale)
 	cfg.set_value("display", "combat_bubbles", combat_bubbles)
 	cfg.set_value("display", "show_fps", show_fps)
