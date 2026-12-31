@@ -59,7 +59,7 @@ func _arm_arrow() -> void:
 
 func snapshot(foes: Array) -> Dictionary:
 	var data: Dictionary = {"kind":"arrow" if arrow else "wisp","passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
-		"life":_life,"owner":foes.find(_source),"reflected":reflected}
+		"life":_life,"owner":foes.find(_source),"reflected":reflected,"damage":damage}
 	if reflected and not _parry_synergies.is_empty():
 		var names: Array[String] = []
 		for s: StringName in _parry_synergies:
@@ -83,8 +83,12 @@ func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
 			_parry_synergies.append(StringName(s))
 	if data.kind == "arrow":
 		_arm_arrow()
-	if reflected:
+	if data.has("damage"):
+		# Preserves exact scaled / already-reflected damage without double-multiplying!
+		damage = float(data.damage)
+	elif reflected:
 		damage *= Constants.PARRY_REFLECT_MULTIPLIER
+	if reflected:
 		_reflected_color()
 
 

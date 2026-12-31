@@ -72,7 +72,11 @@ func _refresh_summaries() -> void:
 		elif not run_d.is_empty():
 			if run_d.get("mode") == Run.MODE:
 				var ex: Variant = run_d.get("extras")
-				if ex is Dictionary and String((ex as Dictionary).get("stage", "dungeon")) == "boss_arena":
+				if ex is Dictionary and String((ex as Dictionary).get("pending_settlement", "")) == "victory":
+					loc = "待结算 · 无妄煞影已斩"
+				elif ex is Dictionary and String((ex as Dictionary).get("pending_settlement", "")) == "defeat":
+					loc = "待结算 · 血月终战"
+				elif ex is Dictionary and String((ex as Dictionary).get("stage", "dungeon")) == "boss_arena":
 					loc = "无妄煞影 · 血月竞技场"
 				else:
 					var rm: Dictionary = run_d.get("room_map", {})

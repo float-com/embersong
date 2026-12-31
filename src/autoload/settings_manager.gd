@@ -200,6 +200,15 @@ func effective_sfx_gain() -> float:
 	return clampf(master_volume * sfx_volume, 0.0, 1.0)
 
 
+func sfx_player_gain() -> float:
+	# Master bus already scales audio by master_volume; AudioStreamPlayers apply
+	# ONLY sfx_volume (muted when master_volume == 0) so master_volume is NEVER multiplied twice!
+	ensure_loaded()
+	if master_volume <= 0.001:
+		return 0.0
+	return clampf(sfx_volume, 0.0, 1.0)
+
+
 func save() -> Error:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "master_volume", master_volume)

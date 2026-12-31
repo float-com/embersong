@@ -22,6 +22,7 @@ var wisp: Enemy
 var _checkpoint: Dictionary
 var _meta: Dictionary
 var _elapsed: float = 0.0
+var _last_touch_mode: String = ""
 
 
 func _ready() -> void:
@@ -58,6 +59,7 @@ func _ready() -> void:
 	_restore_checkpoint()
 	_update_camera(0.0, true)
 	camera.force_update_scroll()
+	SettingsManager.ensure_loaded()
 	var interface: CanvasLayer = CanvasLayer.new()
 	interface.name = "PlayerInterface"
 	interface.layer = 5
@@ -69,8 +71,10 @@ func _ready() -> void:
 	touch = Touch.new()
 	touch.player = player
 	interface.add_child(touch)
-	touch.set_overlay(SettingsManager.default_touch_visible())
-	hud.set_touch_shown(touch.overlay_visible())
+	_last_touch_mode = SettingsManager.touch_mode
+	var init_touch: bool = SettingsManager.default_touch_visible()
+	touch.set_overlay(init_touch)
+	hud.set_touch_shown(init_touch)
 	SettingsManager.settings_changed.connect(_on_settings_changed)
 	if save_slot != 1:
 		hud.notice("练功存档 · 槽位 %d" % save_slot)
@@ -81,9 +85,12 @@ func _ready() -> void:
 
 
 func _on_settings_changed() -> void:
-	if is_instance_valid(touch) and is_instance_valid(hud):
-		touch.set_overlay(SettingsManager.default_touch_visible())
-		hud.set_touch_shown(touch.overlay_visible())
+	if SettingsManager.touch_mode != _last_touch_mode:
+		_last_touch_mode = SettingsManager.touch_mode
+		if is_instance_valid(touch) and is_instance_valid(hud):
+			var desired: bool = SettingsManager.default_touch_visible()
+			touch.set_overlay(desired)
+			hud.set_touch_shown(desired)
 
 
 func _process(delta: float) -> void:
@@ -101,8 +108,9 @@ func _physics_process(_delta: float) -> void:
 	if InputRouter.consume(&"cycle_outfit"):
 		cycle_outfit()
 	if InputRouter.consume(&"toggle_touch"):
-		touch.set_overlay(not touch.overlay_visible())
-		hud.set_touch_shown(touch.overlay_visible())
+		var next_touch: bool = not touch.overlay_visible()
+		touch.set_overlay(next_touch)
+		hud.set_touch_shown(next_touch)
 	if InputRouter.consume(&"toggle_bubbles"):
 		hud.toggle_bubbles()
 	if InputRouter.consume(&"interact"):

@@ -55,6 +55,7 @@ func _ready() -> void:
 
 
 func _sync_settings() -> void:
+	SettingsManager.ensure_loaded()
 	control_scale = SettingsManager.touch_scale
 	control_opacity = SettingsManager.touch_opacity
 	layout_preset = SettingsManager.touch_preset
@@ -125,8 +126,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and is_inside_tree():
-		_cancel_all()
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_EXIT_TREE]:
+		if _joystick_id != NO_FINGER or not _fingers.is_empty():
+			_cancel_all()
 
 
 func _draw() -> void:
@@ -195,10 +197,10 @@ func _action(index: int) -> StringName:
 
 
 func _caption(index: int) -> String:
+	if index in [0, 3]:
+		return "弹反" if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else "攻击"
 	if player.in_dungeon:
 		match index:
-			0, 3:
-				return "弹反" if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else "攻击"
 			6, 7: return Gadgets.SHORT[player.state.gadget_slots[index-6]]
 			8: return "互动"
 			9: return "饮药"
@@ -207,23 +209,20 @@ func _caption(index: int) -> String:
 
 
 func _icon(index: int) -> CanvasTexture:
-	if player.in_dungeon:
-		if index in [0,3]:
-			return Armory.icon(player.state.weapon_slots[0 if index == 0 else 1])
-		if index in [6,7]:
-			return Armory.icon(player.state.gadget_slots[index - 6])
+	if index in [0, 3]:
+		return Armory.icon(player.state.weapon_slots[0 if index == 0 else 1])
+	if player.in_dungeon and index in [6, 7]:
+		return Armory.icon(player.state.gadget_slots[index - 6])
 	return Art.asset(ICONS[index]) if index < ICONS.size() and not ICONS[index].is_empty() else null
 
 
 func _remaining(index: int) -> float:
-	if player.in_dungeon:
-		if index in [0,3]:
-			return player.state.parry_cd / Combat.PARRY_COOLDOWN if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else 0.0
-		if index in [6,7]:
-			return minf(1.0, player.state.gadget_cds[index - 6] / player.state.cooldown(index - 6))
+	if index in [0, 3]:
+		return player.state.parry_cd / Combat.PARRY_COOLDOWN if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else 0.0
+	if player.in_dungeon and index in [6, 7]:
+		return minf(1.0, player.state.gadget_cds[index - 6] / player.state.cooldown(index - 6))
 	match ACTIONS[index]:
 		&"dash": return player.state.dash_cd / Combat.DASH_COOLDOWN
-		&"parry": return player.state.parry_cd / Combat.PARRY_COOLDOWN
 		&"skill": return player.state.skill_cd / Combat.SKILL_COOLDOWN
 		&"ultimate": return 1.0 - player.state.energy / Combat.ULTIMATE_ENERGY
 		_: return 0.0
@@ -282,10 +281,10 @@ func _release(finger: int) -> bool:
 
 
 func _cancel_all() -> void:
-	for finger: int in _fingers.keys():
-		_release(finger)
 	if _joystick_id != NO_FINGER:
 		_release(_joystick_id)
+	for finger: int in _fingers.keys():
+		_release(finger)
 
 
 func _layout_scale(safe: Rect2) -> float:

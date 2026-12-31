@@ -14,9 +14,9 @@
   <img src="https://img.shields.io/badge/Hub-6_Stations_%2B_0--2_Heat-d97706?style=flat-square" alt="Wangsheng Hub + 0-2 Heat" />
   <img src="https://img.shields.io/badge/Outfits-8_Palettes-8e44ad?style=flat-square" alt="8 Outfits" />
   <img src="https://img.shields.io/badge/Achievements-18_(10%2B8_Hidden)-e63946?style=flat-square" alt="18 Achievements" />
-  <img src="https://img.shields.io/badge/Tests-2319_Passing-2e7d32?style=flat-square" alt="2319 Passing" />
+  <img src="https://img.shields.io/badge/Tests-2416_Passing-2e7d32?style=flat-square" alt="2416 Passing" />
   <img src="https://img.shields.io/badge/Seed_Stress-100k_%2F_2.18M_States-1565c0?style=flat-square" alt="100k Seeds / 2.18M States Verified" />
-  <img src="https://img.shields.io/badge/Milestone-M3B_Ready_for_Review-c87d32?style=flat-square" alt="M3B Ready for Review" />
+  <img src="https://img.shields.io/badge/Milestone-M3B_Verified-2e7d32?style=flat-square" alt="M3B Verified" />
 </p>
 
 </div>
@@ -57,6 +57,9 @@
 <div align="center">
   <img src="docs/showcase/m3b/m3b-settlement.png" alt="无妄煞影斩杀结算单、魂晶账单与新劫数解锁" width="100%" />
 </div>
+<div align="center">
+  <img src="docs/showcase/m3b/m3b-defeat.png" alt="夜行失败结算单与遗财留存折算账单" width="100%" />
+</div>
 
 <details>
 <summary><strong>展开查看：更多 M3B 界面（兵器架 / 碑廊成就 / 三槽管理 / 设置 / 20:9 超宽触控）及历史 M1.6 – M3.5.3 画廊</strong></summary>
@@ -76,6 +79,9 @@
 </div>
 <div align="center">
   <img src="docs/showcase/m3b/m3b-wide-touch.png" alt="20:9 超宽屏安全区避让与触控覆盖层" width="100%" />
+</div>
+<div align="center">
+  <img src="docs/showcase/m3b/m3b3-pad-f9-touch.png" alt="双主武器动态底栏与手柄 + F9 触控零遮挡混输实机" width="100%" />
 </div>
 
 #### M3.5 – M3.5.3 暗黑地貌、真实下沉暗窖与异常联动重铸
@@ -160,9 +166,9 @@
 
 ---
 
-## 🧪 自动化验证与压测（2,319 / 2,319 通过）
+## 🧪 自动化验证与压测（2,416 / 2,416 通过）
 
-建议在隔离 `%APPDATA%` / `%TEMP%` 环境下运行，绝不触碰正式玩家存档与 `user://settings.cfg`：
+建议在隔离 `%APPDATA%` / `%TEMP%` 与独立 `EMBERSONG_SETTINGS_PATH` 环境下运行，绝不触碰正式玩家存档与 `user://settings.cfg`：
 
 ```powershell
 $godot = "D:\code\tools\godot\Godot_v4.8-stable_win64_console.exe"
@@ -171,13 +177,15 @@ $iso = Join-Path $env:TEMP ("embersong-verify-" + [guid]::NewGuid().ToString("N"
 New-Item -ItemType Directory -Force -Path $iso | Out-Null
 $origApp = $env:APPDATA
 $origTmp = $env:TEMP
+$origCfg = $env:EMBERSONG_SETTINGS_PATH
 $env:APPDATA = Join-Path $iso "appdata"
 $env:TEMP = Join-Path $iso "temp"
 $env:TMP = $env:TEMP
+$env:EMBERSONG_SETTINGS_PATH = Join-Path $iso "settings.cfg"
 $env:EMBERSONG_PREVIEW_OUT = Join-Path $iso "preview"
 New-Item -ItemType Directory -Force -Path $env:APPDATA,$env:TEMP,$env:EMBERSONG_PREVIEW_OUT | Out-Null
 try {
-    # 1. 全量 2,319 项无头自动化断言（M1-M3.5.2 2,145 + M3B 174）
+    # 1. 全量 2,416 项无头自动化断言（M1-M3B.1 2,338 + M3B.2 44 + M3B.3 24 + M3B.4 10）
     & $godot --headless --path $root --script "res://tests/run_tests.gd"
 
     # 2. 主场景 180 帧无头冒烟检查
@@ -186,7 +194,7 @@ try {
     # 3. 10 万随机种子实体阻挡可达性 + 1,408 武器挂点长测（2,180,947 状态）
     & $godot --headless --path $root --script "res://tests/m2_stress.gd"
 
-    # 4. Vulkan Forward Mobile 完整图形验收（含 13 张 M3B 实机截图）
+    # 4. Vulkan Forward Mobile 完整图形验收（含 M3B/M3B.2 实机截图 + 8 套装束精灵/闪白校验）
     & $godot --path $root --resolution 1280x720 --script "res://tests/render_art.gd"
 
     # 5. 真实输入 M3B 回放（标准全流程 + 无纸伞路线 + 战斗阵亡重开）
@@ -197,6 +205,7 @@ try {
     $env:APPDATA = $origApp
     $env:TEMP = $origTmp
     $env:TMP = $origTmp
+    $env:EMBERSONG_SETTINGS_PATH = $origCfg
 }
 ```
 
@@ -212,7 +221,8 @@ try {
 | **M2** | 5+1 把武器库、3 副技能、无妄坡程序化地牢、诅咒宝箱、精英与断点续玩 | ✅ 已完成 | [CODEX_M2_PROMPT.md](CODEX_M2_PROMPT.md) |
 | **M3A** | 第一层大地图（15～19 房 / 宽廊高塔）、6+1 怪物生态、打击感 2.0、+1/+2 武器词缀、18 遗物与双金色奖励门 | ✅ 已完成 | [CODEX_M3A_PROMPT.md](CODEX_M3A_PROMPT.md) |
 | **M3.5 – M3.5.3** | 暗黑古风地貌、真实下沉暗窖与铁链/跳台双回程、三色卷轴与异常联动、夜行市重铸炉、全入口统一存档保护与实体阻挡通路验证 | ✅ 已完成 | [CODEX_M3_5_CRAFT_PROMPT.md](CODEX_M3_5_CRAFT_PROMPT.md) · [M3_5_2_PLAYTEST.md](M3_5_2_PLAYTEST.md) |
-| **M3B** | **关底双阶段 Boss「无妄煞影」**、往生堂前厅 6 站与 5 项魂炉成长、0～2 劫难度与双精英、8 套胡桃装束、18 项显/隐藏成就、独立设置与三槽管理、跨端导出预设及 M3.5.3 边界收尾（**2,319/2,319 通过**，第 10 节 20/20 隔离验收通过） | ✅ 待试玩与终审 | [CODEX_M3B_PROMPT.md](CODEX_M3B_PROMPT.md) · [M3B_PLAYTEST.md](M3B_PLAYTEST.md) |
+| **M3B（含 M3B.1 – M3B.4）** | **关底双阶段 Boss「无妄煞影」**、往生堂前厅 6 站与 5 项魂炉成长、0～2 劫难度与双精英、8 套胡桃装束、18 项显/隐藏成就、独立设置与三槽管理、跨端导出预设；完成 M3B.1–M3B.4 全链路存档归属/防覆写/溢出校验、商店双层事务回滚、双主武器动态底栏与混输零遮挡、引爆与弹反击杀成就补发，**2,416/2,416 断言与 Codex 独立终审全绿通过** | ✅ 已通过验收 | [CODEX_M3B_PROMPT.md](CODEX_M3B_PROMPT.md) · [M3B_PLAYTEST.md](M3B_PLAYTEST.md) · [M3B_4_PLAYTEST.md](M3B_4_PLAYTEST.md) |
+| **M4** | 第二大关新地貌与二号双阶段 Boss、多层跨关衔接、新武器/奇术/遗物生态扩展、M3B 遗留 5 项 P2/P3 边界收尾与真机/成品导出验证 | 📋 规划中 | 待立项 |
 
 ---
 

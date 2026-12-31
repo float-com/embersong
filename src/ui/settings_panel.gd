@@ -176,6 +176,30 @@ func _input(event: InputEvent) -> void:
 		adjust(choice, 1)
 
 
+func _value_regions(index: int) -> Dictionary:
+	var r: Rect2 = _row_rect(index)
+	var font: Font = UiType.font()
+	var is_reset: bool = String(ROWS[index].kind) == "action"
+	var val_s: String = value_text(index)
+	var decorated: String = ("◀  %s  ▶" % val_s) if not is_reset else val_s
+	var total_w: float = font.get_string_size(decorated, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var x0: float = r.end.x - 16.0 - total_w
+	var left_w: float = font.get_string_size("◀  ", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var right_w: float = font.get_string_size("  ▶", HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var val_w: float = maxf(0.0, total_w - left_w - right_w)
+	# Shared exact geometry for drawing AND mouse/touch hit-testing:
+	# clicking ◀ or the left portion of the value ALWAYS steps -1 (for float, enum, AND bool!).
+	var split_x: float = x0 + left_w + val_w * 0.40
+	var left_rect := Rect2(x0 - 14.0, r.position.y, maxf(28.0, split_x - (x0 - 14.0)), r.size.y)
+	var right_rect := Rect2(split_x, r.position.y, maxf(28.0, r.end.x - split_x), r.size.y)
+	return {
+		"text": decorated,
+		"x0": x0,
+		"left_rect": left_rect,
+		"right_rect": right_rect,
+	}
+
+
 func _click(at: Vector2) -> void:
 	if _back_rect().has_point(at) or not _panel().has_point(at):
 		dismiss()
@@ -184,7 +208,11 @@ func _click(at: Vector2) -> void:
 		var r: Rect2 = _row_rect(i)
 		if r.has_point(at):
 			choice = i
-			var dir: int = -1 if (String(ROWS[i].kind) == "float" and at.x < r.end.x - 108.0 and at.x >= r.end.x - 190.0) else 1
+			if String(ROWS[i].kind) == "action":
+				adjust(i, 1)
+				return
+			var reg: Dictionary = _value_regions(i)
+			var dir: int = -1 if (reg.left_rect as Rect2).has_point(at) else 1
 			adjust(i, dir)
 			return
 
@@ -215,10 +243,8 @@ func _draw() -> void:
 		draw_rect(Rect2(r.position, Vector2(4.0, r.size.y)), accent)
 		var cy: float = r.get_center().y + 5.0
 		draw_string(font, Vector2(r.position.x + 16.0, cy), String(row.label), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, PAPER)
-		var val_s: String = value_text(i)
-		var decorated: String = ("◀  %s  ▶" % val_s) if not is_reset else val_s
-		var vw: float = font.get_string_size(decorated, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		draw_string(font, Vector2(r.end.x - 16.0 - vw, cy), decorated, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, RED if is_reset else JADE)
+		var reg: Dictionary = _value_regions(i)
+		draw_string(font, Vector2(float(reg.x0), cy), String(reg.text), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, RED if is_reset else JADE)
 
 	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 42.0), status_message, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, JADE if last_error == OK else RED)
 	draw_string(font, Vector2(p.position.x + 28.0, p.end.y - 18.0), "↑↓ 选择   ←→ / Enter 调整   Esc 返回", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, SMOKE)

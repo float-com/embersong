@@ -61,8 +61,8 @@ func reload_slot(value: int) -> void:
 	slot = value
 	AchievementService.set_active_slot(slot)
 	slot_status = SaveManager.slot_state(slot)
-	meta = SaveManager.load_meta(slot)
-	data = SaveManager.playable_run(slot) if slot_status == &"playable" else {}
+	meta = SaveManager.peek_meta(slot)
+	data = SaveManager.peek_run(slot) if slot_status == &"playable" else {}
 	choice = 0 if can_continue() else 1
 	var outfit := Outfits.get_outfit(MetaUpgrades.formal_outfit_for_meta(meta))
 	_palette = Pixel.palette_material(outfit.palette)
@@ -260,7 +260,11 @@ func _options(base: Vector2) -> void:
 			elif available:
 				if data.get("mode") == Run.MODE:
 					var ex: Variant = data.get("extras")
-					if ex is Dictionary and String((ex as Dictionary).get("stage", "dungeon")) == "boss_arena":
+					if ex is Dictionary and String((ex as Dictionary).get("pending_settlement", "")) == "victory":
+						hint = "待结算 · 无妄煞影已斩"
+					elif ex is Dictionary and String((ex as Dictionary).get("pending_settlement", "")) == "defeat":
+						hint = "待结算 · 血月终战"
+					elif ex is Dictionary and String((ex as Dictionary).get("stage", "dungeon")) == "boss_arena":
 						hint = "血月竞技场 · 无妄煞影"
 					else:
 						hint = "无妄坡 · " + Gen.NAMES[String(data.room_map[data.room_id].kind)]

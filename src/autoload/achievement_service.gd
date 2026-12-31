@@ -9,6 +9,12 @@ signal queue_cleared
 const Catalog = preload("res://src/core/achievement_catalog.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
+const IN_RUN_SETTLE_IDS: Array[StringName] = [
+	Catalog.FIRST_HOMA, Catalog.FIRST_PARRY, Catalog.FIRST_SEAL,
+	Catalog.DEFEAT_GOLEM, Catalog.CONQUER_CURSE, Catalog.EDGE_OF_DEATH,
+	Catalog.GOLDEN_SHIELD_5, Catalog.HALF_OFF_COFFIN, Catalog.WALL_GHOST_10,
+	Catalog.DESPERATE_SOOTHER,
+]
 
 var _active_slot: int = 1
 var _queue: Array[Dictionary] = []
@@ -167,7 +173,7 @@ func check_cumulative(slot: int, silent: bool = false, allow_legacy_backfill: bo
 	return granted
 
 
-func apply_settlement_unlocks(meta: Dictionary, cleared: bool, heat: int, boss_defeated: bool, no_hit_boss: bool) -> Dictionary:
+func apply_settlement_unlocks(meta: Dictionary, cleared: bool, heat: int, boss_defeated: bool, no_hit_boss: bool, earned_in_run: Array = []) -> Dictionary:
 	# Pure in-memory merge helper called inside SaveManager.settle() so settlement
 	# statistics, crystals, highest_heat, outfits, achievements, and settled_run
 	# all land in ONE atomic meta write!
@@ -194,6 +200,10 @@ func apply_settlement_unlocks(meta: Dictionary, cleared: bool, heat: int, boss_d
 		if not entry.reward_title.is_empty() and not titles.has(entry.reward_title):
 			titles.append(entry.reward_title)
 
+	for raw_id: Variant in earned_in_run:
+		var aid: StringName = StringName(String(raw_id))
+		if aid in IN_RUN_SETTLE_IDS and Catalog.has_id(aid):
+			grant_ach.call(aid)
 	if cleared:
 		grant_ach.call(Catalog.FIRST_CLEAR)
 		if heat >= 1:

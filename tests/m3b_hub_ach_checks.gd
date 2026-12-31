@@ -382,8 +382,8 @@ func _all_18_achievements_pos_neg_dup() -> void:
 	ba.player.state.heal(50.0)
 	_check(r_boss.boss_hit_taken, "Coupon lethal save marks boss_hit_taken=true and later healing cannot erase it")
 	# Settle a dirty Boss win -> unlocks crimson_eclipse & first_clear, NOT zero_damage_butterfly!
-	r_boss.boss_defeated = true
 	SaveManager.save_run(1, r_boss.serialize())
+	r_boss.boss_defeated = true
 	SaveManager.settle(1, r_boss, true)
 	var m_dirty: Dictionary = SaveManager.load_meta(1)
 	_check(m_dirty.unlocked_outfits.has(String(Outfits.ECLIPSE_ID))
@@ -394,9 +394,9 @@ func _all_18_achievements_pos_neg_dup() -> void:
 	# Clean no-hit Heat 1 Boss win -> grants zero_damage_butterfly + gold title "零伤赤蝶" + heat_1_clear!
 	var r_clean := Run.new()
 	r_clean.start(7727, SaveManager.load_meta(1), Gen.CURRENT, 1, Run.VERSION)
+	SaveManager.save_run(1, r_clean.serialize())
 	r_clean.boss_defeated = true
 	r_clean.boss_hit_taken = false
-	SaveManager.save_run(1, r_clean.serialize())
 	SaveManager.settle(1, r_clean, true)
 	var m_clean: Dictionary = SaveManager.load_meta(1)
 	_check(Achievements.is_unlocked(m_clean, Achievements.ZERO_DAMAGE_BUTTERFLY)
@@ -456,6 +456,19 @@ func _save_slot_menu_and_settings_panel() -> void:
 	app.settings_panel.adjust(8, 1) # show_fps -> true
 	_check(SettingsManager.show_fps and app.settings_panel.last_error == OK,
 		"SettingsPanel adjusts and persists show_fps immediately")
+	# B4: Clicking the drawn ◀ left arrow decreases BOTH float sliders AND enum rows!
+	SettingsManager.set_value(&"master_volume", 0.50, false)
+	SettingsManager.set_value(&"touch_mode", "auto", false)
+	var reg0: Dictionary = app.settings_panel._value_regions(0)
+	var reg4: Dictionary = app.settings_panel._value_regions(4)
+	app.settings_panel._click((reg0.left_rect as Rect2).get_center())
+	var vol_after_left: float = SettingsManager.master_volume
+	app.settings_panel._click((reg4.left_rect as Rect2).get_center())
+	var mode_after_left: String = SettingsManager.touch_mode
+	app.settings_panel._click((reg4.right_rect as Rect2).get_center())
+	var mode_after_right: String = SettingsManager.touch_mode
+	_check(is_equal_approx(vol_after_left, 0.40) and mode_after_left == "off" and mode_after_right == "auto",
+		"B4 SettingsPanel left/right arrow click regions decrease/increase both sliders and enums")
 	app.settings_panel.adjust(9, 1) # reset_defaults
 	_check(not SettingsManager.show_fps, "SettingsPanel Reset Defaults restores show_fps=false")
 	_key(KEY_ESCAPE)

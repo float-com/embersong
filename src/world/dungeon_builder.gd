@@ -53,16 +53,24 @@ var _scroll_schools: Array[int] = []
 var _stock: Array[StringName] = []
 var _cost: int
 var _transitioning: bool = false
+var _slot_had_checkpoint: bool = false
 var _last_parry_sig: String = ""
+var _last_touch_mode: String = ""
 
 
 func _ready() -> void:
 	process_mode = PROCESS_MODE_PAUSABLE
+	SettingsManager.ensure_loaded()
+	_last_touch_mode = SettingsManager.touch_mode
 	touch_enabled = SettingsManager.default_touch_visible()
 	if run == null:
 		run = Run.new()
 		run.start(randi(), SaveManager.load_meta(save_slot))
 	AchievementService.set_active_slot(save_slot)
+	var existing_disk: Dictionary = SaveManager.peek_run(save_slot)
+	if run.has_persisted_checkpoint or (not existing_disk.is_empty() and String(existing_disk.get("run_id", "")) == run.run_id):
+		_slot_had_checkpoint = true
+		run.has_persisted_checkpoint = true
 	var overlay := CanvasLayer.new()
 	overlay.layer = 25
 	add_child(overlay)
@@ -82,12 +90,14 @@ func _ready() -> void:
 	GameEvents.curse_lifted.connect(_on_curse_lifted)
 	SettingsManager.settings_changed.connect(_on_settings_changed)
 	if run.expedition_version >= 3 and run.state.weapon_slots.has(Weapons.MAIN_ID):
-		AchievementService.unlock(save_slot, Achievements.FIRST_HOMA)
+		_unlock_if_slot_owned(Achievements.FIRST_HOMA)
 
 
 func _on_settings_changed() -> void:
-	if is_instance_valid(level) and is_instance_valid(level.touch) and is_instance_valid(hud):
-		_show_touch(SettingsManager.default_touch_visible())
+	if SettingsManager.touch_mode != _last_touch_mode:
+		_last_touch_mode = SettingsManager.touch_mode
+		if is_instance_valid(level) and is_instance_valid(level.touch) and is_instance_valid(hud):
+			_show_touch(SettingsManager.default_touch_visible())
 
 
 func _enter() -> void:
@@ -133,7 +143,7 @@ func _enter() -> void:
 			hud.notice("跳上悬灯木栈，从高处的门离开")
 		Gen.SECRET:
 			hud.notice("发现海灯密室")
-			if run.expedition_version >= 3:
+			if run.expedition_version >= 3 and _can_write_slot_meta():
 				AchievementService.unlock_outfit(save_slot, Outfits.LANTERN_ID)
 		Gen.BAMBOO_HALL:
 			if run.map.rooms[run.current].spawns.size() > 0:
@@ -177,19 +187,48 @@ func _prepare(mode: StringName) -> void:
 	level.touch.set_modal(true)
 
 
+func _clear_offer() -> void:
+	_offer = &""
+	_cost = 0
+	_rank = 0
+	_affix = &""
+	_synergies.clear()
+
+
 func _resume() -> void:
 	_mode = &""
 	_selected = null
+	_clear_offer()
 	menu.dismiss()
 	level.touch.set_modal(false)
+
+
+func _can_write_slot_meta() -> bool:
+	return SaveManager.verify_run_slot(save_slot, run.run_id, _slot_had_checkpoint or run.has_persisted_checkpoint) == OK
+
+
+func _unlock_if_slot_owned(id: StringName) -> void:
+	run.record_achievement(id)
+	if not _can_write_slot_meta():
+		return
+	AchievementService.unlock(save_slot, id)
 
 
 func checkpoint() -> Error:
 	if ended or run.state.hp <= 0.0:
 		return ERR_UNAVAILABLE
+	if _slot_had_checkpoint or run.has_persisted_checkpoint:
+		var owner_err: Error = SaveManager.verify_run_slot(save_slot, run.run_id, true)
+		if owner_err != OK:
+			last_save = owner_err
+			hud.notice("存档槽位状态异常，暂停后请确认")
+			return owner_err
 	level.capture()
 	last_save = SaveManager.save_run(save_slot, run.serialize())
-	if last_save != OK:
+	if last_save == OK:
+		_slot_had_checkpoint = true
+		run.has_persisted_checkpoint = true
+	else:
 		hud.notice("保存失败，暂停后可重试")
 	return last_save
 
@@ -217,9 +256,9 @@ func _on_parry_resolved(payload: Dictionary) -> void:
 	_last_parry_sig = sig
 	run.parry_streak += 1
 	if run.expedition_version >= 3:
-		AchievementService.unlock(save_slot, Achievements.FIRST_PARRY)
+		_unlock_if_slot_owned(Achievements.FIRST_PARRY)
 		if run.parry_streak >= 5:
-			AchievementService.unlock(save_slot, Achievements.GOLDEN_SHIELD_5)
+			_unlock_if_slot_owned(Achievements.GOLDEN_SHIELD_5)
 
 
 func _on_parry_whiffed(payload: Dictionary) -> void:
@@ -238,12 +277,12 @@ func _on_coupon_triggered(payload: Dictionary) -> void:
 
 func _on_curse_lifted(payload: Dictionary) -> void:
 	if not ended and bool(payload.get("in_dungeon", false)) and run.expedition_version >= 3:
-		AchievementService.unlock(save_slot, Achievements.CONQUER_CURSE)
+		_unlock_if_slot_owned(Achievements.CONQUER_CURSE)
 
 
 func _on_seal_detonated(payload: Dictionary) -> void:
 	if not ended and bool(payload.get("in_dungeon", false)) and int(payload.get("carriers", 0)) >= 1 and run.expedition_version >= 3:
-		AchievementService.unlock(save_slot, Achievements.FIRST_SEAL)
+		_unlock_if_slot_owned(Achievements.FIRST_SEAL)
 
 
 func _on_wall_slam_triggered(_payload: Dictionary) -> void:
@@ -251,14 +290,14 @@ func _on_wall_slam_triggered(_payload: Dictionary) -> void:
 		return
 	run.wall_slams += 1
 	if run.expedition_version >= 3 and run.wall_slams >= 10:
-		AchievementService.unlock(save_slot, Achievements.WALL_GHOST_10)
+		_unlock_if_slot_owned(Achievements.WALL_GHOST_10)
 
 
 func _on_ultimate_cast_detail(payload: Dictionary) -> void:
 	if ended or not bool(payload.get("in_dungeon", false)) or run.expedition_version < 3:
 		return
 	if float(payload.get("pre_hp_fraction", 1.0)) <= 0.5001 and int(payload.get("unique_hits", 0)) >= 4:
-		AchievementService.unlock(save_slot, Achievements.DESPERATE_SOOTHER)
+		_unlock_if_slot_owned(Achievements.DESPERATE_SOOTHER)
 
 
 func _on_enemy_killed_detail(payload: Dictionary) -> void:
@@ -268,11 +307,11 @@ func _on_enemy_killed_detail(payload: Dictionary) -> void:
 	var is_boss: bool = bool(payload.get("is_boss", false))
 	var pre_hp: float = float(payload.get("pre_hp_fraction", 1.0))
 	if is_elite:
-		AchievementService.unlock(save_slot, Achievements.DEFEAT_GOLEM)
+		_unlock_if_slot_owned(Achievements.DEFEAT_GOLEM)
 	if (is_elite or is_boss) and pre_hp > 0.0 and pre_hp <= 0.1501:
-		AchievementService.unlock(save_slot, Achievements.EDGE_OF_DEATH)
+		_unlock_if_slot_owned(Achievements.EDGE_OF_DEATH)
 	if run.coupon_window > 0.0:
-		AchievementService.unlock(save_slot, Achievements.HALF_OFF_COFFIN)
+		_unlock_if_slot_owned(Achievements.HALF_OFF_COFFIN)
 		run.coupon_window = 0.0
 
 
@@ -597,14 +636,18 @@ func _altar(bonus: bool = false) -> void:
 
 
 func _poem(id: StringName) -> void:
-	var meta := SaveManager.load_meta(save_slot)
+	var can_write: bool = _can_write_slot_meta()
+	var meta: Dictionary = SaveManager.load_meta(save_slot) if can_write else SaveManager.peek_meta(save_slot)
 	var message: String = "旧碑重读"
 	if not String(id) in meta.discovered_lore:
-		meta.discovered_lore.append(String(id))
-		var saved: Error = SaveManager.save_meta(save_slot, meta)
-		message = "碑文已收录" if saved == OK else "写入失败，请重读"
-		if saved == OK and run.expedition_version >= 3:
-			AchievementService.check_cumulative(save_slot)
+		if not can_write:
+			message = "槽位已变更，未写入碑文"
+		else:
+			meta.discovered_lore.append(String(id))
+			var saved: Error = SaveManager.save_meta(save_slot, meta)
+			message = "碑文已收录" if saved == OK else "写入失败，请重读"
+			if saved == OK and run.expedition_version >= 3:
+				AchievementService.check_cumulative(save_slot)
 	if String(id) not in run.poems:
 		run.poems.append(String(id))
 		checkpoint()
@@ -621,9 +664,40 @@ func _claim(key: String) -> void:
 	checkpoint()
 
 
+func _rollback_offer(
+	prev_coins: int,
+	prev_weapons: Array[StringName],
+	prev_ranks: Array[int],
+	prev_mods: Array[StringName],
+	prev_w_syns: Array[Array],
+	prev_drawn: int,
+	prev_gadgets: Array[StringName],
+	prev_g_cds: Array[float],
+	prev_g_syns: Array[Array],
+	prev_taken: Array[String],
+	prev_earned_ach: Array[String],
+	is_gadget: bool
+) -> void:
+	run.state.coins = prev_coins
+	run.state.weapon_slots.assign(prev_weapons)
+	run.state.weapon_ranks.assign(prev_ranks)
+	run.state.weapon_mods.assign(prev_mods)
+	run.state.weapon_synergies = [prev_w_syns[0].duplicate(), prev_w_syns[1].duplicate()]
+	run.state.drawn_slot = prev_drawn
+	run.state.gadget_slots.assign(prev_gadgets)
+	run.state.gadget_cds.assign(prev_g_cds)
+	run.state.gadget_synergies = [prev_g_syns[0].duplicate(), prev_g_syns[1].duplicate()]
+	run.visit().taken.assign(prev_taken)
+	run.earned_achievements.assign(prev_earned_ach)
+	if not is_gadget:
+		level.player.refresh_equipment()
+	level.refresh_points()
+
+
 func _choice(index: int) -> void:
 	if index < 0:
 		if _mode == &"offer" and _cost > 0:
+			_clear_offer()
 			_shop()
 		elif not ended:
 			_resume()
@@ -653,27 +727,68 @@ func _choice(index: int) -> void:
 				_resume()
 		&"abandon_confirm":
 			if index == 1:
-				ended = true
-				SaveManager.clear_run(save_slot)
-				menu.dismiss()
-				HitstopManager.clear()
-				returned_to_hub.emit()
+				var own_err: Error = SaveManager.verify_run_slot(save_slot, run.run_id, _slot_had_checkpoint or run.has_persisted_checkpoint)
+				if own_err != OK:
+					last_save = own_err
+					_mode = &"pause"
+					menu.present("存档槽已被占用", "槽位 %d" % save_slot, "检测到槽位已保存另一局进度，已保留该槽存档未做改动。", [Menu.Option.new("返回游戏")])
+					return
+				last_save = SaveManager.clear_run(save_slot)
+				if last_save != OK:
+					_mode = &"pause"
+					menu.present("清除断点失败", "槽位 %d" % save_slot, "原断点仍完好保留，请检查存储权限后重试。", [Menu.Option.new("返回游戏")])
+				else:
+					ended = true
+					menu.dismiss()
+					HitstopManager.clear()
+					returned_to_hub.emit()
 			else:
 				_resume()
 		&"finish":
 			if index == 0:
 				if run.uses_boss_arena():
-					_transitioning = true
+					if _slot_had_checkpoint or run.has_persisted_checkpoint:
+						var gate_owner: Error = SaveManager.verify_run_slot(save_slot, run.run_id, true)
+						if gate_owner != OK:
+							last_save = gate_owner
+							_transitioning = false
+							menu.present("存档槽已被占用", "无妄关 · 煞影门",
+								"检测到槽位 %d 已保存另一局进度，未能写入入场断点，已保留该槽存档。" % save_slot, [
+									Menu.Option.new("留在无妄关"),
+								])
+							return
 					level.capture()
-					checkpoint()
-					if run.enter_boss_arena():
-						last_save = SaveManager.save_run(save_slot, run.serialize())
-						menu.dismiss()
-						HitstopManager.clear()
-						boss_arena_requested.emit(run)
-					else:
-						_transitioning = false
+					var prev_stage: String = run.stage
+					var prev_pos: Vector2 = run.position
+					var prev_vel: Vector2 = run.velocity
+					var prev_facing: float = run.facing
+					var prev_boss: Dictionary = run.boss_snapshot.duplicate(true)
+					var prev_combat: Dictionary = run.combat.duplicate(true)
+					if not run.enter_boss_arena():
 						_resume()
+						return
+					last_save = SaveManager.save_run(save_slot, run.serialize())
+					if last_save != OK:
+						# Fail closed: roll back in-memory transition and stay in Wuwang Gate for retry!
+						run.stage = prev_stage
+						run.position = prev_pos
+						run.velocity = prev_vel
+						run.facing = prev_facing
+						run.boss_snapshot = prev_boss
+						run.combat = prev_combat
+						_transitioning = false
+						menu.present("存档写入失败", "无妄关 · 煞影门",
+							"未能写入竞技场入场断点，已留在无妄关。\n请检查存储空间后重试进入。", [
+								Menu.Option.new("重试踏入竞技场", "重新写入并直面无妄煞影", null, Menu.RED),
+								Menu.Option.new("留在无妄关"),
+							])
+						return
+					_slot_had_checkpoint = true
+					run.has_persisted_checkpoint = true
+					_transitioning = true
+					menu.dismiss()
+					HitstopManager.clear()
+					boss_arena_requested.emit(run)
 				else:
 					_settle(true)
 			else:
@@ -716,18 +831,102 @@ func _choice(index: int) -> void:
 				checkpoint()
 				_reforge_modal()
 		&"offer":
-			if run.state.coins < _cost:
+			if _offer == &"" or index not in [0, 1] or run.state.coins < _cost:
 				return
-			var success: bool = run.state.equip_gadget(index,_offer,_synergies) if _offer in Gadgets.ALL else run.state.equip_weapon(index,_offer,_rank,_affix,_synergies)
-			if success:
-				run.state.coins -= _cost
-				if _offer not in Gadgets.ALL:
-					level.player.refresh_equipment()
-					if run.expedition_version >= 3:
-						AchievementService.unlock_weapon(save_slot, _offer)
-						if _offer == Weapons.MAIN_ID:
-							AchievementService.unlock(save_slot, Achievements.FIRST_HOMA)
-				_claim("sold_" + String(_offer) if _cost > 0 else _selected.key)
+			var is_gadget: bool = _offer in Gadgets.ALL
+			var can_apply: bool = run.state.can_equip_gadget(index, _offer, _synergies) if is_gadget else run.state.can_equip(index, _offer, _rank, _affix, _synergies)
+			if not can_apply:
+				return
+			if _cost <= 0 and _selected == null:
+				return
+			var claim_key: String = "sold_" + String(_offer) if _cost > 0 else _selected.key
+			var needs_catalog_unlock: bool = not is_gadget and run.expedition_version >= 3
+			# Pre-flight slot protection & ownership check BEFORE touching RAM, run, or meta.
+			if SaveManager.is_slot_protected(save_slot):
+				last_save = ERR_FILE_UNRECOGNIZED
+				_clear_offer()
+				_prepare(&"offer_error")
+				hud.notice("永久收录写入失败，未扣除魂币，请检查存储后重试")
+				menu.present("收录写入失败", "夜行市 / 兵器匣",
+					"永久存档当前不可写，本次交易已取消且未扣除魂币。\n请检查存储权限后重试。", [
+						Menu.Option.new("返回"),
+					])
+				return
+			if _slot_had_checkpoint or run.has_persisted_checkpoint:
+				var own_err: Error = SaveManager.verify_run_slot(save_slot, run.run_id, true)
+				if own_err != OK:
+					last_save = own_err
+					_clear_offer()
+					_prepare(&"offer_error")
+					hud.notice("存档槽位已被其他对局占用，未扣除魂币")
+					menu.present("存档写入失败", "夜行市 / 兵器匣",
+						"当前存档槽位不可写入，本次交易已取消且未扣除魂币。", [
+							Menu.Option.new("返回"),
+						])
+					return
+			var prev_coins: int = run.state.coins
+			var prev_weapons: Array[StringName] = run.state.weapon_slots.duplicate()
+			var prev_ranks: Array[int] = run.state.weapon_ranks.duplicate()
+			var prev_mods: Array[StringName] = run.state.weapon_mods.duplicate()
+			var prev_w_syns: Array[Array] = [run.state.weapon_synergy_list(0).duplicate(), run.state.weapon_synergy_list(1).duplicate()]
+			var prev_drawn: int = run.state.drawn_slot
+			var prev_gadgets: Array[StringName] = run.state.gadget_slots.duplicate()
+			var prev_g_cds: Array[float] = run.state.gadget_cds.duplicate()
+			var prev_g_syns: Array[Array] = [run.state.gadget_synergy_list(0).duplicate(), run.state.gadget_synergy_list(1).duplicate()]
+			var prev_taken: Array[String] = run.visit().taken.duplicate()
+			var prev_earned_ach: Array[String] = run.earned_achievements.duplicate()
+			level.capture()
+			var prev_serialized: Dictionary = run.serialize()
+			var success: bool = run.state.equip_gadget(index, _offer, _synergies) if is_gadget else run.state.equip_weapon(index, _offer, _rank, _affix, _synergies)
+			if not success:
+				return
+			run.state.coins -= _cost
+			run.visit().taken.append(claim_key)
+			if needs_catalog_unlock and _offer == Weapons.MAIN_ID:
+				run.record_achievement(Achievements.FIRST_HOMA)
+			if not is_gadget:
+				level.player.refresh_equipment()
+			level.refresh_points()
+			# Persist run checkpoint FIRST so a run-only write failure NEVER grants an unpaid permanent weapon!
+			level.capture()
+			var run_err: Error = SaveManager.save_run(save_slot, run.serialize())
+			if run_err != OK:
+				_rollback_offer(prev_coins, prev_weapons, prev_ranks, prev_mods, prev_w_syns, prev_drawn, prev_gadgets, prev_g_cds, prev_g_syns, prev_taken, prev_earned_ach, is_gadget)
+				last_save = run_err
+				_clear_offer()
+				_prepare(&"offer_error")
+				hud.notice("存档写入失败，未扣除魂币也未收录兵器，请检查存储后重试")
+				menu.present("存档写入失败", "夜行市 / 兵器匣",
+					"局内存档当前不可写，本次交易已取消，未扣除魂币也未收录兵器。\n请检查存储权限后重试。", [
+						Menu.Option.new("返回"),
+					])
+				return
+			_slot_had_checkpoint = true
+			run.has_persisted_checkpoint = true
+			if needs_catalog_unlock:
+				var unlock_err: Error = AchievementService.unlock_weapon(save_slot, _offer)
+				if unlock_err != OK:
+					# Meta-only failure after run write succeeded: atomically restore main run
+					# WITHOUT rotating the aborted transaction into .bak!
+					var rb_err: Error = SaveManager.rollback_run(save_slot, prev_serialized)
+					if rb_err == OK:
+						_rollback_offer(prev_coins, prev_weapons, prev_ranks, prev_mods, prev_w_syns, prev_drawn, prev_gadgets, prev_g_cds, prev_g_syns, prev_taken, prev_earned_ach, is_gadget)
+					last_save = unlock_err
+					_clear_offer()
+					_prepare(&"offer_error")
+					hud.notice("永久收录写入失败，未扣除魂币，请检查存储后重试" if rb_err == OK else "永久收录写入失败，请检查存储状态")
+					menu.present("收录写入失败", "夜行市 / 兵器匣",
+						"永久存档当前不可写，本次交易已取消且未扣除魂币。\n请检查存储权限后重试。" if rb_err == OK else "永久存档当前不可写且回滚主档失败，请检查存储空间。", [
+							Menu.Option.new("返回"),
+						])
+					return
+				if _offer == Weapons.MAIN_ID:
+					AchievementService.unlock(save_slot, Achievements.FIRST_HOMA)
+			last_save = OK
+			SfxSynth.play(&"loot")
+			_resume()
+		&"offer_error":
+			_resume()
 		&"bonus":
 			if index < level.room.offerings.size() and run.grant_vault(&"vault_chain",level.room.offerings[index]):
 				_vault_received(20)
@@ -756,6 +955,13 @@ func _choice(index: int) -> void:
 				returned_to_hub.emit()
 			else:
 				_return()
+		&"slot_conflict":
+			if index == 0 and run.expedition_version >= 3 and returned_to_hub.get_connections().size() > 0:
+				menu.dismiss()
+				HitstopManager.clear()
+				returned_to_hub.emit()
+			else:
+				_return()
 		&"retry": _settle(cleared)
 		_: _resume()
 
@@ -775,6 +981,14 @@ func _settle(won: bool) -> void:
 	cleared = won
 	_prepare(&"result")
 	last_save = SaveManager.settle(save_slot,run,won)
+	if last_save == ERR_ALREADY_IN_USE:
+		_mode = &"slot_conflict"
+		menu.present("存档槽已被其他对局占用", "无妄坡    /    存档 %d" % save_slot,
+			"检测到槽位 %d 当前保存着另一局进度，已中止结算并保留原槽存档。" % save_slot, [
+				Menu.Option.new("返回往生堂前厅", "不改动槽位现有存档", null, Menu.JADE),
+				Menu.Option.new("返回标题", "不改动槽位现有存档"),
+			], false, false)
+		return
 	if last_save != OK:
 		_mode = &"retry"
 		menu.present("结算未写入","无妄坡","本局仍保留，请检查存档目录后重试。",[Menu.Option.new("重试结算")],false,false)

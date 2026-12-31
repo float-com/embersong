@@ -108,6 +108,42 @@ func _settings_manager_checks() -> void:
 	SettingsManager.set_value(&"combat_bubbles", false)
 	_check(not SettingsManager.combat_bubbles and SettingsManager.effective_sfx_gain() == 1.0,
 		"combat_bubbles persists off while effective_sfx_gain remains 1.0")
+	# B6: Master bus carries master_volume; AudioStreamPlayer applies sfx_player_gain() ONLY (no double-multiply!)
+	SettingsManager.set_value(&"master_volume", 0.50, false)
+	SettingsManager.set_value(&"sfx_volume", 1.00, false)
+	var player_gain_half: float = SettingsManager.sfx_player_gain()
+	var eff_gain_half: float = SettingsManager.effective_sfx_gain()
+	var voice_ok: bool = true
+	if SfxSynth._voices.has(&"slash"):
+		voice_ok = is_equal_approx((SfxSynth._voices[&"slash"] as AudioStreamPlayer).volume_db, -7.0)
+	SettingsManager.set_value(&"master_volume", 0.0, false)
+	var gain_muted: float = SettingsManager.sfx_player_gain()
+	SettingsManager.reset_defaults()
+	_check(is_equal_approx(player_gain_half, 1.0) and is_equal_approx(eff_gain_half, 0.50)
+		and voice_ok and is_equal_approx(gain_muted, 0.0),
+		"B6 master=0.5 sfx=1.0 applies single attenuation (player_gain=1.0, effective=0.5) and master=0 mutes cleanly")
+
+	# B5: Random starting weapon preserves chosen slot 2 (supporting dual-main no-umbrella builds) without duplicates!
+	var m_b5: Dictionary = SaveManager.default_meta()
+	m_b5["unlocked_weapons"] = [String(Weapons.MAIN_ID), String(Weapons.OFF_ID), String(Weapons.FAN)]
+	m_b5["hub_weapons"] = [String(Weapons.MAIN_ID), String(Weapons.FAN)]
+	m_b5["meta_upgrades"]["random_starting_weapon"] = true
+	var b5_dual_kept: bool = true
+	for s_val: int in [7726, 3, 11]:
+		var r_b5 := Run.new()
+		r_b5.start(s_val, m_b5, Gen.CURRENT, 0, Run.VERSION)
+		if r_b5.state.weapon_slots[1] != Weapons.FAN or r_b5.state.weapon_slots[0] == Weapons.FAN or r_b5.state.weapon_slots.has(Weapons.OFF_ID):
+			b5_dual_kept = false
+	m_b5["unlocked_weapons"] = [String(Weapons.MAIN_ID), String(Weapons.BANE), String(Weapons.FAN), String(Weapons.OFF_ID)]
+	var rolled_slot0: Dictionary[StringName, bool] = {}
+	for s_val: int in range(1, 25):
+		var r_b5b := Run.new()
+		r_b5b.start(s_val, m_b5, Gen.CURRENT, 0, Run.VERSION)
+		if r_b5b.state.weapon_slots[1] != Weapons.FAN or r_b5b.state.weapon_slots[0] == Weapons.FAN:
+			b5_dual_kept = false
+		rolled_slot0[r_b5b.state.weapon_slots[0]] = true
+	_check(b5_dual_kept and rolled_slot0.size() >= 2,
+		"B5 random starting weapon preserves chosen slot 2 (dual-main safe) and rolls slot 1 without duplicates")
 	SettingsManager.set_value(&"master_volume", 0.5)
 	SettingsManager.set_value(&"sfx_volume", 0.6)
 	_check(is_equal_approx(SettingsManager.effective_sfx_gain(), 0.30),
@@ -297,20 +333,20 @@ func _heat_settlement_and_slot_delete() -> void:
 	SaveManager.save_meta(2, fresh_m)
 	var h0_a := Run.new()
 	h0_a.start(7726, SaveManager.load_meta(2), Gen.CURRENT, 0, Run.VERSION)
-	h0_a.boss_defeated = true
 	SaveManager.save_run(2, h0_a.serialize())
+	h0_a.boss_defeated = true
 	_check(SaveManager.settle(2, h0_a, true) == OK and int(SaveManager.load_meta(2).highest_heat) == 1,
 		"first Heat 0 Boss clear unlocks Heat 1")
 	var h0_b := Run.new()
 	h0_b.start(7727, SaveManager.load_meta(2), Gen.CURRENT, 0, Run.VERSION)
-	h0_b.boss_defeated = true
 	SaveManager.save_run(2, h0_b.serialize())
+	h0_b.boss_defeated = true
 	_check(SaveManager.settle(2, h0_b, true) == OK and int(SaveManager.load_meta(2).highest_heat) == 1,
 		"repeating Heat 0 clear does NOT skip to Heat 2")
 	var h1 := Run.new()
 	h1.start(7728, SaveManager.load_meta(2), Gen.CURRENT, 1, Run.VERSION)
-	h1.boss_defeated = true
 	SaveManager.save_run(2, h1.serialize())
+	h1.boss_defeated = true
 	_check(SaveManager.settle(2, h1, true) == OK and int(SaveManager.load_meta(2).highest_heat) == 2,
 		"clearing Heat 1 Boss unlocks Heat 2")
 

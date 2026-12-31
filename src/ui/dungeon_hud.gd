@@ -6,13 +6,9 @@ const Atlas = preload("res://src/ui/dungeon_map.gd")
 const Level = preload("res://src/world/dungeon_room.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
 const Gen = preload("res://src/core/dungeon_generator.gd")
-const Weapons = preload("res://src/core/weapon_catalog.gd")
-const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Relics = preload("res://src/core/relic_catalog.gd")
-const Synergy = preload("res://src/core/synergy_catalog.gd")
 const BiomeArt = preload("res://src/art/biome_art.gd")
 const Charms = preload("res://src/art/relic_art.gd")
-const Gear = preload("res://src/art/armory_art.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 
 var level: Level
@@ -288,48 +284,13 @@ func _draw_points(safe: Rect2) -> void:
 
 
 func _draw_abilities(at: Vector2) -> void:
-	var compact: bool = _touch_shown and InputRouter.active_device != &"gamepad"
-	var cell: float = 125.0 if compact else 148.0
-	var count: int = 4 if compact else 6
-	var start: Vector2 = at - Vector2(cell*count*0.5,61)
-	_panel(Rect2(start - Vector2(10,0),Vector2(cell*count+20,61)),BORDER)
-	for i: int in count:
-		var pos := start + Vector2(i*cell,0)
-		if i > 0:
-			draw_line(pos+Vector2(0,11),pos+Vector2(0,50),Color("#694445"))
-		if i < 2:
-			var id: StringName = run.state.weapon_slots[i]
-			var cd: float = run.state.parry_cd if id == Weapons.OFF_ID else 0.0
-			_ability(pos,&"",Weapons.get_weapon(id).display_name,&"attack" if i == 0 else &"parry",cd,Constants.PARRY_COOLDOWN,Gear.icon(id))
-			var rank: int = run.state.weapon_ranks[i]
-			if rank > 0:
-				var accent := GOLD if rank == 2 else JADE
-				var badge := pos+Vector2(10,9)
-				draw_rect(Rect2(badge-Vector2(4,5),Vector2(25,17)),Color("#3d1822"))
-				_label("+%d" % rank,badge+Vector2(0,8),14,accent)
-				_label(Weapons.MOD_NAMES[run.state.weapon_mods[i]],pos+Vector2(cell-5,46),12,accent,HORIZONTAL_ALIGNMENT_RIGHT)
-			if id == run.state.drawn_weapon():
-				draw_line(pos+Vector2(9,59),pos+Vector2(cell-9,59),GOLD,2)
-			_draw_school_pips(pos + Vector2(cell - 10, 12), Synergy.weapon_schools(id))
-			if not run.state.weapon_synergy_list(i).is_empty():
-				draw_rect(Rect2(pos + Vector2(10, 48), Vector2(5, 5)), Color("#78f2dc"))
-		elif i < 4:
-			var slot: int = i-2
-			var id: StringName = run.state.gadget_slots[slot]
-			var cd: float = run.state.gadget_cds[slot]
-			_ability(pos,&"",Gadgets.SHORT[id],&"gadget_1" if slot == 0 else &"gadget_2",cd,maxf(cd,run.state.cooldown(slot)),Gear.icon(id))
-			_draw_school_pips(pos + Vector2(cell - 10, 12), Synergy.gadget_schools(id))
-			if not run.state.gadget_synergy_list(slot).is_empty():
-				draw_rect(Rect2(pos + Vector2(10, 48), Vector2(5, 5)), Color("#78f2dc"))
-		elif i == 4:
-			_ability(pos,&"dash_icon","化蝶",&"dash",run.state.dash_cd,Constants.DASH_COOLDOWN)
-		else:
-			_ability(pos,&"flame_icon","彼岸蝶舞",&"skill",run.state.skill_cd,Constants.SKILL_COOLDOWN)
-	if not compact:
-		var keys: String = "F  互动      X  换手      空格  跳跃      Tab  舆图      Esc  暂停      F9  触控"
-		if InputRouter.active_device == &"gamepad":
-			keys = "左摇杆按下  互动     右摇杆按下  换手     View  舆图     Menu  暂停"
-		_label(keys, Vector2(at.x,start.y+79 if run.map.layout >= Gen.M3A else start.y-12),14,TEXT,HORIZONTAL_ALIGNMENT_CENTER)
+	var dock: Rect2 = _draw_ability_dock(at, true)
+	if _touch_shown or dock.size.x <= 0.0:
+		return
+	var keys: String = "F  互动      X  换手      空格  跳跃      Tab  舆图      Esc  暂停      F9  触控"
+	if InputRouter.active_device == &"gamepad":
+		keys = "左摇杆按下  互动     右摇杆按下  换手     View  舆图     Menu  暂停"
+	_label(keys, Vector2(at.x, dock.position.y + 79.0 if run.map.layout >= Gen.M3A else dock.position.y - 12.0), 14, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_scroll_badges(origin: Vector2) -> void:
@@ -342,9 +303,3 @@ func _draw_scroll_badges(origin: Vector2) -> void:
 		draw_texture_rect(BiomeArt.school_icon(s), Rect2(pill.position + Vector2(7.0, 3.0), Vector2(20.0, 20.0)), false)
 		_label(Synergy.SCHOOL_NAMES[s], pill.position + Vector2(31.0, 18.0), 13, tint)
 		_label(str(run.state.scrolls[s]), pill.position + Vector2(80.0, 19.0), 16, TEXT, HORIZONTAL_ALIGNMENT_RIGHT, _numbers)
-
-
-func _draw_school_pips(right_top: Vector2, schools: Array[int]) -> void:
-	for idx: int in schools.size():
-		var pip := Rect2(right_top - Vector2(float(idx) * 9.0 + 6.0, 0.0), Vector2(6.0, 6.0))
-		draw_rect(pip, Synergy.SCHOOL_COLORS[schools[idx]])

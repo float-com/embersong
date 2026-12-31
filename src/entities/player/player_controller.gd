@@ -303,6 +303,7 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 		"stage": _attack_stage, "next": _queued_stage, "cast": String(_cast_pose),
 		"opened": _attack_fx and _attack != null, "critical": _attack_crit and _attack != null,
 		"cut": _jump_cut_available, "dive": _is_dive, "falling": _dive_travel,
+		"parry_whiff": _parry_whiff_armed,
 		"swings": [], "passes": []
 	}
 	for key: String in Snapshot.TIMERS:
@@ -330,6 +331,7 @@ func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 	_dive_travel = record.falling
 	_attack_fx = record.opened
 	_attack_crit = record.critical
+	_parry_whiff_armed = bool(record.get("parry_whiff", false))
 	for index: int in record.swings:
 		_swing_hits[foes[index]] = true
 	for index: int in record.passes:
@@ -1149,10 +1151,18 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 		Spirit.new().play(get_parent(),combat_center(),&"crystal")
 	if state.hp > before:
 		GameEvents.damage_number.emit(combat_center(), state.hp - before, &"heal")
-	var is_proj: bool = false
+	var is_proj: bool = is_instance_valid(source) and source.has_method(&"parry_reflect")
+	# Emit parry events BEFORE reflect/synergy triggers so a parry-ignite killing blow
+	# on an oiled Boss still credits run.parries, FIRST_PARRY, and GOLDEN_SHIELD_5 before terminal freeze.
+	GameEvents.perfect_parry.emit()
+	GameEvents.parry_resolved.emit({
+		"source": source,
+		"source_id": source.get_instance_id() if is_instance_valid(source) else 0,
+		"is_projectile": is_proj,
+		"in_dungeon": in_dungeon,
+	})
 	if is_instance_valid(source):
-		if source.has_method(&"parry_reflect"):
-			is_proj = true
+		if is_proj:
 			source.call(&"parry_reflect", self, C.PARRY_REFLECT_MULTIPLIER)
 		elif source.has_method(&"on_parried_melee"):
 			source.call(&"on_parried_melee", self)
@@ -1179,13 +1189,6 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 	CombatEffect.new().play(get_parent(), point, &"parry", direction.x, Color("#97ffed"))
 	GameEvents.combat_bubble.emit(global_position + Vector2(0, -46), "还给你啦！")
 	GameEvents.damage_number.emit(combat_center(), 0.0, &"parry")
-	GameEvents.perfect_parry.emit()
-	GameEvents.parry_resolved.emit({
-		"source": source,
-		"source_id": source.get_instance_id() if is_instance_valid(source) else 0,
-		"is_projectile": is_proj,
-		"in_dungeon": in_dungeon,
-	})
 	HitstopManager.impact(&"parry", direction, point if guard != null and not guard.parasol_anchors.is_empty() else combat_center() + direction * 18.0)
 	SfxSynth.play(&"parry")
 

@@ -9,6 +9,8 @@ signal returned_to_title
 signal settings_requested
 
 const Run = preload("res://src/core/dungeon_run.gd")
+const CombatSnapshot = preload("res://src/core/combat_snapshot.gd")
+const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Patterns = preload("res://src/core/boss_patterns.gd")
 const Enemy = preload("res://src/entities/enemies/training_enemy.gd")
 const BossScript = preload("res://src/entities/enemies/boss_wuwang.gd")
@@ -33,7 +35,13 @@ var cleared: bool = false
 var last_save: Error = OK
 var touch_enabled: bool = false
 
+var _standalone_preview: bool = false
+var _last_touch_mode: String = ""
 var _mode: StringName = &""
+var _pending_outcome_saved: bool = false
+var _outcome_frozen: bool = false
+var _slot_had_checkpoint: bool = false
+var _retry_stage: StringName = &""
 var _blood_moon_blend: float = 0.0
 var _ambient: CanvasModulate
 var _moon_light: DirectionalLight2D
@@ -51,21 +59,53 @@ func _ready() -> void:
 	stage_width = float(Patterns.ARENA_WIDTH)
 	stage_bounds = Rect2(0, -104, Patterns.ARENA_WIDTH, 392)
 	if run == null:
+		# Direct standalone launch (e.g. Godot F6 on boss_arena.tscn): STRICTLY READ-ONLY!
+		# Never reads/mutates/overwrites player save slots or backups.
+		_standalone_preview = true
 		run = Run.new()
-		run.start(7726, SaveManager.load_meta(save_slot))
+		run.start(7726, SaveManager.default_meta())
 		run.current = run.map.gate_id
 		run.visits[run.current] = Run.Visit.new()
 		run.enter_boss_arena()
-	AchievementService.set_active_slot(save_slot)
+	if not _standalone_preview:
+		AchievementService.set_active_slot(save_slot)
+		var existing_disk: Dictionary = SaveManager.peek_run(save_slot)
+		if run.has_persisted_checkpoint or (not existing_disk.is_empty() and String(existing_disk.get("run_id", "")) == run.run_id):
+			_slot_had_checkpoint = true
+			run.has_persisted_checkpoint = true
+	SettingsManager.ensure_loaded()
+	_last_touch_mode = SettingsManager.touch_mode
 	touch_enabled = SettingsManager.default_touch_visible()
+	var resuming_pending: bool = not run.pending_settlement.is_empty()
 	_build_stage()
 	_build_arena()
-	_spawn_actors()
-	_resume_mid_boss_combat()
+	_spawn_actors(resuming_pending)
+	if not resuming_pending:
+		_resume_mid_boss_combat()
 	_setup_camera()
 	_setup_ui()
 	_setup_shadows([player, boss])
 	GameEvents.screen_shake.connect(_shake)
+	SettingsManager.settings_changed.connect(_on_settings_changed)
+	if boss.phase >= 2:
+		_blood_moon_blend = 1.0
+		_apply_blood_moon_tint()
+	# Crash-recovery: if resuming a persisted pending victory/defeat checkpoint,
+	# NEVER remount attacks/projectiles or revive Boss — settle idempotently immediately!
+	if resuming_pending:
+		_outcome_frozen = true
+		_pending_outcome_saved = true
+		boss.set_physics_process(false)
+		player.set_physics_process(false)
+		boss.pillars.clear()
+		HitstopManager.clear()
+		InputRouter.clear()
+		if run.pending_settlement == "victory":
+			boss.health = 0.0
+			boss.visible = false
+			boss.collision_layer = 0
+		_settle.call_deferred(run.pending_settlement == "victory")
+		return
 	GameEvents.player_defeated.connect(_on_player_defeated)
 	GameEvents.perfect_parry.connect(_on_parry)
 	GameEvents.parry_resolved.connect(_on_parry_resolved)
@@ -74,12 +114,43 @@ func _ready() -> void:
 	GameEvents.seal_detonated.connect(_on_seal_detonated)
 	GameEvents.ultimate_cast_detail.connect(_on_ultimate_cast_detail)
 	GameEvents.coupon_triggered.connect(_on_coupon_triggered)
-	SettingsManager.settings_changed.connect(_on_settings_changed)
-	if boss.phase >= 2:
-		_blood_moon_blend = 1.0
-		_apply_blood_moon_tint()
-	hud.notice("无妄煞影 · 连弹三连居合可破防跪地，红印冲锋请跃起或化蝶！")
-	checkpoint.call_deferred()
+	GameEvents.curse_lifted.connect(_on_curse_lifted)
+	hud.notice(entry_notice_text())
+	if not _standalone_preview:
+		checkpoint.call_deferred()
+
+
+func entry_notice_text() -> String:
+	if _standalone_preview:
+		return "血月预览模式（独立运行 · 只读不写存档）"
+	if is_instance_valid(player) and player.state.weapon_slots.has(Weapons.OFF_ID):
+		return "无妄煞影 · 连弹三连居合可破防跪地，红印冲锋请跃起或化蝶！"
+	return "无妄煞影 · 善用化蝶闪避与重击削韧破防，红印冲锋请跃起或化蝶！"
+
+
+func controls_hint() -> String:
+	if not is_instance_valid(player) or not is_instance_valid(hud):
+		return ""
+	var has_umbrella: bool = player.state.weapon_slots.has(Weapons.OFF_ID)
+	var jump_desc: String = "跳/滑翔" if has_umbrella else "跳跃"
+	var r0: String = hud.slot_role_label(0)
+	var r1: String = hud.slot_role_label(1)
+	if InputRouter.active_device == &"gamepad":
+		return "左摇杆 移动   %s %s   %s %s   %s %s   %s 换手   %s 饮药   %s 安神   %s 断点   %s 暂停" % [
+			hud._gamepad(&"jump"), jump_desc,
+			hud._gamepad(&"attack"), r0,
+			hud._gamepad(&"parry"), r1,
+			hud._gamepad(&"swap_weapons"),
+			hud._gamepad(&"use_flask"),
+			hud._gamepad(&"ultimate"),
+			hud._gamepad(&"interact"),
+			hud._gamepad(&"pause"),
+		]
+	return "A D 移动   空格 %s   J %s   K %s   X 换手   R 饮药   Q 安神   F 断点   Esc 暂停" % [jump_desc, r0, r1]
+
+
+func is_standalone_preview() -> bool:
+	return _standalone_preview
 
 
 func _build_arena() -> void:
@@ -135,21 +206,22 @@ func _build_arena() -> void:
 		_petals.append(Vector3(float((i * 73) % Patterns.ARENA_WIDTH), float(60 + (i * 41) % 170), float(i % 5)))
 
 
-func _spawn_actors() -> void:
+func _spawn_actors(resuming_pending: bool = false) -> void:
 	player = Player.new()
 	player.name = "HuTao"
 	player.state = run.state
 	player.in_dungeon = true
 	player.position = run.position
 	player.facing = run.facing
-	player.velocity = run.velocity
+	player.velocity = Vector2.ZERO if resuming_pending else run.velocity
 	player._invulnerable_left = run.invulnerable
 	player._air_jump_used = run.air_jump_used
 	add_child(player)
 	player._sprite.self_modulate = Color(1.25, 1.19, 1.18)
 	_add_light(player, Vector2(-7, -32), Color("#ffdbb0"), 0.42, 68)
 	player.snap_companion()
-	player.player_damaged.connect(_on_player_damaged)
+	if not resuming_pending:
+		player.player_damaged.connect(_on_player_damaged)
 
 	boss = BossScript.new()
 	boss.name = "WuwangShadow"
@@ -158,11 +230,23 @@ func _spawn_actors() -> void:
 	boss.rng_state = posmod(absi(run.run_seed) + 9173, 2147483645) + 1
 	boss.position = Vector2(660.0, float(Patterns.FLOOR_Y))
 	add_child(boss)
-	boss.phase2_started.connect(_on_boss_phase2)
-	boss.poise_broken.connect(_on_boss_poise_broken)
-	boss.boss_killed.connect(_on_boss_killed)
-	if not run.boss_snapshot.is_empty():
-		boss.restore(run.boss_snapshot, player)
+	if resuming_pending:
+		boss.pillars.clear()
+		boss.phase = clampi(int(run.boss_snapshot.get("phase", 1)), 1, 2)
+		boss.phase2_triggered = boss.phase >= 2
+		if run.pending_settlement == "victory":
+			boss.health = 0.0
+			boss.visible = false
+			boss.collision_layer = 0
+		elif not run.boss_snapshot.is_empty():
+			boss.health = float(run.boss_snapshot.get("hp", boss.maximum_hp))
+			boss.maximum_hp = float(run.boss_snapshot.get("max_hp", boss.maximum_hp))
+	else:
+		boss.phase2_started.connect(_on_boss_phase2)
+		boss.poise_broken.connect(_on_boss_poise_broken)
+		boss.boss_killed.connect(_on_boss_killed)
+		if not run.boss_snapshot.is_empty():
+			boss.restore(run.boss_snapshot, player)
 
 
 func _resume_mid_boss_combat() -> void:
@@ -182,11 +266,18 @@ func _setup_camera() -> void:
 	camera.limit_left = 0
 	camera.limit_top = -104
 	camera.limit_right = Patterns.ARENA_WIDTH
-	camera.limit_bottom = 288
+	# Extra bottom margin lifts the FLOOR_Y=240 combat lane well above the bottom ability dock!
+	camera.limit_bottom = 308
 	add_child(camera)
 	camera.make_current()
 	_update_camera(0.0, true)
 	camera.force_update_scroll()
+
+
+func boss_bar_rect() -> Rect2:
+	if is_instance_valid(_boss_hud) and _boss_hud.has_method(&"bar_rect"):
+		return _boss_hud.call(&"bar_rect") as Rect2
+	return Rect2()
 
 
 func _setup_ui() -> void:
@@ -197,7 +288,10 @@ func _setup_ui() -> void:
 	hud.player = player
 	hud.custom_header = "血月终战 · 无妄煞影"
 	hud.custom_subline = "%s   ·   %s" % [MetaUpgrades.HEAT_NAMES[run.heat], Outfits.get_outfit(run.state.outfit_id).display_name]
+	hud.controls_hint_provider = controls_hint
+	hud.back_label = "暂停"
 	hud.hide_training_hints = true
+	hud.back_requested.connect(pause_boss)
 	ui_layer.add_child(hud)
 	_boss_hud = _BossBarOverlay.new()
 	_boss_hud.set(&"arena", self)
@@ -216,8 +310,12 @@ func _setup_ui() -> void:
 
 
 func _on_settings_changed() -> void:
-	if is_instance_valid(touch) and is_instance_valid(hud):
-		_show_touch(SettingsManager.default_touch_visible())
+	# Only reset live touch overlay when the user actually changed touch_mode in Settings!
+	# Pressing B (combat_bubbles) or adjusting volume must NEVER wipe an active F9 preview.
+	if SettingsManager.touch_mode != _last_touch_mode:
+		_last_touch_mode = SettingsManager.touch_mode
+		if is_instance_valid(touch) and is_instance_valid(hud):
+			_show_touch(SettingsManager.default_touch_visible())
 
 
 func _show_touch(enabled: bool) -> void:
@@ -260,7 +358,7 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	_place_shadows()
-	if ended or _kill_timer >= 0.0:
+	if ended or _outcome_frozen or _kill_timer >= 0.0 or not run.pending_settlement.is_empty():
 		return
 	run.elapsed += delta
 	if run.coupon_window > 0.0:
@@ -272,8 +370,16 @@ func _physics_process(delta: float) -> void:
 	if InputRouter.consume(&"pause"):
 		pause_boss()
 	elif InputRouter.consume(&"interact"):
-		if checkpoint() == OK:
-			hud.notice("Boss 战断点已保存")
+		if _standalone_preview:
+			hud.notice("独立预览模式只读，不写入存档槽")
+		else:
+			var cp_err: Error = checkpoint()
+			if cp_err == OK:
+				hud.notice("Boss 战断点已保存")
+			elif cp_err == ERR_ALREADY_IN_USE:
+				hud.notice("存档槽 %d 已被另一局占用，未覆盖原槽存档" % save_slot)
+			else:
+				hud.notice("断点保存失败，请检查存储空间")
 
 
 func capture() -> void:
@@ -299,21 +405,87 @@ func capture() -> void:
 	run.combat = {"hero": player.snapshot(foes_arr), "shots": shots}
 
 
+func _capture_terminal_state() -> void:
+	run.stage = "boss_arena"
+	run.position = Vector2(
+		clampf(player.position.x, 16.0, float(Patterns.ARENA_WIDTH - 16)),
+		clampf(player.position.y, -200.0, float(Patterns.FLOOR_Y))
+	)
+	run.velocity = Vector2.ZERO
+	run.facing = 1.0 if player.facing >= 0.0 else -1.0
+	run.invulnerable = maxf(0.0, player._invulnerable_left)
+	run.air_jump_used = player._air_jump_used
+	run.boss_parry_breaks = boss._parry_break_count
+	var b_snap: Dictionary = boss.snapshot()
+	b_snap["pillars"] = []
+	b_snap["velocity"] = [0.0, 0.0]
+	if run.pending_settlement == "victory":
+		b_snap["hp"] = 0.0
+	run.boss_snapshot = b_snap
+	run.combat = CombatSnapshot.terminal_record()
+
+
+func _freeze_terminal_combat() -> void:
+	boss.set_physics_process(false)
+	player.set_physics_process(false)
+	boss.pillars.clear()
+	boss.invuln_left = maxf(boss.invuln_left, 999.0)
+	player._invulnerable_left = maxf(player._invulnerable_left, 999.0)
+	for child: Node in get_children():
+		if child is WispShot or child is GadgetShot or child is Volley:
+			child.set_physics_process(false)
+	InputRouter.clear()
+
+
 func checkpoint() -> Error:
-	if ended or run.state.hp <= 0.0 or run.boss_defeated:
+	if _standalone_preview or ended or _outcome_frozen or run.state.hp <= 0.0 or run.boss_defeated or not run.pending_settlement.is_empty():
+		last_save = ERR_UNAVAILABLE
 		return ERR_UNAVAILABLE
+	var require_owned: bool = _slot_had_checkpoint or run.has_persisted_checkpoint
+	if require_owned:
+		var owner_err: Error = SaveManager.verify_run_slot(save_slot, run.run_id, true)
+		if owner_err != OK:
+			last_save = owner_err
+			return owner_err
 	capture()
 	last_save = SaveManager.save_run(save_slot, run.serialize())
+	if last_save == OK:
+		_slot_had_checkpoint = true
+		run.has_persisted_checkpoint = true
+	return last_save
+
+
+func _save_pending_outcome(recapture: bool = true) -> Error:
+	if _standalone_preview:
+		_pending_outcome_saved = true
+		last_save = OK
+		return OK
+	if recapture:
+		_capture_terminal_state()
+	var owner_err: Error = SaveManager.verify_run_slot(save_slot, run.run_id, _slot_had_checkpoint or run.has_persisted_checkpoint)
+	if owner_err != OK:
+		last_save = owner_err
+		return owner_err
+	if SaveManager.peek_meta(save_slot).get("settled_run", "") == run.run_id and SaveManager.peek_run(save_slot).is_empty():
+		_pending_outcome_saved = true
+		last_save = OK
+		return OK
+	last_save = SaveManager.save_run(save_slot, run.serialize())
+	if last_save == OK:
+		_slot_had_checkpoint = true
+		run.has_persisted_checkpoint = true
+		_pending_outcome_saved = true
 	return last_save
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED and is_node_ready() and not ended and _kill_timer < 0.0:
-		checkpoint()
+	if what == NOTIFICATION_APPLICATION_PAUSED and is_node_ready() and not _standalone_preview and not ended and not _outcome_frozen:
+		if _kill_timer < 0.0 and run.pending_settlement.is_empty():
+			checkpoint()
 
 
 func pause_boss() -> void:
-	if ended or _kill_timer >= 0.0:
+	if ended or _outcome_frozen or _kill_timer >= 0.0 or not run.pending_settlement.is_empty():
 		return
 	_mode = &"pause"
 	touch.set_modal(true)
@@ -332,7 +504,8 @@ func pause_boss() -> void:
 
 func _on_boss_phase2() -> void:
 	hud.notice("血月升腾！无妄煞影进入二阶段 · 留意瞬移背刺与红梅火柱")
-	checkpoint.call_deferred()
+	if not _standalone_preview:
+		checkpoint.call_deferred()
 
 
 func _on_boss_poise_broken() -> void:
@@ -341,19 +514,35 @@ func _on_boss_poise_broken() -> void:
 
 
 func _on_boss_killed() -> void:
-	# Same-frame kill/death guard: kill takes priority only if player is still alive (or settle once).
-	if ended or _kill_timer >= 0.0:
+	# Same-frame kill/death guard: produce strictly ONE terminal outcome.
+	if ended or _outcome_frozen or _kill_timer >= 0.0 or not run.pending_settlement.is_empty() or run.state.hp <= 0.0:
 		return
+	_outcome_frozen = true
+	cleared = true
 	run.boss_defeated = true
+	run.pending_settlement = "victory"
 	run.boss_parry_breaks = boss._parry_break_count
 	run.count_kill(BossScript.BOSS_KIND)
-	# Cancel all lingering enemy projectiles, pillars & input bleed immediately!
+	# Cancel lingering enemy projectiles, pillars & input bleed immediately!
 	boss.pillars.clear()
 	for child: Node in get_children():
 		if child is WispShot:
+			child.set_physics_process(false)
 			child.queue_free()
 	InputRouter.clear()
-	player._invulnerable_left = 3.0
+	player._invulnerable_left = maxf(player._invulnerable_left, 3.0)
+	# Atomically persist terminal pending-victory record BEFORE the 1.15s kill sequence!
+	var save_err: Error = _save_pending_outcome(true)
+	if save_err != OK:
+		_freeze_terminal_combat()
+		HitstopManager.clear()
+		_kill_timer = -1.0
+		touch.set_modal(true)
+		if save_err == ERR_ALREADY_IN_USE:
+			_present_slot_conflict()
+		else:
+			_present_terminal_retry(&"pending", true)
+		return
 	# Spawn crimson butterfly burst for kill celebration!
 	_kill_butterflies.clear()
 	var origin: Vector2 = boss.combat_center()
@@ -371,9 +560,81 @@ func _on_boss_killed() -> void:
 
 func _on_player_defeated() -> void:
 	# Same-frame kill/death race guard: produce strictly ONE terminal outcome!
-	if ended or run.boss_defeated or _kill_timer >= 0.0:
+	if ended or _outcome_frozen or run.boss_defeated or _kill_timer >= 0.0 or not run.pending_settlement.is_empty() or not boss.is_alive():
+		return
+	_outcome_frozen = true
+	cleared = false
+	run.pending_settlement = "defeat"
+	_freeze_terminal_combat()
+	var save_err: Error = _save_pending_outcome(true)
+	if save_err != OK:
+		HitstopManager.clear()
+		touch.set_modal(true)
+		if save_err == ERR_ALREADY_IN_USE:
+			_present_slot_conflict()
+		else:
+			_present_terminal_retry(&"pending", false)
 		return
 	_settle(false)
+
+
+func _present_terminal_retry(stage: StringName, won: bool) -> void:
+	_retry_stage = stage
+	cleared = won
+	HitstopManager.clear()
+	touch.set_modal(true)
+	if stage == &"pending":
+		_mode = &"retry_pending"
+		hud.notice("终局尚未写入，退出可能丢失本次结果")
+		menu.present(
+			"终局尚未写入",
+			"无妄煞影    /    存档 %d" % save_slot,
+			"终局尚未写入，退出可能丢失本次结果。\n原断点与本次胜负结果仍保留在内存中，请恢复存储空间后重试写入。",
+			[Menu.Option.new("重试写入并结算", "优先补写终局待结算记录，再完成结算", null, Menu.JADE)],
+			false,
+			false
+		)
+	elif stage == &"clear":
+		_mode = &"retry"
+		hud.notice("奖励回执已入账，旧断点清理失败可重试")
+		menu.present(
+			"旧断点清理未完成",
+			"无妄煞影    /    存档 %d" % save_slot,
+			"本局奖励与回执已安全写入永久存档（不会重复发奖），但清理旧断点失败。\n请检查存储权限后重试清理断点。",
+			[Menu.Option.new("重试清理断点", "不重复发奖，仅补完断点清理", null, Menu.JADE)],
+			false,
+			false
+		)
+	else:
+		_mode = &"retry"
+		hud.notice("永久结算写入失败，待结算记录已保留")
+		menu.present(
+			"结算未写入",
+			"无妄煞影    /    存档 %d" % save_slot,
+			"终局待结算记录已保留在磁盘中，永久存档尚未写入。\n请检查存储空间后点击重试结算。",
+			[Menu.Option.new("重试结算", "补写永久成长回执并清理断点", null, Menu.JADE)],
+			false,
+			false
+		)
+
+
+func _present_slot_conflict() -> void:
+	_mode = &"slot_conflict"
+	_retry_stage = &""
+	HitstopManager.clear()
+	touch.set_modal(true)
+	hud.notice("存档槽 %d 已被另一局占用，原槽存档已完好保留" % save_slot)
+	menu.present(
+		"存档槽已被其他对局占用",
+		"无妄煞影    /    存档 %d" % save_slot,
+		"检测到槽位 %d 当前保存着另一局进度（或已变更）。\n为避免覆盖新局主档与备份，已中止本次补写与结算，原槽位存档未做任何修改。" % save_slot,
+		[
+			Menu.Option.new("返回往生堂前厅", "不改动槽位 %d 现有存档" % save_slot, null, Menu.JADE),
+			Menu.Option.new("返回标题", "不改动槽位 %d 现有存档" % save_slot),
+		],
+		false,
+		false
+	)
 
 
 func _on_player_damaged(lost: float, coupon_saved: bool) -> void:
@@ -386,17 +647,25 @@ func _on_parry() -> void:
 	run.parries += 1
 
 
+func _unlock_if_slot_owned(id: StringName) -> void:
+	run.record_achievement(id)
+	if SaveManager.verify_run_slot(save_slot, run.run_id, _slot_had_checkpoint or run.has_persisted_checkpoint) != OK:
+		return
+	AchievementService.unlock(save_slot, id)
+
+
 func _on_parry_resolved(payload: Dictionary) -> void:
-	if ended:
+	if ended or _outcome_frozen or not run.pending_settlement.is_empty():
 		return
 	var sig: String = "%d:%d" % [int(payload.get("source_id", 0)), Engine.get_physics_frames()]
 	if sig == _last_parry_sig:
 		return
 	_last_parry_sig = sig
 	run.parry_streak += 1
-	AchievementService.unlock(save_slot, Achievements.FIRST_PARRY)
-	if run.parry_streak >= 5:
-		AchievementService.unlock(save_slot, Achievements.GOLDEN_SHIELD_5)
+	if not _standalone_preview:
+		_unlock_if_slot_owned(Achievements.FIRST_PARRY)
+		if run.parry_streak >= 5:
+			_unlock_if_slot_owned(Achievements.GOLDEN_SHIELD_5)
 
 
 func _on_parry_whiffed(_payload: Dictionary) -> void:
@@ -407,50 +676,86 @@ func _on_coupon_triggered(_payload: Dictionary) -> void:
 	run.coupon_window = 10.0
 
 
+func _on_curse_lifted(_payload: Dictionary) -> void:
+	if not ended and not _standalone_preview and run.pending_settlement.is_empty():
+		_unlock_if_slot_owned(Achievements.CONQUER_CURSE)
+
+
 func _on_seal_detonated(payload: Dictionary) -> void:
-	if not ended and int(payload.get("carriers", 0)) >= 1:
-		AchievementService.unlock(save_slot, Achievements.FIRST_SEAL)
+	if not ended and not _outcome_frozen and not _standalone_preview and run.pending_settlement.is_empty() and int(payload.get("carriers", 0)) >= 1:
+		_unlock_if_slot_owned(Achievements.FIRST_SEAL)
 
 
 func _on_ultimate_cast_detail(payload: Dictionary) -> void:
-	if not ended and float(payload.get("pre_hp_fraction", 1.0)) <= 0.5001 and int(payload.get("unique_hits", 0)) >= 4:
-		AchievementService.unlock(save_slot, Achievements.DESPERATE_SOOTHER)
+	if not ended and not _outcome_frozen and not _standalone_preview and run.pending_settlement.is_empty() and float(payload.get("pre_hp_fraction", 1.0)) <= 0.5001 and int(payload.get("unique_hits", 0)) >= 4:
+		_unlock_if_slot_owned(Achievements.DESPERATE_SOOTHER)
 
 
 func _on_enemy_killed_detail(payload: Dictionary) -> void:
-	if ended:
+	if ended or _standalone_preview:
+		return
+	if not run.pending_settlement.is_empty() and run.pending_settlement != "victory":
 		return
 	var pre_hp: float = float(payload.get("pre_hp_fraction", 1.0))
 	if bool(payload.get("is_boss", false)) and pre_hp > 0.0 and pre_hp <= 0.1501:
-		AchievementService.unlock(save_slot, Achievements.EDGE_OF_DEATH)
+		_unlock_if_slot_owned(Achievements.EDGE_OF_DEATH)
 	if run.coupon_window > 0.0:
-		AchievementService.unlock(save_slot, Achievements.HALF_OFF_COFFIN)
+		_unlock_if_slot_owned(Achievements.HALF_OFF_COFFIN)
 		run.coupon_window = 0.0
 
 
 func _settle(won: bool) -> void:
 	if ended:
 		return
-	ended = true
+	if not _standalone_preview and not _pending_outcome_saved:
+		var pend_err: Error = _save_pending_outcome(false)
+		if pend_err == ERR_ALREADY_IN_USE:
+			_present_slot_conflict()
+			return
+		if pend_err != OK:
+			_present_terminal_retry(&"pending", won)
+			return
 	cleared = won
 	_mode = &"result"
+	_retry_stage = &""
 	HitstopManager.clear()
 	touch.set_modal(true)
-	last_save = SaveManager.settle(save_slot, run, won)
-	if last_save != OK:
-		_mode = &"retry"
-		menu.present("结算未写入", "无妄煞影", "本局断点仍保留，请检查存储空间后重试。", [Menu.Option.new("重试结算")], false, false)
-		return
 	var note: String = "血月散尽，一盏红灯送煞影入往生！" if won else "血月未退，回前厅淬火整备，再来斩它！"
 	var lore := PackedStringArray()
 	for id: String in run.poems:
 		lore.append("《" + DungeonBuilder.POEM_TITLES[StringName(id)] + "》")
-	menu.show_m3b_report(run, won, note, "  ".join(lore) if not lore.is_empty() else "未拾碑文", SaveManager.last_settlement_result)
+	var lore_text: String = "  ".join(lore) if not lore.is_empty() else "未拾碑文"
+	if _standalone_preview:
+		ended = true
+		var preview_bill: Dictionary = MetaUpgrades.settlement_bill(
+			run.expedition_version, run.base_crystals(), run.elite_crystals, run.bonus_crystals,
+			won, run.boss_defeated, run.heat, run.state.coins, run.starting_coins_granted, run.retained_fraction, 0
+		)
+		var preview_summary: Dictionary = {
+			"run_id": run.run_id, "cleared": won, "boss_defeated": run.boss_defeated,
+			"no_hit_boss": won and run.boss_defeated and not run.boss_hit_taken,
+			"parry_breaks": run.boss_parry_breaks, "rating": run.rating() if won else "B",
+			"title": MetaUpgrades.boss_title(won, run.boss_defeated, not run.boss_hit_taken, run.boss_parry_breaks, run.rating()),
+			"bill": preview_bill, "new_achievements": [], "new_outfits": [], "unlocked_heat": -1,
+		}
+		menu.show_m3b_report(run, won, "独立预览模式（只读，未写入存档） · " + note, lore_text, preview_summary)
+		return
+	last_save = SaveManager.settle(save_slot, run, won)
+	if last_save == ERR_ALREADY_IN_USE:
+		_present_slot_conflict()
+		return
+	if last_save != OK:
+		var meta_now: Dictionary = SaveManager.peek_meta(save_slot)
+		var receipt_written: bool = String(meta_now.get("settled_run", "")) == run.run_id and not run.run_id.is_empty()
+		_present_terminal_retry(&"clear" if receipt_written else &"meta", won)
+		return
+	ended = true
+	menu.show_m3b_report(run, won, note, lore_text, SaveManager.last_settlement_result)
 
 
 func _on_menu_choice(index: int) -> void:
 	if index < 0:
-		if not ended:
+		if not ended and not _outcome_frozen and _mode not in [&"retry", &"retry_pending", &"slot_conflict", &"result"]:
 			_resume_arena()
 		return
 	match _mode:
@@ -477,11 +782,26 @@ func _on_menu_choice(index: int) -> void:
 				_resume_arena()
 		&"abandon_confirm":
 			if index == 1:
-				ended = true
-				SaveManager.clear_run(save_slot)
-				menu.dismiss()
-				HitstopManager.clear()
-				returned_to_hub.emit()
+				if _standalone_preview:
+					ended = true
+					menu.dismiss()
+					HitstopManager.clear()
+					returned_to_hub.emit()
+				else:
+					var own_err: Error = SaveManager.verify_run_slot(save_slot, run.run_id, _slot_had_checkpoint or run.has_persisted_checkpoint)
+					if own_err != OK:
+						last_save = own_err
+						_present_slot_conflict()
+						return
+					last_save = SaveManager.clear_run(save_slot)
+					if last_save != OK:
+						_mode = &"pause"
+						menu.present("清除断点失败", "槽位 %d" % save_slot, "原断点仍完好保留，请检查存储权限后重试。", [Menu.Option.new("返回战斗")])
+					else:
+						ended = true
+						menu.dismiss()
+						HitstopManager.clear()
+						returned_to_hub.emit()
 			else:
 				_resume_arena()
 		&"result":
@@ -491,6 +811,22 @@ func _on_menu_choice(index: int) -> void:
 				returned_to_hub.emit()
 			else:
 				returned_to_title.emit()
+		&"slot_conflict":
+			ended = true
+			menu.dismiss()
+			HitstopManager.clear()
+			if index == 0:
+				returned_to_hub.emit()
+			else:
+				returned_to_title.emit()
+		&"retry_pending":
+			var retry_err: Error = _save_pending_outcome(false)
+			if retry_err == OK:
+				_settle(cleared)
+			elif retry_err == ERR_ALREADY_IN_USE:
+				_present_slot_conflict()
+			else:
+				_present_terminal_retry(&"pending", cleared)
 		&"retry":
 			ended = false
 			_settle(cleared)
@@ -533,7 +869,8 @@ class _ArenaVfx extends Node2D:
 		if not is_instance_valid(arena):
 			return
 		var boss_node: BossScript = arena.get(&"boss")
-		# Phase 2 Crimson Plum Flame Pillars (exact match to hitbox width=48, height=172!)
+		var clk: float = float(arena.get(&"_clock"))
+		# Phase 2 Crimson Plum Flame Pillars: layered serrated pixel-art flame columns + plum ember sparks!
 		if is_instance_valid(boss_node):
 			for p: Dictionary in boss_node.pillars:
 				var age: float = float(p.age)
@@ -543,20 +880,45 @@ class _ArenaVfx extends Node2D:
 				if age < delay:
 					continue
 				var px: float = float(p.x)
+				var fy: float = float(Patterns.FLOOR_Y)
 				var hw: float = Patterns.PILLAR_WIDTH * 0.5
 				if age < delay + warn:
 					var wf: float = clampf((age - delay) / maxf(warn, 0.01), 0.0, 1.0)
-					draw_rect(Rect2(px - hw, float(Patterns.FLOOR_Y) - 6.0, Patterns.PILLAR_WIDTH, 6.0), Color("#ff3b4c", 0.35 + 0.55 * wf))
-					draw_line(Vector2(px - hw, float(Patterns.FLOOR_Y) - 10.0 - 24.0 * wf), Vector2(px - hw, float(Patterns.FLOOR_Y)), Color("#ffcf78", 0.75 * wf), 1.5)
-					draw_line(Vector2(px + hw, float(Patterns.FLOOR_Y) - 10.0 - 24.0 * wf), Vector2(px + hw, float(Patterns.FLOOR_Y)), Color("#ffcf78", 0.75 * wf), 1.5)
-					draw_rect(Rect2(px - hw * wf, float(Patterns.FLOOR_Y) - 3.0, Patterns.PILLAR_WIDTH * wf, 3.0), Color("#ffe282", 0.9))
+					# Glowing crimson-gold floor rune fissure + rising heat sparks
+					draw_rect(Rect2(px - hw, fy - 5.0, Patterns.PILLAR_WIDTH, 5.0), Color("#7a1024", 0.55 + 0.35 * wf))
+					draw_rect(Rect2(px - hw * wf, fy - 4.0, Patterns.PILLAR_WIDTH * wf, 3.0), Color("#ffcf6e", 0.92))
+					draw_line(Vector2(px - hw, fy - 8.0 - 26.0 * wf), Vector2(px - hw, fy), Color("#ff5b68", 0.72 * wf), 1.5)
+					draw_line(Vector2(px + hw, fy - 8.0 - 26.0 * wf), Vector2(px + hw, fy), Color("#ff5b68", 0.72 * wf), 1.5)
+					for si: int in 4:
+						var sy: float = fy - fposmod(clk * 42.0 + float(si) * 13.0, 28.0 + 18.0 * wf)
+						var sx: float = px - hw * 0.6 + float(si) * (Patterns.PILLAR_WIDTH * 0.4) + sin(clk * 14.0 + float(si)) * 3.0
+						draw_rect(Rect2(Vector2(sx, sy).round(), Vector2(2, 2)), Color("#ffe282", 0.85 * wf))
 				elif age < delay + warn + life:
 					var af: float = clampf((age - delay - warn) / maxf(life, 0.01), 0.0, 1.0)
-					var fade: float = 1.0 - smoothstep(0.65, 1.0, af)
+					var fade: float = 1.0 - smoothstep(0.68, 1.0, af)
 					var h: float = Patterns.PILLAR_HEIGHT * minf(1.0, af * 8.0)
-					draw_rect(Rect2(px - hw, float(Patterns.FLOOR_Y) - h, Patterns.PILLAR_WIDTH, h), Color("#c91d34", 0.72 * fade))
-					draw_rect(Rect2(px - hw * 0.62, float(Patterns.FLOOR_Y) - h, Patterns.PILLAR_WIDTH * 0.62, h), Color("#ff5e3a", 0.85 * fade))
-					draw_rect(Rect2(px - hw * 0.25, float(Patterns.FLOOR_Y) - h, Patterns.PILLAR_WIDTH * 0.25, h), Color("#ffe99a", 0.92 * fade))
+					# Stacked organic waving pixel-flame tiers (never flat rigid stripes!)
+					var seg_h: float = 8.0
+					var segs: int = maxi(1, int(ceilf(h / seg_h)))
+					for s: int in segs:
+						var y_bot: float = fy - float(s) * seg_h
+						var y_top: float = maxf(fy - h, y_bot - seg_h)
+						var sh: float = y_bot - y_top
+						var height_t: float = float(s) / maxf(1.0, float(segs))
+						var sway: float = sin(clk * 22.0 - float(s) * 0.75 + px * 0.05) * (3.5 + 3.0 * height_t)
+						var taper: float = 1.0 - 0.28 * height_t * height_t + 0.08 * sin(clk * 28.0 + float(s) * 1.3)
+						var w_out: float = roundf(Patterns.PILLAR_WIDTH * taper)
+						var w_mid: float = roundf(w_out * 0.64)
+						var w_core: float = roundf(w_out * 0.28)
+						draw_rect(Rect2(roundf(px + sway - w_out * 0.5), y_top, w_out, sh), Color("#a8162c", 0.78 * fade))
+						draw_rect(Rect2(roundf(px + sway * 0.7 - w_mid * 0.5), y_top, w_mid, sh), Color("#ff5432", 0.88 * fade))
+						draw_rect(Rect2(roundf(px + sway * 0.35 - w_core * 0.5), y_top, w_core, sh), Color("#ffec9c", 0.94 * fade))
+					# Ground eruption flare & billowing side ember pixels
+					draw_rect(Rect2(px - hw * 1.15, fy - 7.0, Patterns.PILLAR_WIDTH * 1.15, 7.0), Color("#ffdf88", 0.86 * fade))
+					for ei: int in 6:
+						var ey: float = fy - fposmod(clk * 130.0 + float(ei) * 29.0, maxf(16.0, h))
+						var ex: float = px + sin(clk * 12.0 + float(ei) * 1.7 + px) * (hw + 6.0)
+						draw_rect(Rect2(Vector2(ex, ey).round(), Vector2(3, 2)), Color("#ff7658" if ei % 2 == 0 else "#fff0a6", 0.90 * fade))
 		# Boss Kill crimson butterfly burst
 		for bf: Dictionary in arena.get(&"_kill_butterflies"):
 			var bpos: Vector2 = bf.pos
@@ -572,6 +934,26 @@ class _BossBarOverlay extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	func bar_rect() -> Rect2:
+		var safe: Rect2 = UiType.safe_rect(get_viewport())
+		# Top-center safe band between Hu Tao's top-left portrait/Q orb (~424px)
+		# and the top-right pause button / title header: ZERO overlap & ZERO floor occlusion!
+		var left_clear: float = safe.position.x + 428.0
+		var right_clear: float = safe.end.x - 404.0
+		if is_instance_valid(arena):
+			var hud_node: Node = arena.get(&"hud")
+			if is_instance_valid(hud_node) and hud_node.has_method(&"_back_box"):
+				var bb: Rect2 = hud_node.call(&"_back_box") as Rect2
+				right_clear = minf(right_clear, bb.position.x - 16.0)
+		var top_span: float = right_clear - left_clear
+		if top_span >= 280.0:
+			var plate_w: float = minf(436.0, top_span - 12.0)
+			var cx: float = (left_clear + right_clear) * 0.5
+			return Rect2(roundf(cx - plate_w * 0.5), roundf(safe.position.y + 14.0), roundf(plate_w), 50.0)
+		# Narrow screen fallback: centered upper sky band well above combatants
+		var narrow_w: float = minf(420.0, safe.size.x - 48.0)
+		return Rect2(roundf(safe.get_center().x - narrow_w * 0.5), roundf(safe.position.y + 92.0), roundf(narrow_w), 50.0)
+
 	func _draw() -> void:
 		if not is_instance_valid(arena):
 			return
@@ -581,39 +963,38 @@ class _BossBarOverlay extends Control:
 		var safe: Rect2 = UiType.safe_rect(get_viewport())
 		var font: Font = UiType.font()
 		var disp: Font = UiType.display_font()
-		var touch_on: bool = bool(arena.get(&"touch_enabled"))
-		var bar_w: float = minf(520.0, safe.size.x - (360.0 if touch_on else 120.0))
-		var cx: float = safe.get_center().x
-		var y: float = safe.end.y - (132.0 if not touch_on else 118.0)
-		var plate := Rect2(roundf(cx - bar_w * 0.5 - 16.0), roundf(y - 30.0), bar_w + 32.0, 52.0)
-		draw_rect(plate, Color("#110d1ce6"))
-		draw_rect(plate, Color("#d49b5c", 0.85), false, 1.5)
+		var plate: Rect2 = bar_rect()
+		var bar_w: float = plate.size.x - 28.0
+		var cx: float = plate.get_center().x
+		draw_rect(plate, Color("#110d1ce8"))
+		draw_rect(plate, Color("#d49b5c", 0.88), false, 1.5)
 		var phase_tag: String = "二阶段 · 血月狂澜" if boss_node.phase >= 2 else "一阶段 · 孤影拔刀"
 		var name_str: String = "无妄煞影"
-		draw_string(disp, Vector2(plate.position.x + 16.0, plate.position.y + 20.0), name_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#fff1d6"))
-		draw_string(font, Vector2(plate.position.x + 104.0, plate.position.y + 19.0), phase_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#ff7680") if boss_node.phase >= 2 else Color("#f0bb78"))
+		draw_string(disp, Vector2(plate.position.x + 14.0, plate.position.y + 19.0), name_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#fff1d6"))
+		draw_string(font, Vector2(plate.position.x + 96.0, plate.position.y + 18.0), phase_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#ff7680") if boss_node.phase >= 2 else Color("#f0bb78"))
 		var hp_str: String = "%d / %d" % [ceili(boss_node.health), ceili(boss_node.maximum_hp)]
-		var hw: float = UiType.numeric_font().get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
-		draw_string(UiType.numeric_font(), Vector2(plate.end.x - 16.0 - hw, plate.position.y + 19.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#fff1d6"))
+		var hw: float = UiType.numeric_font().get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		draw_string(UiType.numeric_font(), Vector2(plate.end.x - 14.0 - hw, plate.position.y + 18.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#fff1d6"))
 		# HP bar + 50% Blood Moon phase threshold tick
-		var hp_box := Rect2(plate.position.x + 16.0, plate.position.y + 26.0, bar_w, 10.0)
+		var hp_box := Rect2(plate.position.x + 14.0, plate.position.y + 25.0, bar_w, 9.0)
 		draw_rect(hp_box, Color("#2c1926"))
 		var hp_f: float = clampf(boss_node.health / maxf(boss_node.maximum_hp, 1.0), 0.0, 1.0)
-		draw_rect(Rect2(hp_box.position, Vector2(roundf(bar_w * hp_f), 10.0)), Color("#c8263b") if boss_node.phase == 1 else Color("#ff2e48"))
+		draw_rect(Rect2(hp_box.position, Vector2(roundf(bar_w * hp_f), 9.0)), Color("#c8263b") if boss_node.phase == 1 else Color("#ff2e48"))
 		draw_rect(Rect2(hp_box.position, Vector2(roundf(bar_w * hp_f), 3.0)), Color("#ff9c7a"))
 		var mid_x: float = hp_box.position.x + bar_w * 0.5
 		draw_line(Vector2(mid_x, hp_box.position.y - 2.0), Vector2(mid_x, hp_box.end.y + 2.0), Color("#ffe388"), 2.0)
 		# Poise bar right underneath
-		var p_box := Rect2(plate.position.x + 16.0, plate.position.y + 40.0, bar_w, 5.0)
+		var p_box := Rect2(plate.position.x + 14.0, plate.position.y + 38.0, bar_w, 5.0)
 		draw_rect(p_box, Color("#1f2233"))
 		var p_f: float = clampf(boss_node.poise / Patterns.MAX_POISE, 0.0, 1.0)
 		draw_rect(Rect2(p_box.position, Vector2(roundf(bar_w * p_f), 5.0)), Color("#ffd570"))
-		# Execute prompt when Boss is kneeling (2.2s guaranteed crit window!)
+		# Execute prompt cleanly below the top Boss bar in the upper sky (NEVER blocking actors!)
 		if boss_node.is_kneeling():
 			var banner: String = "★ 架势崩解 · 必暴处决窗口 (%.1fs) ★" % boss_node.kneel_left
-			var bw: float = disp.get_string_size(banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-			draw_string_outline(disp, Vector2(roundf(cx - bw * 0.5), plate.position.y - 8.0), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 3, Color("#240d18"))
-			draw_string(disp, Vector2(roundf(cx - bw * 0.5), plate.position.y - 8.0), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe37e"))
+			var bw: float = disp.get_string_size(banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+			var by: float = plate.end.y + 20.0
+			draw_string_outline(disp, Vector2(roundf(cx - bw * 0.5), by), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 3, Color("#240d18"))
+			draw_string(disp, Vector2(roundf(cx - bw * 0.5), by), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#ffe37e"))
 		# Edge direction cue if Boss is far off-screen during wall charge!
 		var b_screen: Vector2 = boss_node.get_global_transform_with_canvas().origin
 		if boss_node.move == &"wall_charge" and (b_screen.x < safe.position.x + 20.0 or b_screen.x > safe.end.x - 20.0):

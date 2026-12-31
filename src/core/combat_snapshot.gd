@@ -19,6 +19,22 @@ static func unpack(pair: Array) -> Vector2:
 	return Vector2(pair[0],pair[1])
 
 
+static func terminal_record() -> Dictionary:
+	# Stable combat record for terminal pending-settlement saves (victory/defeat).
+	# Preserves the readable `hero` + `shots` shape with an empty shots array so
+	# dying/final-frame projectiles never block atomic outcome saves, while keeping
+	# live mid-fight projectile validation strictly unchanged.
+	var hero: Dictionary = {
+		"stage": 0, "next": 1, "cast": "idle",
+		"opened": false, "critical": false, "cut": false,
+		"dive": false, "falling": false, "parry_whiff": false,
+		"swings": [], "passes": [],
+	}
+	for key: String in TIMERS:
+		hero[key] = 0.0
+	return {"hero": hero, "shots": []}
+
+
 static func valid(record: Variant, equipped: StringName, count: int) -> bool:
 	if not record is Dictionary:
 		return false
@@ -34,6 +50,8 @@ static func valid(record: Variant, equipped: StringName, count: int) -> bool:
 	for key: String in ["dive","falling","opened","critical","cut"]:
 		if not hero.get(key) is bool:
 			return false
+	if hero.has("parry_whiff") and not hero.get("parry_whiff") is bool:
+		return false
 	if hero.get("cast") not in ["idle","skill_e","ult_q","parry"] or hero.cast_left > hero.cast_duration:
 		return false
 	# The ghost outlives the casting pose. Legacy saves only contain the pose.
@@ -73,6 +91,8 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 			if shot.has("syn_wisp") or not shot.get("passed",false) is bool or not shot.get("reflected") is bool:
 				return false
 			if not _whole(shot.get("owner"),0,count-1) or not _range(shot.get("life"),0,5.0):
+				return false
+			if shot.has("damage") and not _range(shot.get("damage"),0.5,500.0):
 				return false
 			if shot.has("syns"):
 				if not shot.reflected or not _valid_parry_syns(shot.get("syns")):

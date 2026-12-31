@@ -9,6 +9,7 @@ const DEFAULT_DIRECTORY: String = "user://saves"
 const SCHEMA_VERSION: int = 1
 const FIRST_SLOT: int = 1
 const LAST_SLOT: int = 3
+const MAX_SAFE_COUNTER: float = 2147483647.0
 const META: StringName = &"meta"
 const RUN: StringName = &"run"
 
@@ -105,12 +106,48 @@ func save_run(slot: int, data: Dictionary) -> Error:
 	return _save(slot, RUN, normalized)
 
 
+func rollback_run(slot: int, data: Dictionary) -> Error:
+	# Atomically restore main run file WITHOUT copying an aborted transaction into .bak.
+	var normalized: Dictionary = data.duplicate(true)
+	if normalized.get("seed") is int:
+		normalized["seed"] = str(normalized["seed"])
+	if not _valid_slot(slot) or not _valid_schema(normalized, RUN):
+		return ERR_INVALID_PARAMETER
+	if has_newer_save(slot) or has_unreadable_save(slot):
+		return ERR_FILE_UNRECOGNIZED
+	var result: Error = DirAccess.make_dir_recursive_absolute(_save_directory)
+	if result != OK:
+		return result
+	return _atomic_write(_layer_path(slot, RUN), JSON.stringify(normalized, "\t", true, true))
+
+
 func has_run(slot: int) -> bool:
 	return not _peek(slot, RUN).is_empty()
 
 
 func is_slot_protected(slot: int) -> bool:
 	return has_newer_save(slot) or has_unreadable_save(slot)
+
+
+func verify_run_slot(slot: int, run_id: String, require_existing: bool = false) -> Error:
+	# Strictly read-only slot ownership check: never repairs, rotates, or modifies disk files.
+	if not _valid_slot(slot) or run_id.is_empty():
+		return ERR_INVALID_PARAMETER
+	if has_newer_save(slot) or has_unreadable_save(slot):
+		return ERR_FILE_UNRECOGNIZED
+	var disk_run: Dictionary = _peek(slot, RUN)
+	var disk_meta: Dictionary = _peek(slot, META)
+	if not disk_run.is_empty():
+		if _is_settled_data(disk_run, disk_meta):
+			if String(disk_run.get("run_id", "")) == run_id:
+				return OK
+			return ERR_ALREADY_IN_USE if require_existing else OK
+		if disk_run.get("mode") != Expedition.MODE or String(disk_run.get("run_id", "")) != run_id:
+			return ERR_ALREADY_IN_USE
+		return OK
+	if String(disk_meta.get("settled_run", "")) == run_id:
+		return OK
+	return ERR_ALREADY_IN_USE if require_existing else OK
 
 
 func _has_future_layer(slot: int, layer: StringName) -> bool:
@@ -252,18 +289,20 @@ func settle(slot: int, run: Expedition, cleared: bool) -> Error:
 	# Write the award, unlocks, heat progression, and settled_run receipt in ONE
 	# atomic meta write, *then* remove the run checkpoint. If deletion is
 	# interrupted, retrying is 100% idempotent and never pays twice.
-	if not _valid_slot(slot) or run == null:
+	# Verify slot ownership strictly read-only BEFORE any _load() that could repair disk files.
+	if not _valid_slot(slot) or run == null or run.run_id.is_empty():
 		return ERR_INVALID_PARAMETER
 	if has_newer_save(slot) or has_unreadable_save(slot):
 		return ERR_FILE_UNRECOGNIZED
-	var checkpoint: Dictionary = load_run(slot)
-	var meta: Dictionary = load_meta(slot).duplicate(true)
-	var paid: bool = meta.get("settled_run", "") == run.run_id and not run.run_id.is_empty()
-	if checkpoint.is_empty() and paid:
-		last_settlement_result = meta.get("last_settlement", {}).duplicate(true)
+	var peeked_run: Dictionary = _peek(slot, RUN)
+	var peeked_meta: Dictionary = _peek(slot, META)
+	var paid: bool = peeked_meta.get("settled_run", "") == run.run_id
+	if peeked_run.is_empty() and paid:
+		last_settlement_result = peeked_meta.get("last_settlement", {}).duplicate(true)
 		return OK
-	if checkpoint.get("run_id") != run.run_id or run.run_id.is_empty():
+	if peeked_run.get("mode") != Expedition.MODE or String(peeked_run.get("run_id", "")) != run.run_id:
 		return ERR_ALREADY_IN_USE
+	var meta: Dictionary = (default_meta() if peeked_meta.is_empty() else peeked_meta).duplicate(true)
 	if not paid:
 		var crystals_before: int = int(meta.get("soul_crystals", 0))
 		var bill: Dictionary = MetaUpgrades.settlement_bill(
@@ -300,7 +339,7 @@ func settle(slot: int, run: Expedition, cleared: bool) -> Error:
 		var unlocks: Dictionary = {"achievements": [], "outfits": []}
 		var ach_svc: Node = get_node_or_null("/root/AchievementService") if is_inside_tree() else null
 		if ach_svc != null and ach_svc.has_method(&"apply_settlement_unlocks"):
-			unlocks = ach_svc.call(&"apply_settlement_unlocks", meta, cleared, run.heat, run.boss_defeated, cleared and run.boss_defeated and not run.boss_hit_taken)
+			unlocks = ach_svc.call(&"apply_settlement_unlocks", meta, cleared, run.heat, run.boss_defeated, cleared and run.boss_defeated and not run.boss_hit_taken, run.earned_achievements)
 		var ach_names: Array[String] = []
 		for a: Variant in unlocks.achievements:
 			ach_names.append(String(a))
@@ -535,7 +574,10 @@ func _valid_achievements(value: Variant) -> bool:
 
 
 func _counter(value: Variant) -> bool:
-	return _nonnegative_number(value) and float(value) == floorf(float(value))
+	if not _nonnegative_number(value):
+		return false
+	var f: float = float(value)
+	return f <= MAX_SAFE_COUNTER and f == floor(f)
 
 
 func _nonnegative_number(value: Variant) -> bool:

@@ -5,6 +5,10 @@ signal back_requested
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
 const OutfitCatalog = preload("res://src/core/outfit_catalog.gd")
+const Weapons = preload("res://src/core/weapon_catalog.gd")
+const Gadgets = preload("res://src/core/gadget_catalog.gd")
+const Armory = preload("res://src/art/armory_art.gd")
+const Synergy = preload("res://src/core/synergy_catalog.gd")
 const Constants = preload("res://src/core/combat_constants.gd")
 const Player = preload("res://src/entities/player/player_controller.gd")
 const Enemy = preload("res://src/entities/enemies/training_enemy.gd")
@@ -28,10 +32,31 @@ class Floater extends RefCounted:
 	var lifetime: float
 	var bubble: bool
 
+class AbilitySlot extends RefCounted:
+	var kind: StringName
+	var slot_index: int = -1
+	var item_id: StringName
+	var action: StringName
+	var role: StringName
+	var label: String
+	var key_label: String
+	var icon: CanvasTexture
+	var icon_key: StringName = &""
+	var cooldown: float = 0.0
+	var duration: float = 0.0
+	var active: bool = false
+	var rank: int = 0
+	var affix: StringName = &""
+	var schools: Array[int] = []
+	var has_synergy: bool = false
+
 var player: Player
 var dummy: Enemy
 var custom_header: String = ""
 var custom_subline: String = ""
+var custom_controls_hint: String = ""
+var controls_hint_provider: Callable = Callable()
+var back_label: String = "返回"
 var hide_training_hints: bool = false
 var _font: Font
 var _display: Font
@@ -65,6 +90,7 @@ func _ready() -> void:
 	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_portrait.size = Vector2(96, 96)
 	add_child(_portrait)
+	SettingsManager.ensure_loaded()
 	_bubbles_enabled = SettingsManager.combat_bubbles
 	_on_outfit(player.state.outfit_id)
 	GameEvents.outfit_changed.connect(_on_outfit)
@@ -76,6 +102,7 @@ func _ready() -> void:
 
 
 func _sync_settings() -> void:
+	SettingsManager.ensure_loaded()
 	_bubbles_enabled = SettingsManager.combat_bubbles
 	if not _bubbles_enabled:
 		for i: int in range(_floaters.size() - 1, -1, -1):
@@ -105,6 +132,7 @@ func reset_feedback() -> void:
 
 func set_touch_shown(enabled: bool) -> void:
 	_touch_shown = enabled
+	queue_redraw()
 
 
 func _on_outfit(id: StringName) -> void:
@@ -261,11 +289,16 @@ func _draw_ultimate(center: Vector2) -> void:
 
 func _back_box() -> Rect2:
 	var safe := UiType.safe_rect(get_viewport())
-	return Rect2(safe.end.x - 357, safe.position.y + 19, 96, 45)
+	var title: String = custom_header if not custom_header.is_empty() else "无妄坡 · 练功庭院"
+	var disp: Font = _display if _display != null else UiType.display_font()
+	var title_w: float = disp.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x
+	var title_left: float = safe.end.x - 26.0 - title_w
+	var box_x: float = minf(safe.end.x - 357.0, roundf(title_left - 18.0 - 96.0))
+	return Rect2(box_x, safe.position.y + 19, 96, 45)
 
 
 func _input(event: InputEvent) -> void:
-	if back_requested.get_connections().is_empty():
+	if back_requested.get_connections().is_empty() or get_tree().paused:
 		return
 	var at: Vector2
 	if event is InputEventScreenTouch and event.pressed:
@@ -280,16 +313,19 @@ func _input(event: InputEvent) -> void:
 
 
 func _draw_title(at: Vector2) -> void:
-	var touch: bool = _touch_shown and InputRouter.active_device != &"gamepad"
+	var touch_labels: bool = _touch_shown and InputRouter.active_device != &"gamepad"
+	var touch_visible: bool = _touch_shown
 	if not back_requested.get_connections().is_empty():
 		var back: Rect2 = _back_box()
-		var legend: String = "返回" if touch else ("Back  返回" if InputRouter.active_device == &"gamepad" else "Esc  返回")
+		var pad_back_label: String = _gamepad(&"pause") if hide_training_hints else "Back"
+		var legend: String = back_label if touch_labels else (pad_back_label + " " + back_label if InputRouter.active_device == &"gamepad" else "Esc  " + back_label)
 		_panel(back, GOLD)
-		_label(legend, back.get_center() + Vector2(0,5), 15, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+		var lpx: int = 13 if _measure(legend, 15) > back.size.x - 14.0 else 15
+		_label(legend, back.get_center() + Vector2(0, 5), lpx, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	var title: String = custom_header if not custom_header.is_empty() else "无妄坡 · 练功庭院"
 	var end: Vector2 = at - Vector2(6, 0)
 	var b: Vector2 = end + Vector2(-304, 0)
-	var bottom: float = 65.0 if touch else 90.0
+	var bottom: float = 65.0 if touch_visible else 90.0
 	draw_polygon(PackedVector2Array([
 		b, end + Vector2(25, 0), end + Vector2(25, bottom), b + Vector2(0, bottom)
 	]), PackedColorArray([Color("#0c142200"), Color("#0c1422ec"), Color("#0c1422ed"), Color("#0c142200")]))
@@ -299,19 +335,20 @@ func _draw_title(at: Vector2) -> void:
 	if hide_training_hints:
 		var line2: String = custom_subline if not custom_subline.is_empty() else _outfit.display_name
 		_label(line2, end + Vector2(0, 58), 15, GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
-		if not touch:
-			_label("Esc  暂停     F9  触控     B  气泡", end + Vector2(0, 81), 13, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+		if not touch_visible:
+			var sub_hint: String = "%s  暂停" % _gamepad(&"pause") if InputRouter.active_device == &"gamepad" else "Esc  暂停     F9  触控     B  气泡"
+			_label(sub_hint, end + Vector2(0, 81), 13, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
 		return
 	var change: String = "C  换装"
 	if InputRouter.active_device == &"gamepad":
 		change = _gamepad(&"outfit") + "  换装"
-	elif touch:
+	elif touch_labels:
 		change = ""
 	var look: String = _outfit.display_name
 	if not change.is_empty():
 		look = change + "    " + look
 	_label(look, end + Vector2(0, 58), 16, Color("#ffc1cf") if _outfit.training_trial else GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
-	if not touch:
+	if not touch_visible:
 		var hint: String = "R  重置     H  压血     G  充能     F9  触控"
 		if InputRouter.active_device == &"gamepad":
 			hint = "%s  重置     %s  保存断点" % [_gamepad(&"reset"), _gamepad(&"record")]
@@ -338,41 +375,223 @@ func _draw_outfit_preview(safe: Rect2) -> void:
 	_label(_outfit.display_name, anchor + Vector2(0, 90), 23, Color(TEXT, fade), HORIZONTAL_ALIGNMENT_CENTER, _display)
 
 
-func _draw_abilities(at: Vector2) -> void:
-	var compact: bool = _touch_shown and InputRouter.active_device != &"gamepad"
-	var cell: float = 113.0 if compact else 139.0
-	var start: Vector2 = at - Vector2(cell * 2, 61)
-	var dock := Rect2(start - Vector2(9, 0), Vector2(cell * 4.0 + 18, 61))
-	_panel(dock, BORDER)
-	for index: int in range(1, 4):
-		var p: Vector2 = start + Vector2(cell * index, 11)
-		draw_line(p, p + Vector2(0, 39), Color("#604042"), 1.0)
-	_ability(start, &"spear_icon", "护摩之杖", &"attack", 0.0, 0.0)
-	_ability(start + Vector2(cell, 0), &"umbrella_icon", "往生纸伞", &"parry", player.state.parry_cd, Constants.PARRY_COOLDOWN)
-	_ability(start + Vector2(cell * 2, 0), &"dash_icon", "化蝶", &"dash", player.state.dash_cd, Constants.DASH_COOLDOWN)
-	_ability(start + Vector2(cell * 3, 0), &"flame_icon", "彼岸蝶舞", &"skill", player.state.skill_cd, Constants.SKILL_COOLDOWN)
-	if compact:
-		return
-	var keys: String = "A D  移动     空格  跳跃 / 滑翔     ↓ + 跳  下穿     ↓ + 攻击  落枪     Q  安神秘法     F  记录断点     B  气泡"
+func slot_role_label(slot: int) -> String:
+	if is_instance_valid(player) and slot in [0, 1] and player.state.weapon_slots[slot] == Weapons.OFF_ID:
+		return "弹反"
+	return "攻击"
+
+
+func controls_hint_text() -> String:
+	if controls_hint_provider.is_valid():
+		return String(controls_hint_provider.call())
 	if InputRouter.active_device == &"gamepad":
-		keys = "左摇杆  移动      %s  跳跃 / 滑翔      ↓ + 跳  下穿      ↓ + 攻击  落枪      %s  安神秘法" % [_gamepad(&"jump"), _gamepad(&"ultimate")]
-	_label(keys, Vector2(at.x, start.y - 13), 14, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+		if not custom_controls_hint.is_empty():
+			return "左摇杆  移动     %s  跳跃     %s  互动     %s  菜单" % [
+				_gamepad(&"jump"), _gamepad(&"interact"), _gamepad(&"pause")
+			]
+		return "左摇杆  移动      %s  跳跃 / 滑翔      ↓ + 跳  下穿      ↓ + 攻击  落枪      %s  安神秘法" % [_gamepad(&"jump"), _gamepad(&"ultimate")]
+	if not custom_controls_hint.is_empty():
+		return custom_controls_hint
+	return "A D  移动     空格  跳跃 / 滑翔     ↓ + 跳  下穿     ↓ + 攻击  落枪     Q  安神秘法     F  记录断点     B  气泡"
 
 
-func _ability(at: Vector2, icon: StringName, label: String, action: StringName, cooldown: float, duration: float, custom: CanvasTexture = null) -> void:
-	var compact: bool = _touch_shown and InputRouter.active_device != &"gamepad"
-	var center: Vector2 = at + Vector2(27 if compact else 30, 30)
-	var radius: float = 17.0 if compact else 21.0
+func ability_slots() -> Array[AbilitySlot]:
+	var entries: Array[AbilitySlot] = []
+	if not is_instance_valid(player):
+		return entries
+	var st := player.state
+	# Whenever the touch overlay is visible (including mixed gamepad + F9 touch preview),
+	# keep the compact 4-cell dock geometry so it clears both the left joystick and right touch buttons,
+	# while still displaying gamepad button prompts when active_device == &"gamepad".
+	var compact_dock: bool = _touch_shown
+	var touch_labels: bool = _touch_shown and InputRouter.active_device != &"gamepad"
+	var drawn_idx: int = st.active_slot()
+	for i: int in 2:
+		var wid: StringName = st.weapon_slots[i]
+		var weapon := Weapons.get_weapon(wid)
+		var is_umbrella: bool = wid == Weapons.OFF_ID
+		var entry := AbilitySlot.new()
+		entry.kind = &"weapon"
+		entry.slot_index = i
+		entry.item_id = wid
+		entry.action = &"attack" if i == 0 else &"parry"
+		entry.role = &"parry" if is_umbrella else &"attack"
+		entry.label = weapon.display_name if weapon != null else String(wid)
+		entry.icon = Armory.icon(wid)
+		entry.cooldown = st.parry_cd if is_umbrella else 0.0
+		entry.duration = Constants.PARRY_COOLDOWN if is_umbrella else 0.0
+		entry.active = (i == drawn_idx) and (player.in_dungeon or not st.weapon_slots.has(Weapons.OFF_ID) or wid != Weapons.OFF_ID)
+		if player.in_dungeon:
+			entry.rank = st.weapon_ranks[i]
+			entry.affix = st.weapon_mods[i]
+			entry.schools = Synergy.weapon_schools(wid)
+			entry.has_synergy = not st.weapon_synergy_list(i).is_empty()
+		entry.key_label = "%.1fs" % entry.cooldown if entry.cooldown > 0.0 else ("就绪" if touch_labels else _input_label(entry.action))
+		entries.append(entry)
+	if player.in_dungeon:
+		for g: int in 2:
+			var gid: StringName = st.gadget_slots[g]
+			var cd: float = st.gadget_cds[g]
+			var entry := AbilitySlot.new()
+			entry.kind = &"gadget"
+			entry.slot_index = g
+			entry.item_id = gid
+			entry.action = &"gadget_1" if g == 0 else &"gadget_2"
+			entry.role = &"gadget"
+			entry.label = Gadgets.SHORT[gid]
+			entry.icon = Armory.icon(gid)
+			entry.cooldown = cd
+			entry.duration = maxf(cd, st.cooldown(g))
+			entry.schools = Synergy.gadget_schools(gid)
+			entry.has_synergy = not st.gadget_synergy_list(g).is_empty()
+			entry.key_label = "%.1fs" % cd if cd > 0.0 else ("就绪" if touch_labels else _input_label(entry.action))
+			entries.append(entry)
+	if not player.in_dungeon or not compact_dock:
+		var dash_e := AbilitySlot.new()
+		dash_e.kind = &"dash"
+		dash_e.item_id = &"dash"
+		dash_e.action = &"dash"
+		dash_e.role = &"dash"
+		dash_e.label = "化蝶"
+		dash_e.icon_key = &"dash_icon"
+		dash_e.cooldown = st.dash_cd
+		dash_e.duration = Constants.DASH_COOLDOWN
+		dash_e.key_label = "%.1fs" % st.dash_cd if st.dash_cd > 0.0 else ("就绪" if touch_labels else _input_label(&"dash"))
+		entries.append(dash_e)
+		var skill_e := AbilitySlot.new()
+		skill_e.kind = &"skill"
+		skill_e.item_id = &"skill"
+		skill_e.action = &"skill"
+		skill_e.role = &"skill"
+		skill_e.label = "彼岸蝶舞"
+		skill_e.icon_key = &"flame_icon"
+		skill_e.cooldown = st.skill_cd
+		skill_e.duration = Constants.SKILL_COOLDOWN
+		skill_e.key_label = "%.1fs" % st.skill_cd if st.skill_cd > 0.0 else ("就绪" if touch_labels else _input_label(&"skill"))
+		entries.append(skill_e)
+	return entries
+
+
+func _dock_layout(safe: Rect2, at: Vector2, count: int, compact_dock: bool, wide_name: bool, pad: float) -> Dictionary:
+	var base_cell: float = (125.0 if compact_dock else 148.0) if (player.in_dungeon or wide_name) else (113.0 if compact_dock else 139.0)
+	if not compact_dock or count <= 0:
+		return {"cell": base_cell, "start_x": at.x - base_cell * float(count) * 0.5}
+	var aspect: float = safe.size.x / maxf(safe.size.y, 1.0)
+	var base_k: float = 0.90 if aspect > 1.72 else 1.10
+	var is_tablet: bool = SettingsManager.touch_preset == "tablet"
+	if is_tablet:
+		base_k *= 1.08
+	var k: float = SettingsManager.touch_scale * base_k
+	var spread: float = 1.16 if is_tablet else 1.0
+	var left_bound: float = safe.position.x + (145.0 + 59.0) * k + 10.0
+	var right_bound: float = safe.end.x - (260.0 * spread + 24.0 + 4.0) * k - 10.0
+	var avail_w: float = maxf(0.0, right_bound - left_bound)
+	var max_cell: float = floorf((avail_w - pad * 2.0) / float(count))
+	var cell: float = clampf(minf(base_cell, max_cell), 52.0, base_cell)
+	var inner_w: float = cell * float(count)
+	var min_start_x: float = left_bound + pad
+	var max_start_x: float = right_bound - pad - inner_w
+	var desired_start_x: float = at.x - inner_w * 0.5
+	var start_x: float = clampf(desired_start_x, min_start_x, max_start_x) if min_start_x <= max_start_x else (left_bound + right_bound - inner_w) * 0.5
+	return {"cell": cell, "start_x": start_x}
+
+
+func ability_dock_rect() -> Rect2:
+	if not is_instance_valid(player):
+		return Rect2()
+	var safe: Rect2 = UiType.safe_rect(get_viewport())
+	var at: Vector2 = Vector2(safe.get_center().x, safe.end.y - 24.0)
+	var compact_dock: bool = _touch_shown
+	var entries: Array[AbilitySlot] = ability_slots()
+	var count: int = entries.size()
+	if count == 0:
+		return Rect2()
+	var wide_name: bool = false
+	for entry: AbilitySlot in entries:
+		if entry.label.length() > 4:
+			wide_name = true
+			break
+	var pad: float = 10.0 if player.in_dungeon else 9.0
+	var layout: Dictionary = _dock_layout(safe, at, count, compact_dock, wide_name, pad)
+	var cell: float = float(layout["cell"])
+	var start := Vector2(float(layout["start_x"]), at.y - 61.0)
+	return Rect2(start - Vector2(pad, 0.0), Vector2(cell * float(count) + pad * 2.0, 61.0))
+
+
+func _draw_ability_dock(at: Vector2, show_school_pips: bool = false) -> Rect2:
+	var safe: Rect2 = UiType.safe_rect(get_viewport())
+	var compact_dock: bool = _touch_shown
+	var entries: Array[AbilitySlot] = ability_slots()
+	var count: int = entries.size()
+	if count == 0:
+		return Rect2()
+	var wide_name: bool = false
+	for entry: AbilitySlot in entries:
+		if entry.label.length() > 4:
+			wide_name = true
+			break
+	var pad: float = 10.0 if player.in_dungeon else 9.0
+	var layout: Dictionary = _dock_layout(safe, at, count, compact_dock, wide_name, pad)
+	var cell: float = float(layout["cell"])
+	var start := Vector2(float(layout["start_x"]), at.y - 61.0)
+	var dock := Rect2(start - Vector2(pad, 0.0), Vector2(cell * float(count) + pad * 2.0, 61.0))
+	_panel(dock, BORDER)
+	for i: int in count:
+		var pos: Vector2 = start + Vector2(float(i) * cell, 0.0)
+		var entry: AbilitySlot = entries[i]
+		if i > 0:
+			draw_line(pos + Vector2(0, 11), pos + Vector2(0, 50), Color("#694445") if player.in_dungeon else Color("#604042"), 1.0)
+		_ability(pos, entry.icon_key, entry.label, entry.action, entry.cooldown, entry.duration, entry.icon, cell)
+		if entry.kind == &"weapon":
+			if entry.rank > 0:
+				var accent: Color = GOLD if entry.rank == 2 else JADE
+				var badge: Vector2 = pos + Vector2(10, 9)
+				draw_rect(Rect2(badge - Vector2(4, 5), Vector2(25, 17)), Color("#3d1822"))
+				_label("+%d" % entry.rank, badge + Vector2(0, 8), 14, accent)
+				_label(Weapons.MOD_NAMES[entry.affix], pos + Vector2(cell - 5, 46), 12, accent, HORIZONTAL_ALIGNMENT_RIGHT)
+			if entry.active and (player.in_dungeon or not player.state.weapon_slots.has(Weapons.OFF_ID)):
+				draw_line(pos + Vector2(9, 59), pos + Vector2(cell - 9, 59), GOLD, 2.0)
+			if show_school_pips and not entry.schools.is_empty():
+				_draw_school_pips(pos + Vector2(cell - 10, 12), entry.schools)
+			if entry.has_synergy:
+				draw_rect(Rect2(pos + Vector2(10, 48), Vector2(5, 5)), Color("#78f2dc"))
+		elif entry.kind == &"gadget":
+			if show_school_pips and not entry.schools.is_empty():
+				_draw_school_pips(pos + Vector2(cell - 10, 12), entry.schools)
+			if entry.has_synergy:
+				draw_rect(Rect2(pos + Vector2(10, 48), Vector2(5, 5)), Color("#78f2dc"))
+	return Rect2(start, Vector2(cell * float(count), 61.0))
+
+
+func _draw_school_pips(right_top: Vector2, schools: Array[int]) -> void:
+	for idx: int in schools.size():
+		var pip := Rect2(right_top - Vector2(float(idx) * 9.0 + 6.0, 0.0), Vector2(6.0, 6.0))
+		draw_rect(pip, Synergy.SCHOOL_COLORS[schools[idx]])
+
+
+func _draw_abilities(at: Vector2) -> void:
+	var dock: Rect2 = _draw_ability_dock(at, false)
+	if _touch_shown or dock.size.x <= 0.0:
+		return
+	_label(controls_hint_text(), Vector2(at.x, dock.position.y - 13.0), 14, TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _ability(at: Vector2, icon: StringName, label: String, action: StringName, cooldown: float, duration: float, custom: CanvasTexture = null, cell_w: float = 125.0) -> void:
+	var compact_dock: bool = _touch_shown
+	var touch_labels: bool = _touch_shown and InputRouter.active_device != &"gamepad"
+	var radius: float = clampf(cell_w * 0.145, 13.0, 17.0) if compact_dock else 21.0
+	var center: Vector2 = at + Vector2((radius + 8.0) if compact_dock else 30.0, 30.0)
 	draw_circle(center, radius, Color("#3d2130"), true, -1.0, true)
 	draw_arc(center, radius, 0.0, TAU, 48, Color("#975d44"), 1.0, true)
-	if cooldown > 0.0:
-		draw_arc(center, radius, -PI / 2.0, -PI / 2.0 + TAU * (1.0 - cooldown / duration), 48, GOLD, 2.0, true)
+	if cooldown > 0.0 and duration > 0.0:
+		draw_arc(center, radius, -PI / 2.0, -PI / 2.0 + TAU * (1.0 - clampf(cooldown / duration, 0.0, 1.0)), 48, GOLD, 2.0, true)
 	var side: float = radius * 1.88
 	draw_texture_rect(custom if custom != null else Art.asset(icon), Rect2(center - Vector2.ONE * side * 0.5, Vector2.ONE * side), false, Color(1, 1, 1, 0.40 if cooldown > 0.0 else 1.0))
-	var pos: Vector2 = center + Vector2(radius + 8, -2)
-	_label(label, pos, 14 if compact else 16, TEXT, HORIZONTAL_ALIGNMENT_LEFT, _display)
+	var pos: Vector2 = center + Vector2(radius + (6.0 if compact_dock and cell_w < 118.0 else 8.0), -2.0)
+	var title_px: int = (12 if cell_w < 108.0 else 14) if compact_dock else 16
+	_label(label, pos, title_px, TEXT, HORIZONTAL_ALIGNMENT_LEFT, _display)
 	var state_label: String = "%.1fs" % cooldown if cooldown > 0.0 else _input_label(action)
-	if compact and cooldown <= 0.0:
+	if touch_labels and cooldown <= 0.0:
 		state_label = "就绪"
 	_label(state_label, pos + Vector2(0, 18), 12, MUTED if cooldown > 0.0 else GOLD)
 
@@ -558,7 +777,7 @@ func _spawn_floater(at: Vector2, message: String, tint: Color, pixels: int, life
 
 
 func _input_label(action: StringName) -> String:
-	if InputRouter.active_device == &"touch":
+	if InputRouter.active_device == &"touch" and _touch_shown:
 		return "触控"
 	if InputRouter.active_device == &"gamepad":
 		if action in [&"gadget_1", &"gadget_2"]:
@@ -574,6 +793,12 @@ func _input_label(action: StringName) -> String:
 		&"attack": return "左键 / J"
 		&"parry": return "右键 / K"
 		&"dash": return "Shift / L"
+		&"swap_weapons": return "X"
+		&"interact": return "F"
+		&"use_flask": return "R"
+		&"pause": return "Esc"
+		&"jump": return "空格"
+		&"ultimate": return "Q"
 		_: return "E"
 
 
@@ -588,13 +813,17 @@ func _gamepad(action: StringName) -> String:
 			return "R1" if family == &"playstation" else ("R" if family == &"nintendo" else "RB")
 		&"skill":
 			return "L1" if family == &"playstation" else ("L" if family == &"nintendo" else "LB")
-		&"outfit":
+		&"outfit", &"swap_weapons":
 			return "R3" if family != &"xbox" else "RS"
 		&"jump":
 			return InputRouter.confirm_button()
 		&"ultimate":
 			return "△" if family == &"playstation" else ("X" if family == &"nintendo" else "Y")
-		&"record":
+		&"record", &"interact":
 			return "L3" if family != &"xbox" else "LS"
+		&"use_flask":
+			return "↑"
+		&"pause":
+			return "OPTIONS" if family == &"playstation" else ("＋" if family == &"nintendo" else "MENU")
 		_:
 			return "OPTIONS" if family == &"playstation" else ("＋" if family == &"nintendo" else "MENU")

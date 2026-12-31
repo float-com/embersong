@@ -199,7 +199,8 @@ func on_parried_melee(_player: Node2D) -> void:
 		poise = maxf(0.0, poise - 45.0)
 		_slash_hit_done = true
 		if poise <= 0.0:
-			_enter_kneel(true)
+			# Single teleport parry draining poise is a standard poise break, NOT a 3-hit Iai combo break!
+			_enter_kneel(false)
 		else:
 			_finish_move(Patterns.TELEPORT_RECOVERY + 0.25)
 		return
@@ -248,6 +249,7 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 	# LETHAL PRIORITY: if HP hits 0 on the same frame it crosses 50%, Boss dies immediately!
 	if not is_alive():
 		pillars.clear()
+		kneel_left = 0.0
 		move = &"dissolve"
 		_dissolve_left = Patterns.KILL_SEQUENCE_TIME
 		collision_layer = 0
@@ -344,6 +346,8 @@ func _physics_process(delta: float) -> void:
 
 	var hero := _get_player()
 	_tick_pillars(delta, hero)
+	if not is_alive() or not is_physics_processing():
+		return
 
 	# Poise natural recovery after idle delay when not kneeling
 	if kneel_left <= 0.0 and poise < Patterns.MAX_POISE:
@@ -380,6 +384,8 @@ func _physics_process(delta: float) -> void:
 		_:
 			_tick_idle_ai(ai_delta, hero)
 
+	if not is_alive() or not is_physics_processing():
+		return
 	if move != &"leap_wisps" and not (move == &"teleport_backstab" and move_stage == 0):
 		velocity.y = minf(C.MAX_FALL_SPEED, velocity.y + C.DOWN_GRAVITY * delta)
 	move_and_slide()
@@ -485,8 +491,14 @@ func _tick_iai_triple(delta: float, hero: Node2D) -> void:
 			var dist: Vector2 = hero.global_position - global_position
 			if dist.x * facing >= -14.0 and dist.x * facing <= Patterns.IAI_REACH and absf(dist.y) < 38.0:
 				_slash_hit_done = true
+				var stage_before: int = move_stage
+				var parries_before: int = combo_parries
 				hero.call(&"receive_enemy_attack", _scaled_attack(Patterns.IAI_DAMAGE), self, combat_center(), true)
-				if _lunge_left <= 0.0 or move != &"iai_triple":
+				if not is_alive() or not is_physics_processing():
+					return
+				# Only exit early if a parry callback ALREADY advanced move_stage, ended move, or broke poise!
+				# Do NOT return early on a normal last-frame hit (which would repeat the same stage!).
+				if move != &"iai_triple" or move_stage != stage_before or combo_parries != parries_before:
 					return
 		if _lunge_left <= 0.0 and move == &"iai_triple":
 			velocity.x = 0.0
@@ -552,7 +564,8 @@ func _tick_wall_charge(delta: float, hero: Node2D) -> void:
 				facing = 1.0 if dx > 0.0 else -1.0
 		if move_timer <= 0.0:
 			move_stage = 1
-			move_timer = 1.35
+			# Time budget covers full 784px arena width (LEFT_BOUND..RIGHT_BOUND) at CHARGE_SPEED=500 px/s (~1.57s)
+			move_timer = 1.85
 			_lunge_left = move_timer
 			_slash_hit_done = false
 			SfxSynth.play(&"cleave")
@@ -566,14 +579,19 @@ func _tick_wall_charge(delta: float, hero: Node2D) -> void:
 			if absf(dist.x) <= Patterns.CHARGE_REACH and absf(dist.y) < 34.0:
 				_slash_hit_done = true
 				hero.call(&"receive_enemy_attack", _scaled_attack(Patterns.CHARGE_DAMAGE), self, combat_center(), false)
+				if not is_alive() or not is_physics_processing():
+					return
 		var hit_edge: bool = (facing > 0.0 and global_position.x >= Patterns.RIGHT_BOUND - 8.0) or (facing < 0.0 and global_position.x <= Patterns.LEFT_BOUND + 8.0)
-		if hit_edge or move_timer <= 0.0:
+		if hit_edge:
 			velocity.x = 0.0
 			move_stage = 2
 			move_timer = Patterns.CHARGE_WALL_STUN
 			_lunge_left = 0.0
 			GameEvents.screen_shake.emit(Vector2(facing, 0.0), 6.0)
 			SfxSynth.play(&"wall")
+		elif move_timer <= 0.0:
+			# Safety timeout without actually reaching a wall: recover cleanly instead of faking a wall slam!
+			_finish_move(0.45)
 		return
 	velocity.x = 0.0
 	move_timer = maxf(0.0, move_timer - delta)
@@ -588,7 +606,12 @@ func _tick_teleport_backstab(delta: float, hero: Node2D) -> void:
 		move_timer = maxf(0.0, move_timer - delta)
 		_windup_left = move_timer
 		if move_timer <= 0.0:
-			global_position = Vector2(_teleport_target_x, float(Patterns.FLOOR_Y))
+			var land_x: float = _teleport_target_x
+			if hero != null:
+				land_x = Patterns.resolve_teleport_landing(_teleport_target_x, hero.global_position.x, float(hero.get("facing")))
+				_teleport_target_x = land_x
+				aim.x = land_x
+			global_position = Vector2(land_x, float(Patterns.FLOOR_Y))
 			if hero != null:
 				facing = 1.0 if hero.global_position.x >= global_position.x else -1.0
 			move_stage = 1
@@ -618,6 +641,8 @@ func _tick_teleport_backstab(delta: float, hero: Node2D) -> void:
 			if dist.x * facing >= -12.0 and dist.x * facing <= Patterns.TELEPORT_REACH and absf(dist.y) < 38.0:
 				_slash_hit_done = true
 				hero.call(&"receive_enemy_attack", _scaled_attack(Patterns.TELEPORT_DAMAGE), self, combat_center(), true)
+				if not is_alive() or not is_physics_processing():
+					return
 				if move != &"teleport_backstab" or move_stage != 2:
 					return
 		if move_timer <= 0.0 and move == &"teleport_backstab":
@@ -654,6 +679,8 @@ func _tick_pillars(delta: float, hero: Node2D) -> void:
 	if pillars.is_empty():
 		return
 	for i: int in range(pillars.size() - 1, -1, -1):
+		if i >= pillars.size():
+			continue
 		var p: Dictionary = pillars[i]
 		p.age = float(p.age) + delta
 		var delay: float = float(p.delay)
@@ -668,8 +695,13 @@ func _tick_pillars(delta: float, hero: Node2D) -> void:
 			var px: float = float(p.x)
 			if absf(hero.global_position.x - px) <= half_w + 5.0 and hero.global_position.y >= float(Patterns.FLOOR_Y) - Patterns.PILLAR_HEIGHT and hero.global_position.y <= float(Patterns.FLOOR_Y) + 4.0:
 				p.hit_done = true
+				pillars[i] = p
 				hero.call(&"receive_enemy_attack", _scaled_attack(Patterns.PILLAR_DAMAGE), self, Vector2(px, float(Patterns.FLOOR_Y) - 24.0), false)
-		pillars[i] = p
+				if pillars.is_empty() or not is_alive() or not is_physics_processing():
+					return
+				continue
+		if i < pillars.size():
+			pillars[i] = p
 
 
 func _update_visuals() -> void:

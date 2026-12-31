@@ -39,7 +39,7 @@ const WISP_DAMAGE: float = 14.0
 # Move 3: Unparryable Wall-Breaker Charge (蓄力破墙冲锋斩)
 const CHARGE_WINDUP: float = 0.62
 const CHARGE_LOCK_AT: float = 0.42
-const CHARGE_SPEED: float = 435.0
+const CHARGE_SPEED: float = 500.0
 const CHARGE_WALL_STUN: float = 0.88
 const CHARGE_DAMAGE: float = 28.0
 const CHARGE_REACH: float = 52.0
@@ -80,6 +80,22 @@ static func safe_teleport_x(player_x: float, player_facing: float) -> float:
 		return behind
 	var alt: float = player_x + player_facing * (TELEPORT_OFFSET + 8.0)
 	return clampf(alt, LEFT_BOUND + 12.0, RIGHT_BOUND - 12.0)
+
+
+static func resolve_teleport_landing(planned_x: float, player_x: float, player_facing: float) -> float:
+	# Secondary occupancy check right before materialization: if player moved onto the
+	# locked mark during vanish, step cleanly outside overlap distance inside arena bounds!
+	var min_gap: float = 38.0
+	if absf(planned_x - player_x) >= min_gap:
+		return clampf(planned_x, LEFT_BOUND + 12.0, RIGHT_BOUND - 12.0)
+	var pref_dir: float = -1.0 if planned_x <= player_x else 1.0
+	if is_equal_approx(planned_x, player_x):
+		pref_dir = -player_facing if player_facing != 0.0 else -1.0
+	var primary: float = player_x + pref_dir * min_gap
+	if primary >= LEFT_BOUND + 12.0 and primary <= RIGHT_BOUND - 12.0:
+		return primary
+	var fallback: float = player_x - pref_dir * min_gap
+	return clampf(fallback, LEFT_BOUND + 12.0, RIGHT_BOUND - 12.0)
 
 
 static func build_pillar_layout(player_x: float, rng_val: int) -> Array[Dictionary]:

@@ -7,6 +7,7 @@ const BossScript = preload("res://src/entities/enemies/boss_wuwang.gd")
 const BossArenaScene = preload("res://src/world/boss_arena.tscn")
 const BossArenaScript = preload("res://src/world/boss_arena.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
+const Achievements = preload("res://src/core/achievement_catalog.gd")
 const Synergy = preload("res://src/core/synergy_catalog.gd")
 const WispShot = preload("res://src/entities/projectiles/wisp_projectile.gd")
 
@@ -25,6 +26,7 @@ func exercise() -> bool:
 	await _phase2_moves_weapons_and_slowmo()
 	await _mid_boss_checkpoint_and_cold_reload()
 	await _heat1_affixes_and_heat2_dual_elites()
+	await _m3b1_audit_regressions()
 	return true
 
 
@@ -426,7 +428,10 @@ func _mid_boss_checkpoint_and_cold_reload() -> void:
 	m_before["soul_crystals"] = 50
 	SaveManager.save_meta(1, m_before)
 	arena.run.state.crystals = 20
+	arena.boss.health = 0.0
 	arena.run.boss_defeated = true
+	arena.run.pending_settlement = "victory"
+	arena.capture()
 	SaveManager.save_run(1, arena.run.serialize())
 	_check(SaveManager.settle(1, arena.run, true) == OK, "first Boss settlement succeeds")
 	var after_first: int = int(SaveManager.load_meta(1).soul_crystals)
@@ -544,4 +549,322 @@ func _heat1_affixes_and_heat2_dual_elites() -> void:
 	_check(spoils_both == 2 and r2s.visit().drop_positions.size() == 2,
 		"same-frame defeat of both Heat 2 Elites produces 2 independent spoil chests")
 	g2s.free()
+	await get_tree().process_frame
+
+
+func _m3b1_audit_regressions() -> void:
+	# A1: Standalone BossArena (F6 preview with run == null) is strictly read-only & never touches slot 1 or .bak!
+	var orig_run := Run.new()
+	orig_run.start(26119, SaveManager.default_meta(), Gen.CURRENT, 0, Run.VERSION)
+	SaveManager.clear_run(1)
+	_check(SaveManager.save_run(1, orig_run.serialize()) == OK, "A1 control slot 1 run saved")
+	var r1_path: String = SaveManager.get_save_directory().path_join("slot_1_run.json")
+	var r1_bak: String = r1_path + ".bak"
+	var before_bytes: PackedByteArray = FileAccess.get_file_as_bytes(r1_path)
+	var bak_before: bool = FileAccess.file_exists(r1_bak)
+	var preview := BossArenaScene.instantiate() as BossArenaScript
+	screen.add_child(preview)
+	await _ticks(4)
+	_check(preview.is_standalone_preview() and preview.checkpoint() == ERR_UNAVAILABLE
+		and FileAccess.get_file_as_bytes(r1_path) == before_bytes
+		and FileAccess.file_exists(r1_bak) == bak_before,
+		"A1 standalone BossArena is read-only and leaves slot 1 and backup untouched")
+	preview.free()
+	await get_tree().process_frame
+
+	# A2: Lethal Boss kill persists durable pending_settlement="victory" BEFORE 1.15s sequence ends,
+	# and reloading in a fresh arena settles idempotently (clears=1, paid=true, slot=empty)!
+	SaveManager.clear_run(3)
+	SaveManager.save_meta(3, SaveManager.default_meta())
+	var r_a2 := Run.new()
+	r_a2.start(7726, SaveManager.load_meta(3), Gen.CURRENT, 0, Run.VERSION)
+	r_a2.current = r_a2.map.gate_id
+	r_a2.visits[r_a2.current] = Run.Visit.new()
+	r_a2.enter_boss_arena()
+	var a2 := BossArenaScene.instantiate() as BossArenaScript
+	a2.save_slot = 3
+	a2.run = r_a2
+	screen.add_child(a2)
+	await _ticks(3)
+	a2.checkpoint()
+	a2.boss.receive_player_hit(a2.boss.maximum_hp * 2.0, Vector2.ZERO, true, a2.player)
+	await _ticks(2)
+	a2._notification(NOTIFICATION_APPLICATION_PAUSED)
+	var disk_pending: Dictionary = SaveManager.load_run(3)
+	_check(r_a2.boss_defeated and r_a2.pending_settlement == "victory"
+		and disk_pending.extras.pending_settlement == "victory"
+		and is_equal_approx(float(disk_pending.extras.boss.hp), 0.0)
+		and a2.checkpoint() == ERR_UNAVAILABLE,
+		"A2 lethal kill immediately persists pending_settlement=victory on disk before kill sequence finishes")
+	a2.free()
+	HitstopManager.clear()
+	await get_tree().process_frame
+	var r_a2b := Run.new()
+	_check(r_a2b.restore(disk_pending), "A2 pending victory checkpoint restores cleanly")
+	var a2b := BossArenaScene.instantiate() as BossArenaScript
+	a2b.save_slot = 3
+	a2b.run = r_a2b
+	screen.add_child(a2b)
+	await _ticks(3)
+	var meta_a2: Dictionary = SaveManager.load_meta(3)
+	_check(is_equal_approx(a2b.boss.health, 0.0) and a2b.ended and a2b.cleared
+		and int(meta_a2.lifetime_stats.clears) == 1 and meta_a2.get("settled_run", "") == r_a2.run_id
+		and SaveManager.slot_state(3) == &"empty",
+		"A2 reload from interrupted kill sequence settles victory once and clears slot")
+	a2b.free()
+	HitstopManager.clear()
+	await get_tree().process_frame
+
+	# A3: Active Boss save rejects hp=0, unknown move, incomplete pillar, and empty boss snapshot during combat;
+	# corrupted main falls back cleanly to healthy 720 HP .bak without polluting .bak!
+	SaveManager.clear_run(3)
+	_spawn_arena(0)
+	arena.save_slot = 3
+	await _ticks(3)
+	arena.checkpoint()
+	arena.checkpoint() # Ensure healthy 720 HP .bak exists!
+	var good_snap: Dictionary = SaveManager.load_run(3)
+	var bad_zero: Dictionary = good_snap.duplicate(true)
+	bad_zero.extras.boss.hp = 0.0
+	var bad_move: Dictionary = good_snap.duplicate(true)
+	bad_move.extras.boss.move = "impossible"
+	var bad_pillar: Dictionary = good_snap.duplicate(true)
+	bad_pillar.extras.boss.pillars = [{"x": 300.0, "delay": 0.2, "life": 0.5}]
+	var bad_empty: Dictionary = good_snap.duplicate(true)
+	bad_empty.extras.boss = {}
+	_check(not Run.valid_data(bad_zero) and not Run.valid_data(bad_move)
+		and not Run.valid_data(bad_pillar) and not Run.valid_data(bad_empty),
+		"A3 Run.valid_data rejects active-fight hp=0, unknown move, incomplete pillar, and empty combat boss")
+	var s3_path: String = SaveManager.get_save_directory().path_join("slot_3_run.json")
+	var bf := FileAccess.open(s3_path, FileAccess.WRITE)
+	bf.store_string(JSON.stringify(bad_zero))
+	bf.close()
+	var recovered_s3: Dictionary = SaveManager.load_run(3)
+	_check(is_equal_approx(float(recovered_s3.extras.boss.hp), Patterns.BASE_HP)
+		and SaveManager.slot_state(3) == &"playable",
+		"A3 corrupted zero-hp active Boss main file recovers healthy 720 HP backup")
+	arena.free()
+	arena = null
+	await get_tree().process_frame
+
+	# A4: Unwritable/protected save at Wuwang Gate rolls back stage and refuses transition;
+	# unwritable/protected meta on shop weapon offer refuses transaction without deducting coins!
+	var r_gate := Run.new()
+	r_gate.start(7726, SaveManager.default_meta(), Gen.CURRENT, 0, Run.VERSION)
+	r_gate.current = r_gate.map.gate_id
+	r_gate.visits[r_gate.current] = Run.Visit.new()
+	var g_gate := Builder.new()
+	g_gate.save_slot = 3
+	g_gate.run = r_gate
+	screen.add_child(g_gate)
+	await _ticks(2)
+	var gate_sig: Dictionary = {"emitted": false}
+	g_gate.boss_arena_requested.connect(func(_r: Run) -> void: gate_sig["emitted"] = true)
+	# Protect slot 3 with future-version marker so save_run & save_meta fail cleanly without noisy C++ dir errors!
+	var s3_meta_path: String = SaveManager.get_save_directory().path_join("slot_3_meta.json")
+	var f_prot := FileAccess.open(s3_meta_path, FileAccess.WRITE)
+	f_prot.store_string("{\"schema_version\":999}")
+	f_prot.close()
+	g_gate._mode = &"finish"
+	g_gate._choice(0)
+	var a4_gate_ok: bool = g_gate.last_save != OK and r_gate.stage == "dungeon" and not bool(gate_sig["emitted"])
+	r_gate.state.coins = 100
+	g_gate._mode = &"offer"
+	g_gate._offer = Weapons.FAN
+	g_gate._cost = 60
+	g_gate._rank = 0
+	g_gate._affix = &""
+	g_gate._synergies = []
+	g_gate._choice(0)
+	var a4_shop_ok: bool = r_gate.state.coins == 100 and not r_gate.state.weapon_slots.has(Weapons.FAN)
+	DirAccess.remove_absolute(s3_meta_path)
+	g_gate.free()
+	get_tree().paused = false
+	await get_tree().process_frame
+	_check(a4_gate_ok and a4_shop_ok,
+		"A4 save failure fails closed: Boss Gate rolls back without transition and shop offer does not deduct coins")
+
+	# B1: Heat 2 Boss wisp (21) & reflected wisp (52.5) preserve exact damage across reload;
+	# Heat 2 shattered frost_ward stays broken after reload!
+	var m_h2: Dictionary = SaveManager.default_meta()
+	m_h2["highest_heat"] = 2
+	SaveManager.save_meta(1, m_h2)
+	_spawn_arena(2)
+	await _ticks(2)
+	arena.boss.start_move(&"leap_wisps", arena.player)
+	var spawned_w: Array[WispShot] = []
+	for _t: int in 60:
+		await _ticks(1)
+		spawned_w.clear()
+		for ch: Node in arena.get_children():
+			if ch is WispShot and not ch.is_queued_for_deletion():
+				spawned_w.append(ch as WispShot)
+		if spawned_w.size() >= 5:
+			break
+	var pre_w_dmg: float = spawned_w[0].damage
+	arena.checkpoint()
+	var w_run_un := Run.new()
+	w_run_un.restore(SaveManager.load_run(1))
+	_spawn_arena(2, 7726, w_run_un)
+	await _ticks(1)
+	var post_un: float = -1.0
+	var to_reflect: WispShot = null
+	for ch: Node in arena.get_children():
+		if ch is WispShot and not ch.is_queued_for_deletion():
+			var ws := ch as WispShot
+			post_un = ws.damage
+			to_reflect = ws
+			break
+	var pre_ref_dmg: float = -1.0
+	var post_ref: float = -1.0
+	if to_reflect != null:
+		to_reflect.global_position = Vector2(160.0, 120.0)
+		to_reflect.parry_reflect(arena.player, C.PARRY_REFLECT_MULTIPLIER)
+		pre_ref_dmg = to_reflect.damage
+		arena.checkpoint()
+		var w_run_ref := Run.new()
+		w_run_ref.restore(SaveManager.load_run(1))
+		_spawn_arena(2, 7726, w_run_ref)
+		for ch: Node in arena.get_children():
+			if ch is WispShot and not ch.is_queued_for_deletion() and (ch as WispShot).reflected:
+				post_ref = (ch as WispShot).damage
+				break
+	_check(is_equal_approx(pre_w_dmg, 21.0) and is_equal_approx(post_un, 21.0)
+		and is_equal_approx(pre_ref_dmg, 52.5) and is_equal_approx(post_ref, 52.5),
+		"B1 Heat 2 Boss unreflected (21) and reflected (52.5) wisp damages survive cold reload unchanged")
+
+	var r_fw := Run.new()
+	r_fw.start(7726, m_h2, Gen.CURRENT, 2, Run.VERSION)
+	var el_id: String = _find(r_fw, Gen.ELITE)
+	r_fw.current = el_id
+	r_fw.visits[el_id] = Run.Visit.new()
+	var g_fw := Builder.new()
+	g_fw.save_slot = 2
+	g_fw.run = r_fw
+	screen.add_child(g_fw)
+	await _ticks(2)
+	var broken_ward_found: bool = false
+	for f: Enemy in g_fw.level.foes:
+		if f.elite_affix == &"frost_ward":
+			f.receive_player_hit(20.0, Vector2.ZERO, false, g_fw.level.player, &"normal", 18.0, &"heavy")
+			broken_ward_found = not f.frost_ward_active
+	g_fw.checkpoint()
+	g_fw.free()
+	await get_tree().process_frame
+	var r_fw2 := Run.new()
+	r_fw2.restore(SaveManager.load_run(2))
+	var g_fw2 := Builder.new()
+	g_fw2.save_slot = 2
+	g_fw2.run = r_fw2
+	screen.add_child(g_fw2)
+	await _ticks(2)
+	var ward_stayed_broken: bool = false
+	var light_after_reload: float = 0.0
+	for f: Enemy in g_fw2.level.foes:
+		if f.elite_affix == &"frost_ward":
+			ward_stayed_broken = not f.frost_ward_active
+			light_after_reload = f.receive_player_hit(20.0, Vector2.ZERO, false, g_fw2.level.player, &"normal", 10.0, &"light")
+	g_fw2.free()
+	await get_tree().process_frame
+	_check(broken_ward_found and ward_stayed_broken and is_equal_approx(light_after_reload, 20.0),
+		"B1 shattered Elite frost_ward stays broken after reload and takes full 20 light damage")
+
+	# B2: iai_triple critical distances (122/125/128) strictly 3 lunges [0,1,2]; wall_charge from x=48 hits wall;
+	# teleport_backstab never overlaps player; single teleport parry does NOT increment 3-hit break counter!
+	var iai_clean: bool = true
+	for dist: float in [122.0, 125.0, 128.0]:
+		_spawn_arena(0)
+		await _ticks(2)
+		var b_i: BossScript = arena.boss
+		arena.player.position = Vector2(440.0 + dist, float(Patterns.FLOOR_Y))
+		arena.player._invulnerable_left = 0.0
+		b_i.position = Vector2(440.0, float(Patterns.FLOOR_Y))
+		b_i.start_move(&"iai_triple", arena.player)
+		var seq: Array[int] = []
+		var prev_l: bool = false
+		for _t: int in 240:
+			if HitstopManager.frozen():
+				HitstopManager.clear()
+			await _ticks(1)
+			if b_i.move != &"iai_triple":
+				break
+			if b_i._lunge_left > 0.0 and not prev_l:
+				seq.append(b_i.move_stage)
+			prev_l = b_i._lunge_left > 0.0
+		if seq != [0, 1, 2]:
+			iai_clean = false
+	_check(iai_clean, "B2 iai_triple at distances 122/125/128 executes exact 3 lunges [0, 1, 2]")
+
+	_spawn_arena(0)
+	await _ticks(2)
+	arena.player.set_physics_process(false)
+	arena.boss.position = Vector2(48.0, float(Patterns.FLOOR_Y))
+	arena.player.position = Vector2(800.0, float(Patterns.FLOOR_Y) - 80.0) # Above floor so charge runs straight to right wall
+	arena.boss.start_move(&"wall_charge", arena.player)
+	for _t: int in 160:
+		if HitstopManager.frozen():
+			HitstopManager.clear()
+		await _ticks(1)
+		if arena.boss.move_stage == 2:
+			break
+	_check(arena.boss.move_stage == 2 and arena.boss.position.x >= Patterns.RIGHT_BOUND - 10.0,
+		"B2 wall_charge from x=48 travels all the way to right wall before wall-stun")
+
+	arena.boss.phase = 2
+	arena.boss.phase2_triggered = true
+	arena.boss.poise = 40.0
+	arena.boss._parry_break_count = 0
+	arena.player.position = Vector2(440.0, float(Patterns.FLOOR_Y))
+	arena.player.facing = 1.0
+	arena.boss.start_move(&"teleport_backstab", arena.player)
+	arena.player.position.x = arena.boss._teleport_target_x # Walk directly onto locked mark!
+	for _t: int in 30:
+		await _ticks(1)
+		if arena.boss.move_stage == 1:
+			break
+	var tp_sep: float = absf(arena.boss.position.x - arena.player.position.x)
+	arena.boss.on_parried_melee(arena.player)
+	_check(tp_sep >= 34.0 and arena.boss.is_kneeling() and arena.boss._parry_break_count == 0,
+		"B2 teleport_backstab avoids overlapping player (sep=%.1f) and single parry does not fake 3-hit break" % tp_sep)
+
+	# B3 + B4 + HUD non-occlusion: whiff reload resets streak; Boss final kill lifts curse;
+	# HUD pause button works via touch & B toggle preserves F9 touch preview; Boss HP bar sits outside floor combat lane!
+	_spawn_arena(0)
+	arena.save_slot = 2
+	await _ticks(2)
+	arena.run.parry_streak = 4
+	arena.player.begin_parry()
+	await _ticks(2)
+	arena.checkpoint()
+	var wr := Run.new()
+	wr.restore(SaveManager.load_run(2))
+	_spawn_arena(0, 7726, wr)
+	arena.save_slot = 2
+	await _ticks(28)
+	_check(arena.run.parry_streak == 0,
+		"B3 empty parry whiff still resets parry_streak to 0 after mid-parry save/reload")
+
+	SaveManager.save_meta(2, SaveManager.default_meta())
+	arena.run.state.curse = 1
+	arena.boss.receive_player_hit(arena.boss.maximum_hp * 2.0, Vector2.ZERO, true, arena.player)
+	await _ticks(2)
+	_check(arena.run.state.curse == 0 and Achievements.is_unlocked(SaveManager.load_meta(2), Achievements.CONQUER_CURSE),
+		"B3 killing Boss as final curse kill unlocks conquer_curse achievement")
+
+	_spawn_arena(0)
+	await _ticks(2)
+	arena._show_touch(true)
+	var pre_b_touch: bool = arena.touch.overlay_visible()
+	arena.hud.toggle_bubbles()
+	var post_b_touch: bool = arena.touch.overlay_visible()
+	var bar_r: Rect2 = arena.boss_bar_rect()
+	var back_r: Rect2 = arena.hud._back_box()
+	var floor_y_screen: float = (arena.player.get_global_transform_with_canvas().origin).y
+	_check(arena.hud.back_requested.get_connections().size() >= 1
+		and pre_b_touch and post_b_touch
+		and not bar_r.intersects(back_r) and bar_r.end.y < floor_y_screen - 160.0,
+		"B4 & HUD: Boss Arena exposes touch pause, B preserves F9 touch preview, and top Boss bar clears pause & floor")
+	if is_instance_valid(arena):
+		arena.free()
+		arena = null
 	await get_tree().process_frame

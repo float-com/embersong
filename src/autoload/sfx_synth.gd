@@ -59,7 +59,9 @@ func _ready() -> void:
 
 
 func _apply_volumes() -> void:
-	var gain: float = SettingsManager.effective_sfx_gain()
+	# Master AudioServer bus handles master_volume; player voices apply ONLY sfx_player_gain()
+	# so master=0.5, sfx=1.0 produces true 0.50 linear output instead of 0.25!
+	var gain: float = SettingsManager.sfx_player_gain()
 	var db_voice: float = -80.0 if gain <= 0.001 else (-7.0 + linear_to_db(gain))
 	var db_coin: float = -80.0 if gain <= 0.001 else (-11.0 + linear_to_db(gain))
 	for voice: AudioStreamPlayer in _voices.values():

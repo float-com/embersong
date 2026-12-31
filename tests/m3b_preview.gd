@@ -75,6 +75,7 @@ func capture(directory: String) -> bool:
 	var ok_scenes: bool = await _capture_app_scenes()
 	var ok_board: bool = await _capture_8_outfit_board()
 	var ok_wide: bool = await _capture_ultrawide_touch()
+	var ok_dual: bool = await _capture_m3b2_dual_hud()
 
 	get_tree().paused = false
 	HitstopManager.clear()
@@ -84,7 +85,7 @@ func capture(directory: String) -> bool:
 	for fname: String in DirAccess.get_files_at(scratch):
 		DirAccess.remove_absolute(scratch.path_join(fname))
 	DirAccess.remove_absolute(scratch)
-	var passed: bool = _ok and ok_scenes and ok_board and ok_wide
+	var passed: bool = _ok and ok_scenes and ok_board and ok_wide and ok_dual
 	print("M3B GPU captures: ", _count, " -> ", directory, " ", "OK" if passed else "FAILED")
 	return passed
 
@@ -251,14 +252,46 @@ func _capture_app_scenes() -> bool:
 
 	# 7d. M3B Boss Victory Reward Wall
 	arena.boss.pillars.clear()
+	arena.boss.health = 0.0
 	arena.run.boss_defeated = true
+	arena.run.pending_settlement = "victory"
 	arena.run.boss_hit_taken = false
+	arena.capture()
 	SaveManager.save_run(1, arena.run.serialize())
 	arena._settle(true)
 	await _ticks(4)
 	await _snap("m3b-settlement")
 
+	# 7e. M3B Boss Defeat Settlement Report (with retained-coin anti-suicide crystal breakdown!)
+	var lose_run := Run.new()
+	var lose_meta := SaveManager.load_meta(1)
+	lose_meta["meta_upgrades"]["starting_coins"] = 30
+	lose_meta["meta_upgrades"]["retained_coin_fraction"] = 0.40
+	SaveManager.save_meta(1, lose_meta)
+	lose_run.start(7726, lose_meta, Gen.CURRENT, 1, Run.VERSION)
+	lose_run.current = lose_run.map.gate_id
+	lose_run.visits[lose_run.current] = Run.Visit.new()
+	lose_run.state.coins = 150 # 120 net earned -> floor(120 * 0.40 / 10) = 4 retained crystals!
+	lose_run.kills = 19
+	lose_run.parries = 6
+	lose_run.elapsed = 112.0
+	lose_run.enter_boss_arena()
+	app._enter_boss_arena(lose_run)
+	await _ticks(3)
+	var arena_defeat := app.boss_arena
+	if arena_defeat != null:
+		arena_defeat.boss.set_physics_process(false)
+		arena_defeat.player.set_physics_process(false)
+		arena_defeat.player.state.hp = 0.0
+		arena_defeat.run.pending_settlement = "defeat"
+		arena_defeat.capture()
+		SaveManager.save_run(1, arena_defeat.run.serialize())
+		arena_defeat._settle(false)
+		await _ticks(4)
+		await _snap("m3b-defeat")
+
 	app.free()
+	get_tree().paused = false
 	await get_tree().process_frame
 	return true
 
@@ -299,6 +332,9 @@ func _capture_8_outfit_board() -> bool:
 	var outfits: Array[Outfits.Outfit] = Outfits.all_outfits()
 	var clip := Pixel.player_clip(&"idle")
 	var sample_centers: Array[Vector2i] = []
+	var body_boxes: Array[Rect2i] = []
+	var ghost_boxes: Array[Rect2i] = []
+	var body_mats: Array[ShaderMaterial] = []
 	for i: int in outfits.size():
 		var o: Outfits.Outfit = outfits[i]
 		var col: int = i % 4
@@ -327,6 +363,7 @@ func _capture_8_outfit_board() -> bool:
 		var encoded: bool = Pixel.apply_player_frame(body, &"idle", 0, 1.0)
 		Pixel.apply_weapon_layers(body, clip, 0, layers)
 		body.material = mat if encoded else null
+		body_mats.append(mat)
 		var zf: float = 3.2 / maxf(body.scale.x, 0.01) if clip != null else 4.0
 		holder.scale = Vector2.ONE * zf
 
@@ -366,25 +403,82 @@ func _capture_8_outfit_board() -> bool:
 			sw.color = o.palette[s]
 			root_n.add_child(sw)
 		sample_centers.append(Vector2i(int(x + 16.0 + 3.0 * 37.0 + 14.0), int(y + 294.0 + 12.0)))
+		body_boxes.append(Rect2i(int(x + 48.0), int(y + 30.0), 160, 186))
+		ghost_boxes.append(Rect2i(int(x + 216.0), int(y + 90.0), 86, 86))
 
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var img: Image = vp.get_texture().get_image()
 	var saved_ok: bool = img != null and img.save_png(output.path_join("m3b-outfits-8.png")) == OK
-	# GPU readback check: confirm all 8 rendered coat swatch pixels match exact palette[3]!
+	# GPU readback check: verify swatch, ACTUAL Hu Tao sprite coat pixels, ACTUAL ghost bow pixels,
+	# AND hit_flash brightening across ALL 8 outfitted sprites!
 	var gpu_ok: bool = saved_ok
+	var base_lumas: Array[float] = []
 	if gpu_ok:
-		var distinct: Dictionary[String, bool] = {}
+		var distinct_swatch: Dictionary[String, bool] = {}
+		var distinct_bow: Dictionary[String, bool] = {}
 		for i: int in outfits.size():
 			var c: Color = img.get_pixelv(sample_centers[i])
 			var expected: Color = outfits[i].palette[3]
 			if absi(c.r8 - expected.r8) > 4 or absi(c.g8 - expected.g8) > 4 or absi(c.b8 - expected.b8) > 4:
-				printerr("M3B 8-outfit GPU colour mismatch on ", outfits[i].id, " got=", c, " want=", expected)
+				printerr("M3B 8-outfit GPU swatch mismatch on ", outfits[i].id)
 				gpu_ok = false
-			distinct[c.to_html(false)] = true
-		if distinct.size() < 7:
-			printerr("M3B 8-outfit GPU rendered coat colours not distinct enough: ", distinct.size())
+			distinct_swatch[c.to_html(false)] = true
+			# Sample actual rendered Hu Tao sprite torso pixels for outfit palette[0] or palette[3] & baseline luma
+			var bb: Rect2i = body_boxes[i]
+			var coat_hits: int = 0
+			var luma_sum: float = 0.0
+			var fg_count: int = 0
+			var target_coat: Color = outfits[i].palette[3]
+			for py: int in range(bb.position.y, bb.end.y, 2):
+				for px: int in range(bb.position.x, bb.end.x, 2):
+					var pix: Color = img.get_pixel(px, py)
+					if absi(pix.r8 - 27) + absi(pix.g8 - 23) + absi(pix.b8 - 41) > 18:
+						fg_count += 1
+						luma_sum += pix.get_luminance()
+						if absi(pix.r8 - target_coat.r8) + absi(pix.g8 - target_coat.g8) + absi(pix.b8 - target_coat.b8) <= 64:
+							coat_hits += 1
+			if coat_hits < 40 or fg_count < 200:
+				printerr("M3B 8-outfit sprite coat pixel check failed on ", outfits[i].id, " hits=", coat_hits, " fg=", fg_count)
+				gpu_ok = false
+			base_lumas.append(luma_sum / maxf(1.0, float(fg_count)))
+			# Sample actual rendered ghost bow pixels matching outfit bow_color
+			var gb: Rect2i = ghost_boxes[i]
+			var bow_hits: int = 0
+			var target_bow: Color = outfits[i].bow_color
+			for py: int in range(gb.position.y, gb.end.y, 2):
+				for px: int in range(gb.position.x, gb.end.x, 2):
+					var pix: Color = img.get_pixel(px, py)
+					if absi(pix.r8 - target_bow.r8) + absi(pix.g8 - target_bow.g8) + absi(pix.b8 - target_bow.b8) <= 64:
+						bow_hits += 1
+			if bow_hits < 4:
+				printerr("M3B 8-outfit ghost bow check failed on ", outfits[i].id, " hits=", bow_hits)
+				gpu_ok = false
+			distinct_bow[target_bow.to_html(false)] = true
+		if distinct_swatch.size() < 7 or distinct_bow.size() < 7:
+			printerr("M3B 8-outfit GPU colours not distinct enough")
 			gpu_ok = false
+
+		# Hit-flash verification on all 8 paletted Hu Tao sprites simultaneously!
+		for mat: ShaderMaterial in body_mats:
+			mat.set_shader_parameter(&"hit_flash", 0.85)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var flash_img: Image = vp.get_texture().get_image()
+		for i: int in outfits.size():
+			var bb: Rect2i = body_boxes[i]
+			var luma_sum: float = 0.0
+			var fg_count: int = 0
+			for py: int in range(bb.position.y, bb.end.y, 2):
+				for px: int in range(bb.position.x, bb.end.x, 2):
+					var pix: Color = flash_img.get_pixel(px, py)
+					if absi(pix.r8 - 27) + absi(pix.g8 - 23) + absi(pix.b8 - 41) > 18:
+						fg_count += 1
+						luma_sum += pix.get_luminance()
+			var flash_luma: float = luma_sum / maxf(1.0, float(fg_count))
+			if flash_luma <= base_lumas[i] + 0.10:
+				printerr("M3B 8-outfit hit_flash did not brighten sprite ", outfits[i].id, " base=", base_lumas[i], " flash=", flash_luma)
+				gpu_ok = false
 	if gpu_ok:
 		_count += 1
 	vp.free()
@@ -416,6 +510,8 @@ func _capture_ultrawide_touch() -> bool:
 		return false
 	arena.boss.set_physics_process(false)
 	arena.player.set_physics_process(false)
+	var prev_dev: StringName = InputRouter.active_device
+	InputRouter.active_device = &"touch"
 	arena._show_touch(true)
 	arena.boss.phase = 2
 	arena._blood_moon_blend = 0.85
@@ -426,7 +522,103 @@ func _capture_ultrawide_touch() -> bool:
 	arena.camera.force_update_scroll()
 	await _ticks(4)
 	await _snap("m3b-wide-touch", vp)
+	InputRouter.active_device = prev_dev
 
+	vp.free()
+	await get_tree().process_frame
+	return true
+
+
+func _capture_m3b2_dual_hud() -> bool:
+	# New M3B.2 Boss Dual-Weapon HUD evidence captures (never overwrites pre-fix or historical M3B PNGs):
+	# 1280x720 desktop [Fan, Homa], 1280x720 touch [Fan, Homa], 1280x720 swapped [Homa, Fan],
+	# 1280x720 gamepad [Homa, Fan], and 1600x720 ultrawide touch [Fan, Homa].
+	var prev_dev: StringName = InputRouter.active_device
+	InputRouter.active_device = &"keyboard"
+	var app := Scene.instantiate() as App
+	app.fixed_seed = "7726"
+	add_child(app)
+	await _ticks(3)
+	var dual_run := Run.new()
+	dual_run.start(7726, SaveManager.load_meta(1), Gen.CURRENT, 0, Run.VERSION)
+	dual_run.current = dual_run.map.gate_id
+	dual_run.visits[dual_run.current] = Run.Visit.new()
+	dual_run.state.equip_weapon(1, Weapons.FAN, 0, &"")
+	dual_run.state.swap_hands() # [plum_fan, staff_of_homa]
+	dual_run.enter_boss_arena()
+	app._enter_boss_arena(dual_run)
+	await _ticks(4)
+	var arena := app.boss_arena
+	if arena == null:
+		InputRouter.active_device = prev_dev
+		app.free()
+		return false
+	arena.boss.set_physics_process(false)
+	arena.player.set_physics_process(false)
+	arena.player.position = Vector2(360.0, float(Patterns.FLOOR_Y))
+	arena.player.facing = 1.0
+	arena.boss.position = Vector2(540.0, float(Patterns.FLOOR_Y))
+	arena._update_camera(0.0, true)
+	arena.camera.force_update_scroll()
+	arena._show_touch(false)
+	await _ticks(3)
+	await _snap("m3b2-dual-desktop")
+
+	InputRouter.active_device = &"touch"
+	arena._show_touch(true)
+	await _ticks(3)
+	await _snap("m3b2-dual-touch")
+
+	# Swap hands -> [staff_of_homa, plum_fan] (keyboard & gamepad)
+	arena.player.state.swap_hands()
+	arena.player.refresh_equipment()
+	InputRouter.active_device = &"keyboard"
+	arena._show_touch(false)
+	await _ticks(3)
+	await _snap("m3b2-dual-swapped")
+
+	InputRouter.active_device = &"gamepad"
+	arena.hud.queue_redraw()
+	await _ticks(3)
+	await _snap("m3b2-dual-gamepad")
+	app.free()
+	await get_tree().process_frame
+
+	# 1600x720 ultrawide dual-main touch
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1600, 720)
+	vp.world_2d = World2D.new()
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+	var app2 := Scene.instantiate() as App
+	app2.fixed_seed = "7726"
+	vp.add_child(app2)
+	await _ticks(3)
+	var wide_run := Run.new()
+	wide_run.start(7726, SaveManager.load_meta(1), Gen.CURRENT, 0, Run.VERSION)
+	wide_run.current = wide_run.map.gate_id
+	wide_run.visits[wide_run.current] = Run.Visit.new()
+	wide_run.state.equip_weapon(1, Weapons.FAN, 0, &"")
+	wide_run.state.swap_hands() # [plum_fan, staff_of_homa]
+	wide_run.enter_boss_arena()
+	app2._enter_boss_arena(wide_run)
+	await _ticks(4)
+	var arena2 := app2.boss_arena
+	if arena2 == null:
+		InputRouter.active_device = prev_dev
+		vp.free()
+		return false
+	arena2.boss.set_physics_process(false)
+	arena2.player.set_physics_process(false)
+	arena2.player.position = Vector2(360.0, float(Patterns.FLOOR_Y))
+	arena2.boss.position = Vector2(560.0, float(Patterns.FLOOR_Y))
+	arena2._update_camera(0.0, true)
+	arena2.camera.force_update_scroll()
+	InputRouter.active_device = &"touch"
+	arena2._show_touch(true)
+	await _ticks(3)
+	await _snap("m3b2-dual-wide-touch", vp)
+	InputRouter.active_device = prev_dev
 	vp.free()
 	await get_tree().process_frame
 	return true

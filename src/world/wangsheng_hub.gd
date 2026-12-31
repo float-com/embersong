@@ -55,6 +55,7 @@ var _rack_slot: int = 0
 var _rack_pool: Array[StringName] = []
 var _window_focused: bool = true
 var _touch_enabled: bool = false
+var _last_touch_mode: String = ""
 var _prompt_layer: Control
 
 
@@ -90,88 +91,160 @@ func _load_saved_loadout() -> void:
 
 
 func _build_hub_architecture() -> void:
-	_sky._panorama.self_modulate = Color("#9ec4e8")
+	_sky._panorama.self_modulate = Color("#b2d2f4")
 	_sky.travel_width = HUB_WIDTH
-	# Warm crimson indoor hall (left -> center) transitioning to cool moonlight at the eastern stone gate!
+	# Bright, warm Liyue parlor interior (left -> center) opening to cool moonlit bamboo sky at the eastern stone gate!
 	var ambient := CanvasModulate.new()
 	ambient.name = "HubAmbient"
-	ambient.color = Color("#7c697d")
+	ambient.color = Color("#a897a6")
 	add_child(ambient)
 	var moon := DirectionalLight2D.new()
 	moon.name = "HubMoonlight"
-	moon.color = Color("#a8c6f0")
-	moon.energy = 0.52
-	moon.rotation_degrees = -34.0
+	moon.color = Color("#bed6fa")
+	moon.energy = 0.56
+	moon.rotation_degrees = -32.0
 	add_child(moon)
-	# Warm wooden hall paneling (x = 16..768) leaving east sky open behind Wuwang Gate
+	# Layered warm rosewood hall interior (x = 16..768) with moonlight lattice windows showing night sky!
 	var wall_bg := ColorRect.new()
 	wall_bg.position = Vector2(16, -24)
 	wall_bg.size = Vector2(752, 264)
-	wall_bg.color = Color("#281a24")
+	wall_bg.color = Color("#3b252e")
 	wall_bg.z_index = -12
 	_terrain.add_child(wall_bg)
-	for rib_x: int in range(72, 756, 68):
-		var rib := ColorRect.new()
-		rib.position = Vector2(rib_x, 42)
-		rib.size = Vector2(4, 198)
-		rib.color = Color("#3a2229")
-		rib.z_index = -11
-		_terrain.add_child(rib)
+	# Lower carved wainscot band & warm gold trim rail
+	var wainscot := ColorRect.new()
+	wainscot.position = Vector2(16, 178)
+	wainscot.size = Vector2(752, 62)
+	wainscot.color = Color("#4c2831")
+	wainscot.z_index = -11
+	_terrain.add_child(wainscot)
 	var dado := ColorRect.new()
-	dado.position = Vector2(16, 186)
+	dado.position = Vector2(16, 176)
 	dado.size = Vector2(752, 4)
-	dado.color = Color("#7a4a38")
+	dado.color = Color("#c88a55")
 	dado.z_index = -10
 	_terrain.add_child(dado)
-	# Top wooden beam & decorative plaque with crisp gold calligraphy
+	# Decorative moonlit lattice windows (花格木窗) breaking up the back wall with rich indigo depth!
+	for wx: int in [116, 264, 428, 560, 668]:
+		var win_frame := ColorRect.new()
+		win_frame.position = Vector2(wx - 3, 86)
+		win_frame.size = Vector2(58, 72)
+		win_frame.color = Color("#6e3238")
+		win_frame.z_index = -11
+		_terrain.add_child(win_frame)
+		var win_sky := ColorRect.new()
+		win_sky.position = Vector2(wx, 89)
+		win_sky.size = Vector2(52, 66)
+		win_sky.color = Color("#1b2a4a")
+		win_sky.z_index = -10
+		_terrain.add_child(win_sky)
+		var win_glow := ColorRect.new()
+		win_glow.position = Vector2(wx + 4, 94)
+		win_glow.size = Vector2(44, 24)
+		win_glow.color = Color("#2e4874")
+		win_glow.z_index = -10
+		_terrain.add_child(win_glow)
+		# Crisp lattice mullions
+		for gx: int in [wx + 17, wx + 34]:
+			var bar_v := ColorRect.new()
+			bar_v.position = Vector2(gx, 89)
+			bar_v.size = Vector2(2, 66)
+			bar_v.color = Color("#7d3c3f")
+			bar_v.z_index = -9
+			_terrain.add_child(bar_v)
+		for gy: int in [110, 132]:
+			var bar_h := ColorRect.new()
+			bar_h.position = Vector2(wx, gy)
+			bar_h.size = Vector2(52, 2)
+			bar_h.color = Color("#7d3c3f")
+			bar_h.z_index = -9
+			_terrain.add_child(bar_h)
+		# Outer golden rim highlight
+		var win_gold := ReferenceRect.new()
+		win_gold.position = Vector2(wx - 3, 86)
+		win_gold.size = Vector2(58, 72)
+		win_gold.border_color = Color("#cf9458", 0.72)
+		win_gold.border_width = 1.0
+		win_gold.editor_only = false
+		win_gold.z_index = -9
+		_terrain.add_child(win_gold)
+	# Vertical carved timber ribs
+	for rib_x: int in range(64, 760, 76):
+		var rib := ColorRect.new()
+		rib.position = Vector2(rib_x, 42)
+		rib.size = Vector2(5, 198)
+		rib.color = Color("#542a31")
+		rib.z_index = -11
+		_terrain.add_child(rib)
+	# Crimson-gold floor runner carpet (织金红毯) stretching across the main parlor floor!
+	var carpet := ColorRect.new()
+	carpet.position = Vector2(68, 237)
+	carpet.size = Vector2(688, 5)
+	carpet.color = Color("#9b2638")
+	carpet.z_index = -4
+	_terrain.add_child(carpet)
+	var carpet_trim := ColorRect.new()
+	carpet_trim.position = Vector2(68, 237)
+	carpet_trim.size = Vector2(688, 1)
+	carpet_trim.color = Color("#f0be74")
+	carpet_trim.z_index = -4
+	_terrain.add_child(carpet_trim)
+	# Top wooden beam & dougong brackets + decorative plaque with crisp gold calligraphy
 	var beam := ColorRect.new()
-	beam.position = Vector2(16, 26)
-	beam.size = Vector2(756, 16)
-	beam.color = Color("#5a252f")
+	beam.position = Vector2(16, 24)
+	beam.size = Vector2(756, 18)
+	beam.color = Color("#742e39")
 	beam.z_index = -9
 	_terrain.add_child(beam)
+	var beam_gold := ColorRect.new()
+	beam_gold.position = Vector2(16, 40)
+	beam_gold.size = Vector2(756, 2)
+	beam_gold.color = Color("#e0a65c")
+	beam_gold.z_index = -9
+	_terrain.add_child(beam_gold)
 	for px: int in [56, 336, 616, 758]:
 		var pillar := _picture(_terrain, HubArt.station(&"pillar"), Vector2(px, 60))
 		pillar.z_index = -8
 	var plaque_box := ColorRect.new()
-	plaque_box.position = Vector2(436, 46)
-	plaque_box.size = Vector2(96, 30)
-	plaque_box.color = Color("#221218")
+	plaque_box.position = Vector2(432, 46)
+	plaque_box.size = Vector2(104, 32)
+	plaque_box.color = Color("#2a131c")
 	plaque_box.z_index = -7
 	_terrain.add_child(plaque_box)
 	var plaque_border := ReferenceRect.new()
-	plaque_border.position = Vector2(436, 46)
-	plaque_border.size = Vector2(96, 30)
-	plaque_border.border_color = Color("#e0a95d")
-	plaque_border.border_width = 1.5
+	plaque_border.position = Vector2(432, 46)
+	plaque_border.size = Vector2(104, 32)
+	plaque_border.border_color = Color("#f2be72")
+	plaque_border.border_width = 2.0
 	plaque_border.editor_only = false
 	plaque_border.z_index = -6
 	_terrain.add_child(plaque_border)
 	var plaque_lbl := Label.new()
-	plaque_lbl.position = Vector2(436, 46)
-	plaque_lbl.size = Vector2(96, 30)
+	plaque_lbl.position = Vector2(432, 46)
+	plaque_lbl.size = Vector2(104, 32)
 	plaque_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	plaque_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	plaque_lbl.text = "往 生 堂"
 	plaque_lbl.add_theme_font_override("font", UiType.display_font())
-	plaque_lbl.add_theme_font_size_override("font_size", 16)
-	plaque_lbl.add_theme_color_override("font_color", Color("#ffd584"))
+	plaque_lbl.add_theme_font_size_override("font_size", 17)
+	plaque_lbl.add_theme_color_override("font_color", Color("#ffe098"))
 	plaque_lbl.z_index = -6
 	_terrain.add_child(plaque_lbl)
-	_add_light(_terrain, Vector2(484, 72), Color("#ffc478"), 1.05, 196.0)
+	_add_light(_terrain, Vector2(484, 72), Color("#ffd28e"), 1.25, 224.0)
 	# Hanging warm red lanterns inside the hall + cool blue lantern by the eastern gate
 	for lx: int in [176, 368, 592, 696]:
 		_hang_lantern(Vector2(lx, 44), 10)
-	_add_light(_terrain, Vector2(210, 185), Color("#ff9658"), 0.95, 280.0)
-	_add_light(_terrain, Vector2(480, 185), Color("#ff9252"), 1.05, 320.0)
-	_add_light(_terrain, Vector2(850, 175), Color("#78c2ff"), 1.20, 260.0)
+	_add_light(_terrain, Vector2(160, 182), Color("#ffad70"), 1.20, 310.0)
+	_add_light(_terrain, Vector2(420, 182), Color("#ffa668"), 1.25, 340.0)
+	_add_light(_terrain, Vector2(640, 182), Color("#ffae6c"), 1.15, 290.0)
+	_add_light(_terrain, Vector2(855, 175), Color("#8cd0ff"), 1.35, 280.0)
 	# Floor & walls + loft play-testing wooden gallery
 	_solid(Rect2i(16, FLOOR_Y, int(HUB_WIDTH) - 32, 16), &"stone_edge", Layers.WORLD)
 	for row: int in 4:
 		for col: int in int(HUB_WIDTH) / 16:
 			var tile := _tile(_terrain, &"stone", Vector2(col * 16, 256 + row * 16), (col + row) % 3 == 0)
-			var v: float = 0.68 - 0.14 * float(row)
-			tile.modulate = Color(v * 0.90, v * 0.86, v)
+			var v: float = 0.78 - 0.14 * float(row)
+			tile.modulate = Color(v * 0.94, v * 0.88, v)
 	_solid(Rect2i(0, -160, 16, 460), &"wall", Layers.WORLD)
 	_solid(Rect2i(int(HUB_WIDTH) - 16, -160, 16, 460), &"wall", Layers.WORLD)
 	_solid(Rect2i(0, -48, int(HUB_WIDTH), 16), &"", Layers.WORLD)
@@ -236,6 +309,7 @@ func _setup_camera() -> void:
 
 
 func _setup_ui() -> void:
+	SettingsManager.ensure_loaded()
 	var ui_layer := CanvasLayer.new()
 	ui_layer.layer = 5
 	add_child(ui_layer)
@@ -243,6 +317,8 @@ func _setup_ui() -> void:
 	hud.player = player
 	hud.custom_header = "往生堂 · 前厅"
 	hud.custom_subline = "F 互动站点   ·   魂晶 %d   ·   最高 %d 劫" % [int(meta.get("soul_crystals", 0)), int(meta.get("highest_heat", 0))]
+	hud.custom_controls_hint = "A D  走动     空格  跳跃     F  站点互动     Esc  前厅菜单     B  气泡"
+	hud.back_label = "菜单"
 	hud.hide_training_hints = true
 	ui_layer.add_child(hud)
 	hud.back_requested.connect(_open_pause_menu)
@@ -252,6 +328,7 @@ func _setup_ui() -> void:
 	touch = Touch.new()
 	touch.player = player
 	ui_layer.add_child(touch)
+	_last_touch_mode = SettingsManager.touch_mode
 	_touch_enabled = SettingsManager.default_touch_visible()
 	touch.set_overlay(_touch_enabled)
 	hud.set_touch_shown(_touch_enabled)
@@ -274,10 +351,12 @@ func _setup_ui() -> void:
 
 
 func _on_settings_changed() -> void:
-	if is_instance_valid(touch) and is_instance_valid(hud):
-		_touch_enabled = SettingsManager.default_touch_visible()
-		touch.set_overlay(_touch_enabled)
-		hud.set_touch_shown(_touch_enabled)
+	if SettingsManager.touch_mode != _last_touch_mode:
+		_last_touch_mode = SettingsManager.touch_mode
+		if is_instance_valid(touch) and is_instance_valid(hud):
+			_touch_enabled = SettingsManager.default_touch_visible()
+			touch.set_overlay(_touch_enabled)
+			hud.set_touch_shown(_touch_enabled)
 
 
 func has_open_modal() -> bool:
@@ -413,7 +492,7 @@ func _open_weapon_rack() -> void:
 	var opts: Array[Menu.Option] = [
 		Menu.Option.new("槽位 1：" + w0.display_name, _weapon_brief(w0.id), Armory.icon(w0.id), Armory.COLORS[w0.id]),
 		Menu.Option.new("槽位 2：" + w1.display_name, _weapon_brief(w1.id), Armory.icon(w1.id), Armory.COLORS[w1.id]),
-		Menu.Option.new("随机起手主武器：" + ("已开启" if random_weapon_enabled else "关闭"), "出发时从已收藏主武器随机抽取", Decor.prop(&"crystal"), Menu.JADE if random_weapon_enabled else Menu.SMOKE),
+		Menu.Option.new("随机起手主武器：" + ("已开启" if random_weapon_enabled else "关闭"), "出发时随机抽取已收藏主武器（保留槽位 2 并自动避重）", Decor.prop(&"crystal"), Menu.JADE if random_weapon_enabled else Menu.SMOKE),
 		Menu.Option.new("确认出战配装", "保存至槽位 %d" % save_slot, null, Menu.GOLD),
 	]
 	menu.present("兵器陈列架", "往生堂前厅    /    起手兵器", desc, opts)
@@ -458,7 +537,7 @@ func _open_wuwang_gate() -> void:
 	_mode = &"wuwang_gate"
 	touch.set_modal(true)
 	var max_heat: int = clampi(int(meta.get("highest_heat", 0)), 0, MetaUpgrades.MAX_HEAT)
-	var w0 := Weapons.get_weapon(selected_weapons[0]).display_name
+	var w0: String = "随机主武器" if random_weapon_enabled else Weapons.get_weapon(selected_weapons[0]).display_name
 	var w1 := Weapons.get_weapon(selected_weapons[1]).display_name
 	var o_name: String = Outfits.get_outfit(MetaUpgrades.formal_outfit_for_meta(meta)).display_name
 	var has_active: bool = SaveManager.slot_state(save_slot) == &"playable"

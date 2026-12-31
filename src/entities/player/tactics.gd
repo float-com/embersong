@@ -186,6 +186,12 @@ func detonate() -> bool:
 			Effect.new().play(hero.get_parent(), enemy.combat_center(), &"blossom", 1, Color("#ff486b"))
 	if marks.is_empty():
 		return false
+	# Emit immediately after marks are consumed so a lethal detonation killing the Boss
+	# credits FIRST_SEAL before BossArena freezes terminal outcome state.
+	GameEvents.seal_detonated.emit({
+		"carriers": marks.size(),
+		"in_dungeon": bool(hero.get("in_dungeon")),
+	})
 	var spent_carriers := PackedVector2Array()
 	for enemy: Enemy in nearby:
 		var total: float = 0.0
@@ -214,8 +220,4 @@ func detonate() -> bool:
 	GameEvents.shockwave_requested.emit(center, 0.86)
 	HitstopManager.impact(&"heavy", Vector2.UP, center)
 	SfxSynth.play(&"seal")
-	GameEvents.seal_detonated.emit({
-		"carriers": marks.size(),
-		"in_dungeon": bool(hero.get("in_dungeon")),
-	})
 	return true

@@ -1057,6 +1057,10 @@ func snapshot(foes: Array = []) -> Dictionary:
 		out["ignite"] = status.burn_left
 		out["ignite_tick"] = status.burn_tick
 		out["frost"] = status.frost_left
+	if kind == GOLEM and elite_affix != &"":
+		out["frost_ward"] = frost_ward_active
+		out["ember_clock"] = _ember_aura_clock
+		out["ember_warn"] = _ember_aura_warn
 	return out
 
 
@@ -1097,6 +1101,12 @@ func restore(data: Dictionary, hero: Node2D) -> void:
 		trap_left = float(data.trap_left)
 		trail_left = float(data.trail_left)
 		_reaper_push = data.reaper_push
+	if data.has("frost_ward"):
+		frost_ward_active = bool(data.frost_ward)
+	if data.has("ember_clock"):
+		_ember_aura_clock = float(data.ember_clock)
+	if data.has("ember_warn"):
+		_ember_aura_warn = float(data.ember_warn)
 	visible = is_alive()
 	collision_layer = Layers.ENEMY if is_alive() else 0
 	_update_visuals()

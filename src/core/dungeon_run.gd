@@ -12,12 +12,25 @@ const Outfits = preload("res://src/core/outfit_catalog.gd")
 const Synergy = preload("res://src/core/synergy_catalog.gd")
 const Combat = preload("res://src/core/combat_snapshot.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
+const Achievements = preload("res://src/core/achievement_catalog.gd")
 const C = preload("res://src/core/combat_constants.gd")
+const IN_RUN_ACHIEVEMENTS: Array[StringName] = [
+	Achievements.FIRST_HOMA, Achievements.FIRST_PARRY, Achievements.FIRST_SEAL,
+	Achievements.DEFEAT_GOLEM, Achievements.CONQUER_CURSE, Achievements.EDGE_OF_DEATH,
+	Achievements.GOLDEN_SHIELD_5, Achievements.HALF_OFF_COFFIN, Achievements.WALL_GHOST_10,
+	Achievements.DESPERATE_SOOTHER,
+]
 const MODE: String = "wuwang"
 const LEGACY_V2: int = 2
 const VERSION: int = 3
 const BREAK_HITS: int = 2
 const BOSS_ARENA_WIDTH: int = 880
+const MAX_SAFE_COUNTER: float = 2147483647.0
+const BOSS_MOVES: Array[String] = [
+	"idle", "iai_triple", "leap_wisps", "wall_charge",
+	"teleport_backstab", "flame_pillars", "kneel", "phase2_shift", "dissolve"
+]
+const PENDING_STATES: Array[String] = ["", "victory", "defeat"]
 const HERO_TIMERS: Array[String] = ["energy", "rally", "rally_left", "skill_left", "skill_cd",
 	"skill_bonus", "dash_cd", "parry_cd", "parry_crit_left", "lantern_left", "shot_left"]
 const FOE_VALUES: Array[String] = ["hp", "stun", "marks", "burn", "pulse", "poise", "cooldown", "windup",
@@ -83,6 +96,7 @@ var boss_snapshot: Dictionary = {}
 var boss_defeated: bool = false
 var boss_hit_taken: bool = false
 var boss_parry_breaks: int = 0
+var pending_settlement: String = ""
 var parry_streak: int = 0
 var wall_slams: int = 0
 var coupon_window: float = 0.0
@@ -90,6 +104,8 @@ var shop_rerolls_left: int = 0
 var starting_coins_granted: int = 0
 var retained_fraction: float = 0.0
 var homa_tempered: bool = false
+var earned_achievements: Array[String] = []
+var has_persisted_checkpoint: bool = false
 
 
 func start(value: int, meta: Dictionary, layout: int = Generator.CURRENT, run_heat: int = 0, version: int = VERSION) -> void:
@@ -117,10 +133,13 @@ func start(value: int, meta: Dictionary, layout: int = Generator.CURRENT, run_he
 	boss_defeated = false
 	boss_hit_taken = false
 	boss_parry_breaks = 0
+	pending_settlement = ""
 	parry_streak = 0
 	wall_slams = 0
 	coupon_window = 0.0
 	homa_tempered = false
+	earned_achievements.clear()
+	has_persisted_checkpoint = false
 	if expedition_version >= 3:
 		state.outfit_id = MetaUpgrades.formal_outfit_for_meta(meta)
 		_apply_hub_loadout(meta)
@@ -144,18 +163,27 @@ func _apply_hub_loadout(meta: Dictionary) -> void:
 	if hub_w is Array and MetaUpgrades.valid_hub_weapons(hub_w as Array, unlocked):
 		chosen = [StringName((hub_w as Array)[0]), StringName((hub_w as Array)[1])]
 	if bool(upgrades.get("random_starting_weapon", false)):
+		# Preserve player's chosen slot 2 (supporting dual-main no-umbrella builds!)
+		# and roll slot 1 from unlocked main weapons excluding slot 2 to prevent duplicates.
+		var second: StringName = chosen[1]
+		var pool: Array[StringName] = []
 		var owned_mains: Array[StringName] = []
 		for w: StringName in Weapons.MAINS:
 			if unlocked.has(String(w)):
 				owned_mains.append(w)
-		if not owned_mains.is_empty():
-			var rr := RandomNumberGenerator.new()
-			rr.seed = (run_seed * 6364136223846793005 + 1442695040888963407) ^ 0x5EED101
-			var pick: StringName = owned_mains[rr.randi_range(0, owned_mains.size() - 1)]
-			var second: StringName = Weapons.OFF_ID if unlocked.has(String(Weapons.OFF_ID)) else chosen[1]
-			if second == pick:
-				second = Weapons.OFF_ID
+				if w != second:
+					pool.append(w)
+		var rr := RandomNumberGenerator.new()
+		rr.seed = (run_seed * 6364136223846793005 + 1442695040888963407) ^ 0x5EED101
+		if not pool.is_empty():
+			var pick: StringName = pool[rr.randi_range(0, pool.size() - 1)]
 			chosen = [pick, second]
+		elif not owned_mains.is_empty():
+			var pick: StringName = owned_mains[rr.randi_range(0, owned_mains.size() - 1)]
+			var fallback_second: StringName = Weapons.OFF_ID if unlocked.has(String(Weapons.OFF_ID)) else second
+			if fallback_second == pick:
+				fallback_second = Weapons.OFF_ID
+			chosen = [pick, fallback_second]
 	state.weapon_slots = chosen
 	state.drawn_slot = 0 if chosen[0] != Weapons.OFF_ID else 1
 	# Homa Temper: deterministic roll from run_seed (never re-rolled on reload, never buffs Umbrella).
@@ -269,6 +297,14 @@ func count_kill(kind: int) -> void:
 		defeated[kind - 1] += 1
 
 
+func record_achievement(id: StringName) -> void:
+	if expedition_version < 3 or id not in IN_RUN_ACHIEVEMENTS:
+		return
+	var key: String = String(id)
+	if not earned_achievements.has(key):
+		earned_achievements.append(key)
+
+
 func speed_open() -> bool:
 	return arrival >= 0.0 and arrival <= C.SPEED_TARGET
 
@@ -328,6 +364,7 @@ func _extras() -> Dictionary:
 		out["boss_defeated"] = boss_defeated
 		out["boss_hit_taken"] = boss_hit_taken
 		out["boss_parry_breaks"] = boss_parry_breaks
+		out["pending_settlement"] = pending_settlement
 		out["parry_streak"] = parry_streak
 		out["wall_slams"] = wall_slams
 		out["coupon_window"] = coupon_window
@@ -335,6 +372,8 @@ func _extras() -> Dictionary:
 		out["starting_coins_granted"] = starting_coins_granted
 		out["retained_fraction"] = retained_fraction
 		out["homa_tempered"] = homa_tempered
+		if not earned_achievements.is_empty():
+			out["earned_achievements"] = earned_achievements.duplicate()
 	return out
 
 
@@ -354,6 +393,7 @@ func _restore_extras(extra: Dictionary) -> void:
 	boss_defeated = false
 	boss_hit_taken = false
 	boss_parry_breaks = 0
+	pending_settlement = ""
 	parry_streak = 0
 	wall_slams = 0
 	coupon_window = 0.0
@@ -361,6 +401,7 @@ func _restore_extras(extra: Dictionary) -> void:
 	starting_coins_granted = 0
 	retained_fraction = 0.0
 	homa_tempered = false
+	earned_achievements.clear()
 	if extra.is_empty():
 		for id: String in visits:
 			for index: int in visits[id].foes.size():
@@ -387,7 +428,7 @@ func _restore_extras(extra: Dictionary) -> void:
 	state.armor_left = float(extra.armor)
 	state.coupon_used = extra.coupon
 	state.paper_ready = extra.paper
-	if extra.has("heat"):
+	if expedition_version >= 3 and extra.has("heat"):
 		heat = clampi(int(extra.heat), 0, MetaUpgrades.MAX_HEAT)
 		stage = String(extra.get("stage", "dungeon"))
 		var b_raw: Variant = extra.get("boss", {})
@@ -395,6 +436,7 @@ func _restore_extras(extra: Dictionary) -> void:
 		boss_defeated = bool(extra.get("boss_defeated", false))
 		boss_hit_taken = bool(extra.get("boss_hit_taken", false))
 		boss_parry_breaks = int(extra.get("boss_parry_breaks", 0))
+		pending_settlement = String(extra.get("pending_settlement", ""))
 		parry_streak = int(extra.get("parry_streak", 0))
 		wall_slams = int(extra.get("wall_slams", 0))
 		coupon_window = float(extra.get("coupon_window", 0.0))
@@ -402,6 +444,9 @@ func _restore_extras(extra: Dictionary) -> void:
 		starting_coins_granted = int(extra.get("starting_coins_granted", 0))
 		retained_fraction = float(extra.get("retained_fraction", 0.0))
 		homa_tempered = bool(extra.get("homa_tempered", false))
+		if extra.has("earned_achievements"):
+			for raw_ach: Variant in extra.earned_achievements:
+				earned_achievements.append(String(raw_ach))
 
 
 func serialize() -> Dictionary:
@@ -548,7 +593,20 @@ static func valid_data(data: Dictionary) -> bool:
 	for key: String in ["hp", "max_hp", "elapsed_seconds", "invulnerable"]:
 		if not _number(data.get(key)) or data[key] < 0.0:
 			return false
-	if data.hp <= 0.0 or data.hp > data.max_hp or not Outfits.valid_id_string(data.get("outfit")):
+	if float(data.max_hp) <= 0.0:
+		return false
+	var pending_state: String = ""
+	if ev >= 3 and data.get("extras") is Dictionary:
+		var ps_raw: Variant = (data.extras as Dictionary).get("pending_settlement", "")
+		if not ps_raw is String or String(ps_raw) not in PENDING_STATES:
+			return false
+		pending_state = String(ps_raw)
+	if pending_state == "defeat":
+		if float(data.hp) != 0.0:
+			return false
+	elif float(data.hp) <= 0.0:
+		return false
+	if data.hp < 0.0 or data.hp > data.max_hp or not Outfits.valid_id_string(data.get("outfit")):
 		return false
 	if not _pair(data.get("position")) or not _pair(data.get("velocity")) or not data.get("air_jump_used") is bool:
 		return false
@@ -609,32 +667,100 @@ static func valid_data(data: Dictionary) -> bool:
 	return Combat.valid(data.get("combat", {}), data.weapons[equipped], foe_count)
 
 
-static func _valid_boss_snapshot(raw: Variant) -> bool:
+static func _valid_boss_snapshot(raw: Variant, boss_defeated_flag: bool, pending: String, run_stage: String, has_combat: bool, expected_parry_breaks: int = 0) -> bool:
 	if not raw is Dictionary:
 		return false
 	var b: Dictionary = raw
 	if b.is_empty():
+		# Dungeon saves MUST have an empty boss snapshot.
+		# In boss_arena, empty boss snapshot is ONLY legal on fresh gate entry
+		# (pending == "", boss_defeated == false, and empty combat snapshot).
+		if boss_defeated_flag or not pending.is_empty() or (run_stage == "boss_arena" and has_combat):
+			return false
 		return true
+	if run_stage != "boss_arena":
+		return false
 	for k: String in ["hp", "max_hp", "poise", "max_poise", "move_timer", "cooldown", "kneel_left", "invuln_left", "clock"]:
 		if not _number(b.get(k)) or float(b[k]) < 0.0:
 			return false
+	for opt_k: String in ["windup", "lunge", "poise_idle", "teleport_x", "burn", "pulse", "oil", "ignite", "ignite_tick", "frost", "exposed"]:
+		if b.has(opt_k) and (not _number(b.get(opt_k)) or float(b[opt_k]) < 0.0):
+			return false
+	if b.has("teleport_x") and float(b.teleport_x) > float(BOSS_ARENA_WIDTH):
+		return false
+	if b.has("slash_hit_done") and not b.slash_hit_done is bool:
+		return false
+	if b.has("last_move"):
+		if not b.last_move is String or (not String(b.last_move).is_empty() and String(b.last_move) not in BOSS_MOVES):
+			return false
+	# Relics.BLOOM raises max Blossom stacks to 5 (matching _valid_visit foe.marks <= 5).
+	if b.has("marks") and (not _counter(b.get("marks")) or int(b.marks) > 5):
+		return false
+	if b.has("parry_breaks"):
+		if not _counter(b.get("parry_breaks")) or float(b.parry_breaks) != float(expected_parry_breaks) or int(b.parry_breaks) != expected_parry_breaks:
+			return false
+	elif expected_parry_breaks > 0:
+		return false
 	if float(b.max_hp) <= 0.0 or float(b.hp) > float(b.max_hp) + 0.01:
+		return false
+	if float(b.max_poise) <= 0.0 or float(b.poise) > float(b.max_poise) + 0.01:
 		return false
 	if not _counter(b.get("phase")) or int(b.phase) not in [1, 2]:
 		return false
 	if not _pair(b.get("position")) or not _pair(b.get("velocity")) or not _pair(b.get("aim")):
 		return false
+	if float(b.position[0]) < 0.0 or float(b.position[0]) > float(BOSS_ARENA_WIDTH) or float(b.position[1]) < -200.0 or float(b.position[1]) > float(Generator.FLOOR_Y) + 2.0:
+		return false
+	if absf(float(b.velocity[0])) > 10000.0 or absf(float(b.velocity[1])) > 10000.0:
+		return false
 	if b.get("facing") not in [-1.0, 1.0]:
 		return false
-	if not b.get("move") is String or not _counter(b.get("move_stage")) or not _counter(b.get("combo_parries")):
+	if not b.get("move") is String or String(b.move) not in BOSS_MOVES:
+		return false
+	# Strict liveness invariant:
+	# - pending == "victory" / boss_defeated: boss.hp MUST be exact 0.0.
+	# - active fight OR pending == "defeat": boss.hp MUST be > 0 and move != "dissolve".
+	if pending == "victory" or boss_defeated_flag:
+		if float(b.hp) != 0.0:
+			return false
+	else:
+		if float(b.hp) <= 0.0 or String(b.move) == "dissolve":
+			return false
+	if not _counter(b.get("move_stage")) or int(b.move_stage) > 3:
+		return false
+	if not _counter(b.get("combo_parries")) or int(b.combo_parries) > 3:
 		return false
 	if not _counter(b.get("rng_state")) or not b.get("phase2_triggered") is bool:
 		return false
+	if float(b.kneel_left) > 3.0:
+		return false
+	if String(b.move) not in ["kneel", "dissolve"] and float(b.kneel_left) > 0.0:
+		return false
+	if int(b.phase) >= 2 and not bool(b.phase2_triggered):
+		return false
+	if int(b.phase) == 1:
+		if bool(b.phase2_triggered) or String(b.move) in ["phase2_shift", "teleport_backstab", "flame_pillars"]:
+			return false
+		if b.has("pillars") and b.pillars is Array and not (b.pillars as Array).is_empty():
+			return false
 	if b.has("pillars"):
 		if not b.pillars is Array or (b.pillars as Array).size() > 16:
 			return false
 		for p: Variant in b.pillars as Array:
-			if not p is Dictionary or not _number(p.get("x")) or not _number(p.get("delay")) or not _number(p.get("life")):
+			if not p is Dictionary:
+				return false
+			var pd: Dictionary = p
+			if not _number(pd.get("x")) or float(pd.x) < 0.0 or float(pd.x) > float(BOSS_ARENA_WIDTH):
+				return false
+			if not _number(pd.get("delay")) or float(pd.delay) < 0.0:
+				return false
+			if not _number(pd.get("warn")) or float(pd.warn) <= 0.0:
+				return false
+			if not _number(pd.get("life")) or float(pd.life) <= 0.0:
+				return false
+			if not _number(pd.get("age")) or float(pd.age) < 0.0:
+				return false
+			if not pd.get("hit_done") is bool:
 				return false
 	return true
 
@@ -687,6 +813,10 @@ static func _valid_extras(data: Dictionary, expected: Generator, ev: int) -> boo
 				return false
 	if extra.has("reforge_count") and (not _counter(extra.reforge_count) or int(extra.reforge_count) > 99):
 		return false
+	if ev < 3:
+		for v3_key: String in ["heat", "stage", "boss", "boss_defeated", "pending_settlement", "earned_achievements"]:
+			if extra.has(v3_key):
+				return false
 	if ev >= 3:
 		for req: String in ["heat", "stage", "boss", "boss_defeated", "boss_hit_taken", "boss_parry_breaks",
 				"parry_streak", "wall_slams", "coupon_window", "shop_rerolls_left",
@@ -695,15 +825,45 @@ static func _valid_extras(data: Dictionary, expected: Generator, ev: int) -> boo
 				return false
 		if not _counter(extra.heat) or int(extra.heat) > MetaUpgrades.MAX_HEAT:
 			return false
-		if extra.stage not in ["dungeon", "boss_arena"]:
-			return false
-		if not _valid_boss_snapshot(extra.boss):
+		if not extra.stage is String or String(extra.stage) not in ["dungeon", "boss_arena"]:
 			return false
 		if not extra.boss_defeated is bool or not extra.boss_hit_taken is bool or not extra.homa_tempered is bool:
 			return false
 		for ck: String in ["boss_parry_breaks", "parry_streak", "wall_slams", "shop_rerolls_left", "starting_coins_granted"]:
 			if not _counter(extra[ck]):
 				return false
+		var pending_s: String = ""
+		if extra.has("pending_settlement"):
+			if not extra.pending_settlement is String or String(extra.pending_settlement) not in PENDING_STATES:
+				return false
+			pending_s = String(extra.pending_settlement)
+		var stage_s: String = String(extra.stage)
+		var defeated_b: bool = bool(extra.boss_defeated)
+		var has_combat_snap: bool = data.get("combat") is Dictionary and not (data.combat as Dictionary).is_empty()
+		if stage_s == "dungeon":
+			if not pending_s.is_empty() or defeated_b or bool(extra.boss_hit_taken) or int(extra.boss_parry_breaks) != 0:
+				return false
+		else:
+			if pending_s == "victory":
+				if not defeated_b or float(data.hp) <= 0.0:
+					return false
+			elif pending_s == "defeat":
+				if defeated_b or float(data.hp) != 0.0:
+					return false
+			else:
+				if defeated_b or float(data.hp) <= 0.0:
+					return false
+				if extra.boss is Dictionary and (extra.boss as Dictionary).is_empty():
+					if has_combat_snap or bool(extra.boss_hit_taken) or int(extra.boss_parry_breaks) != 0:
+						return false
+		if not _valid_boss_snapshot(extra.boss, defeated_b, pending_s, stage_s, has_combat_snap, int(extra.boss_parry_breaks)):
+			return false
+		if extra.has("earned_achievements"):
+			if not _strings_unique(extra.get("earned_achievements")):
+				return false
+			for raw_ach: Variant in extra.earned_achievements as Array:
+				if StringName(String(raw_ach)) not in IN_RUN_ACHIEVEMENTS:
+					return false
 		if int(extra.shop_rerolls_left) > 2 or int(extra.starting_coins_granted) > 90:
 			return false
 		if not _number(extra.coupon_window) or float(extra.coupon_window) < 0.0 or float(extra.coupon_window) > 10.5:
@@ -790,15 +950,15 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 		return false
 	if record.drop_x > 0 and (room_data.kind != Generator.ELITE or record.drop_x < Generator.DROP_MIN or record.drop_x > room_data.width - 72):
 		return false
-	if not _valid_claims(record, room_data, seed_int):
-		return false
 	if room_data.kind == Generator.CURSED_CHEST and not record.taken.has("site_0") and not record.foes.is_empty():
 		return false
 	var dual_elite: bool = version >= 3 and run_heat >= 2 and room_data.kind == Generator.ELITE and room_data.spawns.size() == 1
 	var spawn_count: int = room_data.spawns.size() + (1 if dual_elite else 0)
 	if version >= LEGACY_V2 and not _valid_field(record, room_data, spawn_count):
 		return false
-	if version == 1 and (record.has("drops") or record.has("trails") or record.has("wave") or record.has("wave_left") or record.has("hazard_clock")):
+	if version == 1 and (record.has("drops") or record.has("trails") or record.has("wave") or record.has("wave_left") or record.has("hazard_clock") or record.has("shop_reroll_count") or record.has("drop_positions") or record.has("broken_slabs")):
+		return false
+	if not _valid_claims(record, room_data, seed_int):
 		return false
 	var wave: int = int(record.get("wave", 0))
 	var waiting: bool = record.get("wave_left", 0.0) > 0
@@ -827,6 +987,11 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 			for s_key: String in ["oil", "ignite", "ignite_tick", "frost"]:
 				if foe.has(s_key) and (not _number(foe.get(s_key)) or foe[s_key] < 0):
 					return false
+		if foe.has("frost_ward") and not foe.get("frost_ward") is bool:
+			return false
+		for e_key: String in ["ember_clock", "ember_warn"]:
+			if foe.has(e_key) and (not _number(foe.get(e_key)) or float(foe[e_key]) < 0.0):
+				return false
 		if not _counter(foe.marks) or foe.marks > 5 or (foe.marks > 0 and foe.pulse <= 0):
 			return false
 		if absf(foe.position[0]) > 10000 or absf(foe.position[1]) > 10000 or absf(foe.velocity[0]) > 10000 or absf(foe.velocity[1]) > 10000:
@@ -913,7 +1078,10 @@ static func _number(value: Variant) -> bool:
 
 
 static func _counter(value: Variant) -> bool:
-	return _number(value) and value >= 0 and value == floorf(value)
+	if not _number(value):
+		return false
+	var f: float = float(value)
+	return f >= 0.0 and f <= MAX_SAFE_COUNTER and f == floor(f)
 
 
 static func _pair(value: Variant) -> bool:

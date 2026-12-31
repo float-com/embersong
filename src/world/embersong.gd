@@ -97,9 +97,15 @@ func _select(index: int) -> void:
 		0:
 			if not title.can_continue():
 				return
-			if title.data.get("mode") == Run.MODE:
+			var live_data: Dictionary = SaveManager.playable_run(title.slot)
+			if live_data.is_empty():
+				title.reload_slot(title.slot)
+				_problem("读取失败，已保留原断点。")
+				return
+			if live_data.get("mode") == Run.MODE:
 				var run := Run.new()
-				if run.restore(title.data):
+				if run.restore(live_data):
+					run.has_persisted_checkpoint = true
 					if run.stage == "boss_arena":
 						_enter_boss_arena(run)
 					else:
@@ -235,6 +241,7 @@ func _start(heat: int = 0) -> void:
 	if not run.map.valid() or SaveManager.save_run(title.slot, run.serialize()) != OK:
 		_problem("无法写入新断点，请检查存储空间和存档版本。")
 		return
+	run.has_persisted_checkpoint = true
 	_play(run)
 
 
@@ -296,9 +303,10 @@ func _pause_practice() -> void:
 	_dialog = &"practice"
 	practice.touch.set_modal(true)
 	var hint := "按 F 可保存练功断点，返回时保留上次保存的进度。"
+	var active_run: Dictionary = SaveManager.peek_run(title.slot)
 	if SaveManager.is_slot_protected(title.slot):
 		hint = "本槽位为受保护存档，练功期间仅临时试穿，不会写入原文件。"
-	elif not SaveManager.playable_run(title.slot).is_empty() and SaveManager.playable_run(title.slot).get("room_id") != Training.ROOM:
+	elif not active_run.is_empty() and active_run.get("room_id") != Training.ROOM:
 		hint = "已为你保留闯关断点，练功不会覆盖它。"
 	var opts: Array[Menu.Option] = [
 		Menu.Option.new("继续练功"),
