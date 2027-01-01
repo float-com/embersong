@@ -13,6 +13,7 @@ const CombatSnapshot = preload("res://src/core/combat_snapshot.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Patterns = preload("res://src/core/boss_patterns.gd")
 const Enemy = preload("res://src/entities/enemies/training_enemy.gd")
+const PlumFire = preload("res://src/art/plum_fire.gd")
 const BossScript = preload("res://src/entities/enemies/boss_wuwang.gd")
 const BossArt = preload("res://src/art/boss_art.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
@@ -206,14 +207,18 @@ func _build_arena() -> void:
 		_solid(plat, &"platform", Layers.ONEWAY, true)
 		_picture(_terrain, Props.bracket(), Vector2(plat.position))
 		_picture(_terrain, Props.bracket(), Vector2(plat.end.x - 25, plat.position.y), true)
-	# Dedicated blood-moon sky backdrop (behind ruined gate & actors) + foreground pillar VFX
+	# Dedicated blood-moon sky backdrop (behind ruined gate & actors) + pillars behind the warning hand
 	_backdrop_vfx = _BackdropVfx.new()
 	_backdrop_vfx.set(&"arena", self)
 	_backdrop_vfx.z_index = -14
 	add_child(_backdrop_vfx)
 	_pillar_vfx = _ArenaVfx.new()
 	_pillar_vfx.set(&"arena", self)
-	_pillar_vfx.z_index = 6
+	_pillar_vfx.z_index = 2
+	_pillar_vfx.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var lit := CanvasItemMaterial.new()
+	lit.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	_pillar_vfx.material = lit
 	add_child(_pillar_vfx)
 	for i: int in 26:
 		_petals.append(Vector3(float((i * 73) % Patterns.ARENA_WIDTH), float(60 + (i * 41) % 170), float(i % 5)))
@@ -228,7 +233,7 @@ func _spawn_actors(resuming_pending: bool = false) -> void:
 	player.facing = run.facing
 	player.velocity = Vector2.ZERO if resuming_pending else run.velocity
 	player._invulnerable_left = run.invulnerable
-	player._air_jump_used = run.air_jump_used
+	player.air_jumps_used = run.air_jumps_used
 	add_child(player)
 	player._sprite.self_modulate = Color(1.25, 1.19, 1.18)
 	_add_light(player, Vector2(-7, -32), Color("#ffdbb0"), 0.42, 68)
@@ -341,11 +346,11 @@ func _show_touch(enabled: bool) -> void:
 
 func _apply_blood_moon_tint() -> void:
 	if _ambient != null:
-		_ambient.color = Color("#463956").lerp(Color("#54212e"), _blood_moon_blend)
+		_ambient.color = Color("#463956").lerp(Color("#4e3142"), _blood_moon_blend)
 	if _moon_light != null:
-		_moon_light.color = Color("#a8c2f0").lerp(Color("#ff5258"), _blood_moon_blend)
+		_moon_light.color = Color("#a8c2f0").lerp(Color("#f58682"), _blood_moon_blend)
 		_moon_light.energy = lerpf(0.52, 0.72, _blood_moon_blend)
-	_sky._panorama.self_modulate = Color("#c89fa8").lerp(Color("#ff6268"), _blood_moon_blend)
+	_sky._panorama.self_modulate = Color("#c89fa8").lerp(Color("#d77b84"), _blood_moon_blend)
 
 
 func _process(delta: float) -> void:
@@ -403,7 +408,7 @@ func capture() -> void:
 	run.velocity = player.velocity
 	run.facing = player.facing
 	run.invulnerable = player._invulnerable_left
-	run.air_jump_used = player._air_jump_used
+	run.air_jumps_used = player.air_jumps_used
 	run.boss_snapshot = boss.snapshot()
 	run.boss_parry_breaks = boss._parry_break_count
 	var foes_arr: Array[Enemy] = [boss]
@@ -429,7 +434,7 @@ func _capture_terminal_state() -> void:
 	run.velocity = Vector2.ZERO
 	run.facing = 1.0 if player.facing >= 0.0 else -1.0
 	run.invulnerable = maxf(0.0, player._invulnerable_left)
-	run.air_jump_used = player._air_jump_used
+	run.air_jumps_used = player.air_jumps_used
 	run.boss_parry_breaks = boss._parry_break_count
 	var b_snap: Dictionary = boss.snapshot()
 	b_snap["pillars"] = []
@@ -874,7 +879,7 @@ class _BackdropVfx extends Node2D:
 		var clk: float = float(arena.get(&"_clock"))
 		# Atmospheric crimson sky glow & drifting plum petals (sky panorama provides the true pixel moon!)
 		if blend > 0.02:
-			draw_rect(Rect2(0.0, -104.0, float(Patterns.ARENA_WIDTH), 344.0), Color("#7a0e22", 0.22 * blend))
+			draw_rect(Rect2(0.0, -104.0, float(Patterns.ARENA_WIDTH), 344.0), Color("#66152c", 0.16 * blend))
 		for pt: Vector3 in arena.get(&"_petals"):
 			var x: float = fposmod(pt.x + clk * (14.0 + pt.z * 3.0), float(Patterns.ARENA_WIDTH))
 			var y: float = fposmod(pt.y + clk * (11.0 + pt.z * 2.0), float(Patterns.FLOOR_Y))
@@ -883,61 +888,21 @@ class _BackdropVfx extends Node2D:
 
 class _ArenaVfx extends Node2D:
 	var arena: Node
+	var _warm := 0
+
+	func _process(_delta: float) -> void:
+		PlumFire.frame(_warm)
+		_warm += 1
+		if _warm >= PlumFire.COUNT:
+			set_process(false)
 
 	func _draw() -> void:
 		if not is_instance_valid(arena):
 			return
 		var boss_node: BossScript = arena.get(&"boss")
 		var clk: float = float(arena.get(&"_clock"))
-		# Phase 2 Crimson Plum Flame Pillars: layered serrated pixel-art flame columns + plum ember sparks!
 		if is_instance_valid(boss_node):
-			for p: Dictionary in boss_node.pillars:
-				var age: float = float(p.age)
-				var delay: float = float(p.delay)
-				var warn: float = float(p.warn)
-				var life: float = float(p.life)
-				if age < delay:
-					continue
-				var px: float = float(p.x)
-				var fy: float = float(Patterns.FLOOR_Y)
-				var hw: float = Patterns.PILLAR_WIDTH * 0.5
-				if age < delay + warn:
-					var wf: float = clampf((age - delay) / maxf(warn, 0.01), 0.0, 1.0)
-					# Glowing crimson-gold floor rune fissure + rising heat sparks
-					draw_rect(Rect2(px - hw, fy - 5.0, Patterns.PILLAR_WIDTH, 5.0), Color("#7a1024", 0.55 + 0.35 * wf))
-					draw_rect(Rect2(px - hw * wf, fy - 4.0, Patterns.PILLAR_WIDTH * wf, 3.0), Color("#ffcf6e", 0.92))
-					draw_line(Vector2(px - hw, fy - 8.0 - 26.0 * wf), Vector2(px - hw, fy), Color("#ff5b68", 0.72 * wf), 1.5)
-					draw_line(Vector2(px + hw, fy - 8.0 - 26.0 * wf), Vector2(px + hw, fy), Color("#ff5b68", 0.72 * wf), 1.5)
-					for si: int in 4:
-						var sy: float = fy - fposmod(clk * 42.0 + float(si) * 13.0, 28.0 + 18.0 * wf)
-						var sx: float = px - hw * 0.6 + float(si) * (Patterns.PILLAR_WIDTH * 0.4) + sin(clk * 14.0 + float(si)) * 3.0
-						draw_rect(Rect2(Vector2(sx, sy).round(), Vector2(2, 2)), Color("#ffe282", 0.85 * wf))
-				elif age < delay + warn + life:
-					var af: float = clampf((age - delay - warn) / maxf(life, 0.01), 0.0, 1.0)
-					var fade: float = 1.0 - smoothstep(0.68, 1.0, af)
-					var h: float = Patterns.PILLAR_HEIGHT * minf(1.0, af * 8.0)
-					# Stacked organic waving pixel-flame tiers (never flat rigid stripes!)
-					var seg_h: float = 8.0
-					var segs: int = maxi(1, int(ceilf(h / seg_h)))
-					for s: int in segs:
-						var y_bot: float = fy - float(s) * seg_h
-						var y_top: float = maxf(fy - h, y_bot - seg_h)
-						var sh: float = y_bot - y_top
-						var height_t: float = float(s) / maxf(1.0, float(segs))
-						var sway: float = sin(clk * 22.0 - float(s) * 0.75 + px * 0.05) * (3.5 + 3.0 * height_t)
-						var taper: float = 1.0 - 0.28 * height_t * height_t + 0.08 * sin(clk * 28.0 + float(s) * 1.3)
-						var w_out: float = roundf(Patterns.PILLAR_WIDTH * taper)
-						var w_mid: float = roundf(w_out * 0.64)
-						var w_core: float = roundf(w_out * 0.28)
-						draw_rect(Rect2(roundf(px + sway - w_out * 0.5), y_top, w_out, sh), Color("#a8162c", 0.78 * fade))
-						draw_rect(Rect2(roundf(px + sway * 0.7 - w_mid * 0.5), y_top, w_mid, sh), Color("#ff5432", 0.88 * fade))
-						draw_rect(Rect2(roundf(px + sway * 0.35 - w_core * 0.5), y_top, w_core, sh), Color("#ffec9c", 0.94 * fade))
-					# Ground eruption flare & billowing side ember pixels
-					draw_rect(Rect2(px - hw * 1.15, fy - 7.0, Patterns.PILLAR_WIDTH * 1.15, 7.0), Color("#ffdf88", 0.86 * fade))
-					for ei: int in 6:
-						var ey: float = fy - fposmod(clk * 130.0 + float(ei) * 29.0, maxf(16.0, h))
-						var ex: float = px + sin(clk * 12.0 + float(ei) * 1.7 + px) * (hw + 6.0)
-						draw_rect(Rect2(Vector2(ex, ey).round(), Vector2(3, 2)), Color("#ff7658" if ei % 2 == 0 else "#fff0a6", 0.90 * fade))
+			PlumFire.paint(self,boss_node.pillars,clk)
 		# Boss Kill crimson butterfly burst
 		for bf: Dictionary in arena.get(&"_kill_butterflies"):
 			var bpos: Vector2 = bf.pos

@@ -29,7 +29,7 @@ func exercise() -> bool:
 
 func _place(room: String = "r3", x: float = 125.0) -> void:
 	trip = Run.new()
-	trip.start(7726,{})
+	trip.start(7726,{},Gen.M35)
 	trip.current = room
 	trip.visits[room] = Run.Visit.new()
 	trip.position = Vector2(x,239)

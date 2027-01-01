@@ -604,7 +604,7 @@ func _item5_shop_write_failure_atomicity() -> void:
 	var clean_meta: Dictionary = SaveManager.default_meta()
 	SaveManager.save_meta(2, clean_meta)
 	var r := Run.new()
-	r.start(7726, clean_meta, Gen.CURRENT, 0, Run.VERSION)
+	r.start(7726, clean_meta, Gen.M35, 0, Run.VERSION)
 	r.current = _find(r, Gen.SHOP)
 	r.visits[r.current] = Run.Visit.new()
 	r.state.coins = 100

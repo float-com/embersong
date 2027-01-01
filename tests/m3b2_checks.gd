@@ -427,7 +427,7 @@ func _item2_shop_and_chest_failure_modal() -> void:
 
 	var make_shop_builder := func() -> Builder:
 		var r := Run.new()
-		r.start(7726, clean_meta, Gen.CURRENT, 0, Run.VERSION)
+		r.start(7726, clean_meta, Gen.M35, 0, Run.VERSION)
 		r.current = _find(r, Gen.SHOP)
 		r.visits[r.current] = Run.Visit.new()
 		r.state.coins = 100

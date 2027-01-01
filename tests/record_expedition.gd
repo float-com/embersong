@@ -42,6 +42,14 @@ func _launch() -> void:
 	_drive(0)
 	_jump(false)
 	get_tree().paused = false
+	HitstopManager.clear()
+	# Flush the Vorbis player while Movie Maker still pumps audio. Keep the
+	# last picture visible through the 360 ms fade, even on a failed take.
+	app.process_mode = Node.PROCESS_MODE_DISABLED
+	SfxSynth.stop_bgm()
+	await get_tree().create_timer(.52,true,false,true).timeout
+	for frame: int in 6:
+		await get_tree().process_frame
 	app.free()
 	SaveManager.configure_directory(original)
 	for file: String in DirAccess.get_files_at(temp):

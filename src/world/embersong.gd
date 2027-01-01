@@ -103,7 +103,7 @@ func _reveal() -> void:
 
 
 func _uses_hub_flow() -> bool:
-	return expedition_version >= Run.VERSION and layout_version >= Generator.CURRENT
+	return expedition_version >= Run.VERSION and layout_version >= Generator.M35
 
 
 func _select(index: int) -> void:

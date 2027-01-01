@@ -146,6 +146,10 @@ func _physics_process(delta: float) -> void:
 
 func _draw() -> void:
 	if intact and solid_floor:
+		for mote: int in 7:
+			var t := fposmod(_clock*.64+mote*.37,1.0)
+			var x := 9+mote*8+roundf(sin(mote+t*5)*2)
+			draw_rect(Rect2(x,16+floorf(t*21),2 if mote%3==0 else 1,1),Color(1.5,1.13,.6,.9*(1.0-t)))
 		# Soft cellar glow seeping upward through the hairline stone fissures.
 		var pulse: float = 0.16 + 0.10 * sin(_clock * 3.4 + float(slab_index))
 		for i: int in 3:

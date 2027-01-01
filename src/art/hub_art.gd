@@ -134,7 +134,21 @@ static func _bay() -> Image:
 		_line(i, x + 5, 67, x + 12, 73, RUSSET)
 		_line(i, x + 12, 73, x + 19, 67, RUSSET)
 		_stud(i, x + 12, 67, 2, BRASS)
-	_band(i, 0, 51, 144, [INK, BRASS, ROSE, INK])
+	# Window bounce on the lower lip, lanterns at the ends rake the bevel.
+	for x: int in 144:
+		var light := pow(absf(x-72)/72.0,1.5)
+		var copper := Color("#62303b").lerp(Color("#ffab60"),light)
+		_rect(i,x,52,1,3,copper.darkened(.4))
+		_rect(i,x,52,1,1,copper)
+		_rect(i,x,55,1,2,Color("#200f22"))
+		_rect(i,x,76,1,2,copper)
+		_rect(i,x,78,1,1,copper.lightened(.16))
+		_rect(i,x,79,1,5,Color("#251426"))
+		_rect(i,x,84,1,1,Color("#607389").lerp(copper,light))
+		_rect(i,x,85,1,4,Color("#30172b"))
+		if x%24 in [2,21]:
+			_rect(i,x,58,1,17,copper)
+	_band(i, 0, 50, 144, [INK, BRASS])
 	return i
 
 
@@ -173,7 +187,8 @@ static func _pillar() -> Image:
 		_band(i, 28, y, 28, [INK, BRASS, Color("#632432"), GOLD.darkened(0.32), INK])
 	for j: int in 5:
 		var w := 39 - j * 5
-		_band(i, 42 - w, 10 + j * 7, w * 2, [INK, RUSSET, ROSE, Color("#5c2030"), INK])
+		_band(i, 42 - w, 10 + j * 7, w * 2, [INK, BRASS, RUSSET, ROSE, Color("#4b1b2a"), Color("#211325"), INK])
+		_rect(i,42-w+5,11+j*7,w*2-10,1,Color("#ffb16d").darkened(.30-j*.062))
 		for d: int in [-1, 1]:
 			_panel(i, 38 + (w - 5) * d, 9 + j * 7, 8, 8, ROSE, BRASS)
 			_line(i, 42 + d * (w - 2), 15 + j * 7, 42 + d * 10, 50, Color("#8d3532"), 3)
@@ -236,7 +251,13 @@ static func _gallery() -> Image:
 	for x: int in range(9, 240, 12):
 		_panel(i, x, 3, 12, 9, Color("#5d2330"), BRASS)
 	_band(i, 0, 0, 248, [GOLD, RUSSET, ROSE, INK])
-	_band(i, 2, 11, 244, [INK, ROSE, BRASS, INK])
+	_band(i, 2, 11, 244, [INK, ROSE, BRASS, INK, Color("#241323"), INK, Color("#130e1caa")])
+	for x: int in 248:
+		var beam := clampf(1.0-absf(x-124)*.011,0,1)
+		_rect(i,x,0,1,1,GOLD.lerp(SILK,beam))
+		if x%12==3 and x>10 and x<237:
+			_rect(i,x,4,1,5,Color("#db8150"))
+			_rect(i,x+7,4,2,6,Color("#361527"))
 	for d: int in [-1, 1]:
 		for k: int in 3:
 			var x := 124 + d * 107

@@ -1,5 +1,6 @@
 extends Node2D
 
+const FamilyArt = preload("res://src/art/tribe_slime_art.gd")
 const Bestiary := preload("res://src/art/night_bestiary.gd")
 const Pixel := preload("res://src/art/procedural_pixel_factory.gd")
 const Layers := preload("res://src/core/collision_layers.gd")
@@ -9,6 +10,8 @@ const Constants := preload("res://src/core/combat_constants.gd")
 const Weapons := preload("res://src/core/weapon_catalog.gd")
 const Synergy := preload("res://src/core/synergy_catalog.gd")
 
+const ROCK_GRAVITY := 580.0
+var rock := false
 var arrow: bool = false
 var passed: bool = false
 var damage: float = 13.0
@@ -47,6 +50,32 @@ func launch(direction: Vector2, source: Node2D, player: Node2D, piercing: bool =
 		_arm_arrow()
 
 
+static func rock_velocity(start: Vector2, target: Vector2) -> Vector2:
+	var distance := target-start
+	var time := clampf(absf(distance.x)/264.0,.46,1.05)
+	# A dash during lock-on can carry the player beyond the original range.
+	# Bound the launch itself. Reflecting the vector still retraces the arc.
+	var speed_x := clampf(distance.x/time,-Constants.ROCK_MAX_HORIZONTAL,Constants.ROCK_MAX_HORIZONTAL)
+	return Vector2(speed_x,distance.y/time-ROCK_GRAVITY*time*.5)
+
+
+func throw_rock(target: Vector2, source: Node2D, player: Node2D, power: float) -> void:
+	_source = source
+	_player = player
+	damage = power
+	_heading = rock_velocity(global_position,target)
+	_arm_rock()
+
+
+func _arm_rock() -> void:
+	rock = true
+	_sprite.texture = FamilyArt.rock()
+	_sprite.rotation = _heading.angle()
+	_sprite.modulate = Color(1.34,1.0,.86)
+	_light.color = Color("#ff7736")
+	_light.texture_scale = .33
+
+
 func _arm_arrow() -> void:
 	arrow = true
 	damage = Constants.ARROW_DAMAGE
@@ -58,7 +87,7 @@ func _arm_arrow() -> void:
 
 
 func snapshot(foes: Array) -> Dictionary:
-	var data: Dictionary = {"kind":"arrow" if arrow else "wisp","passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
+	var data: Dictionary = {"kind":"rock" if rock else ("arrow" if arrow else "wisp"),"passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
 		"life":_life,"owner":foes.find(_source),"reflected":reflected,"damage":damage}
 	if reflected and not _parry_synergies.is_empty():
 		var names: Array[String] = []
@@ -83,6 +112,8 @@ func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
 			_parry_synergies.append(StringName(s))
 	if data.kind == "arrow":
 		_arm_arrow()
+	elif data.kind == "rock":
+		_arm_rock()
 	if data.has("damage"):
 		# Preserves exact scaled / already-reflected damage without double-multiplying!
 		damage = float(data.damage)
@@ -111,6 +142,11 @@ func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 	damage *= damage_multiplier
 	_life = 3.2
 	_heading = -_heading
+	# Constant gravity is time-reversible. Reversing both components retraces
+	# the full arc, including the ascent from a lower platform.
+	if rock:
+		_reflected_color()
+		return true
 	if _is_live_enemy(_source):
 		_heading = (_enemy_center(_source) - global_position).normalized()
 		# A three-flame volley is one telegraph. Deflecting it dispels its
@@ -147,6 +183,8 @@ func hit_enemy(target: Node2D) -> bool:
 		true, _player, &"parry"
 	))
 	if applied > 0.0:
+		if rock and _is_live_enemy(target):
+			target.call(&"parry_stun",1.15)
 		if is_instance_valid(_player) and not _parry_synergies.is_empty() and _player.has_method(&"apply_parry_synergies"):
 			_player.call(&"apply_parry_synergies", target, _parry_synergies)
 		if is_instance_valid(_player) and _player.has_method(&"credit_rally"):
@@ -168,7 +206,7 @@ func _physics_process(delta: float) -> void:
 	var seek_target: Node2D = _source if reflected and _is_live_enemy(_source) else _player
 	if reflected and seek_target == _player:
 		seek_target = _nearest_target()
-	if is_instance_valid(seek_target) and (not arrow or reflected):
+	if not rock and is_instance_valid(seek_target) and (not arrow or reflected):
 		var seek_position: Vector2 = _enemy_center(seek_target) if reflected else seek_target.global_position + Vector2(0, -14)
 		var desired: Vector2 = seek_position - global_position
 		if not desired.is_zero_approx():
@@ -180,6 +218,9 @@ func _physics_process(delta: float) -> void:
 	if arrow:
 		speed = Constants.ARROW_SPEED * (1.25 if reflected else 1.0)
 	var end: Vector2 = start + _heading * speed * delta
+	if rock:
+		end = start + _heading * delta + Vector2(0,ROCK_GRAVITY*.5*delta*delta)
+		_heading.y += ROCK_GRAVITY*delta
 	var query := PhysicsRayQueryParameters2D.create(start, end, Layers.WORLD)
 	var collision: Dictionary = get_world_2d().direct_space_state.intersect_ray(query)
 	if not collision.is_empty():
@@ -226,6 +267,9 @@ func _emit_trail() -> void:
 	effect.end_scale = Vector2.ONE * 0.23
 	effect.tint = Color(1.0, 0.63, 0.30, 0.55) if reflected else Color(0.55, 1.0, 0.85, 0.43)
 	effect.lifetime = 0.16
+	if rock:
+		effect.tint = Color(1.7,1.1,.24,.9) if reflected else Color(1.6,.36,.1,.74)
+		effect.lifetime = .12
 	if arrow:
 		effect.texture = Bestiary.arrow()
 		effect.tint = Color(1.7, 1.2, 0.4, 0.72) if reflected else Color(1.6,0.18,0.05,0.6)

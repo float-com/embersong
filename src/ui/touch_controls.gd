@@ -3,6 +3,7 @@ extends Control
 const UiType = preload("res://src/ui/ui_type.gd")
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
 const Player = preload("res://src/entities/player/player_controller.gd")
+const BossPatterns = preload("res://src/core/boss_patterns.gd")
 const Combat = preload("res://src/core/combat_constants.gd")
 const Armory = preload("res://src/art/armory_art.gd")
 const Weapons = preload("res://src/core/weapon_catalog.gd")
@@ -104,6 +105,45 @@ func button_visible(index: int) -> bool:
 	return false
 
 
+# Hand off only a live movement contact. Releases received during the
+# deferred door crossing must win over a stale position from the last tick.
+class Stick extends RefCounted:
+	var finger: int
+	var start: Vector2
+	var origin: Vector2
+	var travel: Vector2
+	var mode: String
+
+
+func active_stick() -> Stick:
+	if _joystick_id == NO_FINGER or not overlay_visible():
+		return null
+	var held := Stick.new()
+	held.finger = _joystick_id
+	held.start = _joystick_start
+	held.origin = _joystick_origin
+	held.travel = _joystick_travel
+	held.mode = joystick_mode
+	return held
+
+
+func continue_stick(held: Stick) -> void:
+	if held == null or not overlay_visible() or held.mode != joystick_mode:
+		return
+	_joystick_id = held.finger
+	_joystick_start = held.start
+	_joystick_origin = held.origin
+	_joystick_travel = held.travel
+	_update_steering(JOYSTICK_RADIUS * _layout_scale(UiType.safe_rect(get_viewport())))
+
+
+func _update_steering(radius: float) -> void:
+	var direction := _joystick_travel / radius
+	var magnitude := maxf((direction.length() - 0.10) / 0.90,0.0)
+	InputRouter.touch_move(direction.normalized() * magnitude)
+	queue_redraw()
+
+
 func set_overlay(enabled: bool) -> void:
 	_wanted = enabled
 	InputRouter.track_touch_overlay(self,enabled)
@@ -162,7 +202,17 @@ func combat_visibility(center: Vector2, radius: float) -> float:
 	if not is_instance_valid(boss) or not boss.is_visible_in_tree():
 		return 1.0
 	var target := boss.get_global_transform_with_canvas()*Vector2(0,-28)
-	return lerpf(0.35,1.0,smoothstep(radius+36.0,radius+114.0,center.distance_to(target)))
+	var fade := lerpf(0.35,1.0,smoothstep(radius+36.0,radius+114.0,center.distance_to(target)))
+	if "pillars" in boss:
+		var canvas := boss.get_canvas_transform()
+		for p: Dictionary in boss.get(&"pillars"):
+			if p.age<p.delay or p.age>=p.delay+p.warn+p.life:
+				continue
+			var feet := Vector2(p.x,BossPatterns.FLOOR_Y)
+			var tip := feet - Vector2(0,BossPatterns.PILLAR_HEIGHT if p.age>=p.delay+p.warn else 22.0)
+			var point := Geometry2D.get_closest_point_to_segment(center,canvas*feet,canvas*tip)
+			fade = minf(fade,lerpf(.33,1.0,smoothstep(radius+26,radius+76,center.distance_to(point))))
+	return fade
 
 
 func _process(delta: float) -> void:
@@ -179,7 +229,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch: InputEventScreenTouch = event as InputEventScreenTouch
 		InputRouter.observe_device(event)
-		handled = _press(touch.index, touch.position) if touch.pressed else _release(touch.index)
+		handled = _press(touch.index, touch.position) if touch.pressed and not touch.canceled else _release(touch.index)
 	elif event is InputEventScreenDrag:
 		var drag: InputEventScreenDrag = event as InputEventScreenDrag
 		handled = _drag(drag.index, drag.position)
@@ -213,12 +263,21 @@ func _draw() -> void:
 			_draw_key(index,_button_center(index,safe,k),hero,k)
 
 
+func stick_visibility(anchor: Vector2, radius: float) -> float:
+	if not is_instance_valid(player): return 1.0
+	var world := player.get_global_transform_with_canvas()
+	var body := Geometry2D.get_closest_point_to_segment(anchor,world*Vector2(0,-29),world*Vector2(0,-1))
+	return lerpf(.14,1.0,smoothstep(radius*.68,radius+54,anchor.distance_to(body)))
+
+
 func _draw_stick(safe: Rect2,k: float) -> void:
 	var held := _joystick_id != NO_FINGER
 	var anchor := _joystick_origin if held else _home(safe,k)
 	var radius := JOYSTICK_RADIUS*k
 	var alpha := control_opacity * (0.48 if not held and joystick_mode == "floating" else 1.0)
-	var ink := Color("#0d1827",0.65*alpha)
+	var visibility := stick_visibility(anchor,radius)
+	var ink := Color("#0d1827",0.65*alpha*visibility)
+	alpha *= lerpf(.22,1.0,visibility)
 	var axis := InputRouter.axis() if held else Vector2.ZERO
 	var down := Player._is_intentional_down(axis)
 	draw_circle(anchor,radius,ink,true,-1,true)
@@ -236,6 +295,7 @@ func _draw_stick(safe: Rect2,k: float) -> void:
 		var side := dir.orthogonal()*(10 if lit else 6)*k
 		draw_colored_polygon(PackedVector2Array([tip,base+side,base-side]),Color(ACCENT if lit else JADE,alpha))
 	var knob := anchor + _joystick_travel * 0.62
+	alpha *= lerpf(.53,1.0,visibility)
 	draw_circle(knob,27*k,Color("#091324",alpha*0.8),true,-1,true)
 	draw_circle(knob,24*k,Color(ACCENT if down else JADE,alpha*(0.86 if held else 0.52)),true,-1,true)
 	draw_arc(knob,21*k,-2.65,-0.45,24,Color(BUTTON_TEXT,alpha*0.78),1.8*k,true)
@@ -271,7 +331,14 @@ func _draw_key(index: int, center: Vector2, hero: Vector2,k: float) -> void:
 		draw_circle(center,radius,Color(tint,0.32*pressure),true,-1,true)
 		draw_arc(center,radius+(1.0-flash)*7*k,0,TAU,48,Color(BUTTON_TEXT,maxf(pressure,flash)),2.4*k,true)
 	draw_arc(center,radius,0,TAU,56,Color(tint,opacity*(1.0 if index < 4 or interact or charged else 0.78)),2*k,true)
-	draw_arc(center,radius-4*k,-2.45,-0.68,28,Color(tint,opacity*0.56),1.3*k,true)
+	if index == 1:
+		for n: int in 2:
+			var from := -2.58+n*1.06
+			var lit := n < 2-player.air_jumps_used
+			draw_arc(center,radius+4*k,from,from+0.94,18,Color("#0b131a",opacity),6*k,true)
+			draw_arc(center,radius+4*k,from,from+0.94,18,Color(JADE if lit else Color("#716768"),opacity),3.7*k,true)
+	else:
+		draw_arc(center,radius-4*k,-2.45,-0.68,28,Color(tint,opacity*0.56),1.3*k,true)
 	if remaining > 0 and remaining < 1:
 		draw_arc(center,radius-4*k,-PI*0.5,-PI*0.5+TAU*(1-remaining),52,Color(ACCENT,opacity),3*k,true)
 	var icon := _icon(index)
@@ -399,10 +466,7 @@ func _drag(finger: int, at: Vector2) -> bool:
 		var radius: float = JOYSTICK_RADIUS * k
 		var travel := (at-_joystick_start) * (1.7 if joystick_mode == "floating" else 1.0)
 		_joystick_travel = travel.limit_length(radius)
-		var direction: Vector2 = _joystick_travel / radius
-		var magnitude: float = maxf((direction.length() - 0.10) / 0.90, 0.0)
-		InputRouter.touch_move(direction.normalized() * magnitude)
-		queue_redraw()
+		_update_steering(radius)
 		return true
 	return _fingers.has(finger)
 

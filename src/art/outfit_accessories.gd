@@ -65,9 +65,9 @@ static func details(id: StringName) -> PackedStringArray:
 static func attach(body: Sprite2D, layers: Array[Sprite2D], clip: Rig.Clip, pose: StringName,
 		frame: int, id: StringName, seconds: float, enhanced: bool) -> void:
 	if layers.is_empty():
-		for i: int in 2:
+		for i: int in 3:
 			var layer := Sprite2D.new()
-			layer.name = "Mantle" if i == 0 else "Headdress"
+			layer.name = ["Mantle","Headdress","Cuff"][i]
 			layer.show_behind_parent = i == 0
 			layer.use_parent_material = true
 			layer.light_mask = body.light_mask
@@ -93,6 +93,34 @@ static func attach(body: Sprite2D, layers: Array[Sprite2D], clip: Rig.Clip, pose
 		layer.flip_h = body.flip_h
 		layer.position = (socket - Vector2(clip.frame_size) * 0.5) * Vector2(-1 if body.flip_h else 1, 1)
 		layer.self_modulate = body.self_modulate
+	var cuff := layers[2]
+	cuff.visible = clip.wrist_anchors.size() == clip.textures.size() and clip.grip_anchors.size() == clip.textures.size()
+	if cuff.visible:
+		var wrist := clip.wrist_anchors[clip.index_for(frame)]
+		var axis := wrist.direction_to(clip.grip_anchors[clip.index_for(frame)])
+		var mirror := Vector2(-1 if body.flip_h else 1, 1)
+		cuff.texture = _cuff(id)
+		cuff.position = (wrist-axis*2.2-Vector2(clip.frame_size)*.5).round()*mirror
+		cuff.rotation = (axis*mirror).angle()
+		cuff.self_modulate = body.self_modulate
+
+
+static func _cuff(id: StringName) -> ImageTexture:
+	var key := "%s/cuff"%id
+	if not _cache.has(key):
+		var b := new(Vector2i(10,12),Vector2(5,6))
+		var ink := colors(id)
+		b.dot(Vector2(-2,-4),ink[0],4,8)
+		b.dot(Vector2(-1,-4),ink[2],2,8)
+		b.dot(Vector2(0,-3),ink[3],1,3)
+		if id in [O.REINDEER_ID,O.PAJAMAS_ID]:
+			for y: int in [-3,0,3]: b.oval(Vector2(-2,y),Vector2(2,2),SILK)
+		elif id in [O.SHRINE_ID,O.DEFAULT_ID]:
+			b._flower(Vector2(-1,3),2,ink[1],ink[3])
+		else:
+			b.glint(Vector2(-1,2),3,ink[3])
+		_cache[key] = ImageTexture.create_from_image(b.image)
+	return _cache[key]
 
 
 static func _layer(id: StringName, index: int, phase: int, enhanced: bool) -> ImageTexture:
@@ -329,20 +357,21 @@ func _hat(id: StringName, sway: int, wave: int) -> void:
 				oval(Vector2(-9 + i * 3, 1), Vector2(2, 1), Color.WHITE)
 			_line(Vector2(-6, 0), Vector2(-14, -10), 2, INK)
 			_line(Vector2(-11, -6), Vector2(-21, -6), 2, INK)
-			_line(Vector2(-16, -6), Vector2(-18, -12), 1, INK)
+			_line(Vector2(-16, -6), Vector2(-22, -15), 2, INK)
+			_snow(Vector2(-22, -15), 4, Color("#86daff"),SILK)
 			_flower(Vector2(-14, -10), 3, RED, PALE)
 			_flower(Vector2(-20, -6), 2, RED, SILK)
 			_flower(Vector2(-9, -2), 5, Color("#ed4779"), SILK)
 			_snow(Vector2(7, -3), 6, Color("#71b9ff"), Color.WHITE)
 		O.NETHER_ID:
 			for s: int in SIDES:
-				_flame(Vector2(16 * s, -2 + sway * s), 1.1, wave * s, colors(id))
+				_flame(Vector2(17 * s, -3 + sway * s), 1.25, wave * s, colors(id))
 			oval(Vector2(5, -2), Vector2(3, 5), INK)
 			_line(Vector2(2, -6), Vector2(8, -6), 2, GOLD)
 			_line(Vector2(5, -5), Vector2(5, 3), 2, GOLD)
 			glint(Vector2(5, -1), 3, MINT)
 		O.LANTERN_ID:
-			_lamp(Vector2(0, -11), 1.1, wave)
+			_lamp(Vector2(0, -13), 1.2, wave)
 			for s: int in SIDES:
 				_line(Vector2(0, -3), Vector2(13 * s, -6), 3, INK)
 				_line(Vector2(0, -3), Vector2(13 * s, -6), 1, GOLD)
@@ -354,24 +383,27 @@ func _hat(id: StringName, sway: int, wave: int) -> void:
 		O.ECLIPSE_ID:
 			crown(id, Vector2(-2, -4), 1.4, wave)
 		O.SHRINE_ID:
-			_bow(Vector2(-7, -5), 1.27)
+			_bow(Vector2(-9, -7), 1.43)
+			ribbon(Vector2(-14,-7),Vector2(-31,0),Vector2(-23,8),Vector2(-34,8+sway),4,SILK)
 			_flower(Vector2(-7, -4), 4, Color("#ef3656"), SILK)
 		O.PAJAMAS_ID:
-			_cap(Vector2(0, -1), 1.1, wave)
+			_cap(Vector2(0, -1), 1.24, wave)
 			# The ghost mask hangs on the band, leaving both eyes free.
 			oval(Vector2(-3, -2), Vector2(7, 4), INK)
 			oval(Vector2(-3, -2), Vector2(6, 3), Color("#fff0df"))
 			dot(Vector2(-6, -3), INK, 2, 3)
 			dot(Vector2(-1, -3), INK, 2, 3)
 		O.REINDEER_ID:
-			_antlers(Vector2(0, -4), 1.12)
+			_antlers(Vector2(0, -4), 1.26)
 			_line(Vector2(-11, -2), Vector2(9, 0), 2, RED)
 			for s: int in SIDES:
 				var tip := Vector2(s * 14 + sway, 6 + s * wave)
 				_line(Vector2(s * 8, -4), tip, 2, RED)
 				_bell(tip, 1.1, s == wave)
 		_:
-			_flower(Vector2(-10, -2), 5, RED, Color("#ff9484"))
+			_line(Vector2(-8,-3),Vector2(-18,-9),2,INK)
+			_flower(Vector2(-17,-9),3,RED,PALE)
+			_flower(Vector2(-11, -3), 6, RED, Color("#ff9484"))
 			_flower(Vector2(-6, -7), 3, Color("#fc5347"), PALE)
 			_line(Vector2(-10, 3), Vector2(-13 + wave, 11), 1, GOLD)
 			oval(Vector2(-13 + wave, 11), Vector2(1, 2), RED)
@@ -385,7 +417,7 @@ func _mantle(id: StringName, sway: int, wave: int, enhanced: bool) -> void:
 		O.DEFAULT_ID, O.TRIAL_ID:
 			var snow: bool = id == O.TRIAL_ID
 			for s: int in SIDES:
-				var tip := Vector2(-45 + s * 4, 20 + s * 14 + sway * 2)
+				var tip := Vector2(-45 + s * 4, (13 + s*20 if snow else 21+s*12) + sway*2)
 				var a := Vector2(-23, 18 - s * 19)
 				var b := Vector2(-31 + sway, 31 + s * 11)
 				var width: float = 10 if snow else 7
@@ -414,7 +446,7 @@ func _mantle(id: StringName, sway: int, wave: int, enhanced: bool) -> void:
 			_arc(neck, Vector2(29, 29), -2.9, 2.1, Color("#ff173ecf"), 2)
 			_arc(neck, Vector2(32, 32), -2.6, -0.18, Color("#ff4a55d0"))
 			for s: int in SIDES:
-				var v := Vector2(s * (1.0 if enhanced else 0.58), 1)
+				var v := Vector2(s * (1.0 if enhanced else 0.78), 1)
 				var tip := neck + Vector2(46 + sway, -29 if enhanced else -19) * v
 				var fold := neck + Vector2(24, 5 + wave) * v
 				var low := neck + Vector2(35 + sway, 26) * v
@@ -429,7 +461,7 @@ func _mantle(id: StringName, sway: int, wave: int, enhanced: bool) -> void:
 					glint(point, 2, RED)
 		O.SHRINE_ID:
 			for s: int in SIDES:
-				var tip := neck + Vector2(s * 32 + sway, 6 + s * wave)
+				var tip := neck + Vector2(s * 35 + sway, 8 + s * wave)
 				var a := neck + Vector2(s * 14, -2)
 				var b := tip + Vector2(-6 * s, 9)
 				ribbon(neck, a, b, tip, 6, RED)
@@ -450,6 +482,8 @@ func _mantle(id: StringName, sway: int, wave: int, enhanced: bool) -> void:
 				dot(start, SILK, width + 1)
 				_line(start + Vector2(width, 0), start + Vector2(0, width), 1, PALE)
 				dot(start + Vector2(0, width), SILK, width + 1)
+			ribbon(neck,Vector2(-20,8),Vector2(-17,31),Vector2(-33+sway,25),8,Color("#da8f6c"))
+			oval(Vector2(-34+sway,25),Vector2(6,5),SILK)
 			glint(Vector2(-27 + sway, -4), 4, GOLD)
 			glint(Vector2(-22, 12 + sway), 3, SILK)
 		O.REINDEER_ID:

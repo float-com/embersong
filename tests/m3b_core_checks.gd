@@ -266,7 +266,7 @@ func _soul_furnace_and_economy() -> void:
 	# Max upgrades apply deterministically into a fresh v3 run:
 	# 4 flasks, 90 starting coins, 2 shop rerolls, guaranteed +1 temper on main weapon (NEVER Umbrella!)
 	var max_run := Run.new()
-	max_run.start(7726, after_all, Gen.CURRENT, 0, Run.VERSION)
+	max_run.start(7726, after_all, Gen.M35, 0, Run.VERSION)
 	_check(max_run.state.flask_limit == 4 and max_run.state.flasks_remaining == 4
 		and max_run.state.coins == 90 and max_run.starting_coins_granted == 90
 		and max_run.shop_rerolls_left == 2 and is_equal_approx(max_run.retained_fraction, 0.40),

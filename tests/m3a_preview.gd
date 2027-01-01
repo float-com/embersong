@@ -4,12 +4,12 @@ extends "res://tests/dungeon_preview.gd"
 
 
 func _sequence() -> bool:
-	app.layout_version = Gen.CURRENT
+	app.layout_version = Gen.M35
 	app._select(1)
 	game = app.dungeon
 	run = game.run
 	hero = game.level.player
-	if run.map.layout != Gen.CURRENT or run.map.rooms.size() != 15:
+	if run.map.layout != Gen.M35 or run.map.rooms.size() != 15:
 		return false
 	await _ticks(4)
 	run.state.take_relic(Relics.TRAIL)

@@ -131,8 +131,8 @@ func _generator_craft() -> void:
 	var any_synergies: bool = false
 	for idx: int in 50:
 		var s: int = 7726 + idx * 73
-		gen.generate(s)
-		clone.generate(s)
+		gen.generate(s, Gen.M35)
+		clone.generate(s, Gen.M35)
 		var scrolls: int = 0
 		var reforges: int = 0
 		for area: Gen.Room in gen.rooms.values():
@@ -165,7 +165,7 @@ func _save_and_audio() -> void:
 		"M2 legacy save migrates cleanly with M3.5 defaults")
 	# 2. M3.5 full state round-trips and catches tampering
 	var trip := Run.new()
-	trip.start(7726, {})
+	trip.start(7726, {}, Gen.M35)
 	trip.state.take_scroll(Synergy.CRIMSON)
 	trip.state.take_scroll(Synergy.NETHER)
 	trip.state.equip_weapon(0, Weapons.MAIN_ID, 2, Weapons.CRUEL, [Synergy.COAT_OIL, Synergy.VS_BURN])

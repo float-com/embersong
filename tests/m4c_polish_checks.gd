@@ -90,7 +90,7 @@ func _shop_trial(layer: String) -> void:
 	var clean:=SaveManager.default_meta()
 	_check(SaveManager.save_meta(2,clean)==OK,"shop meta")
 	var r:=Run.new()
-	r.start(7726,clean,Gen.CURRENT,0,Run.VERSION)
+	r.start(7726,clean,Gen.M35,0,Run.VERSION)
 	r.current=_find(r,Gen.SHOP)
 	r.visits[r.current]=Run.Visit.new()
 	r.state.coins=100

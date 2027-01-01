@@ -21,6 +21,7 @@ var staff: bool = false
 var survey: bool = false
 var speedrun: bool = false
 var last_danger: int = -50
+var last_chase_hop: int = -50
 
 
 func _configure() -> void:
@@ -39,6 +40,8 @@ func _configure() -> void:
 	survey = tour or "--survey" in OS.get_cmdline_user_args()
 	staff = "--staff" in OS.get_cmdline_user_args()
 	speedrun = "--rush" in OS.get_cmdline_user_args()
+	# Historical routing, room ids and settlement assertions belong to v3.
+	app.layout_version = Gen.M35
 	app.expedition_version = Builder.Run.LEGACY_V2
 	app.fixed_seed = "7729" if survey else "7726"
 
@@ -235,7 +238,13 @@ func _go(x: float, y: float = 240) -> void:
 			_drive(0)
 			await _tick(5)
 			return
-		if hero.is_on_floor() and p.y<y-3:
+		if hero.is_on_floor() and hero.is_on_wall() and dir!=0.0 and ticks-last_chase_hop>24:
+			last_chase_hop = ticks
+			_drive(dir)
+			_jump(true)
+			await _tick(3)
+			_jump(false)
+		elif hero.is_on_floor() and p.y<y-3:
 			_drive(0,true)
 			_jump(true)
 			await _tick()
@@ -281,12 +290,71 @@ func _step_up(x: float, y: float) -> Vector2:
 	return waypoint
 
 
+# Aim through the actual slab over the sealing floor, including the
+# asymmetric approach where part of the opening sits above a stair.
+func _chase_crypt(below: bool, toward: float) -> void:
+	var room := game.run.room()
+	var slab := room.slabs[0]
+	var slit := float(slab.get_center().x)+9.0
+	var start_y := float(slab.position.y)
+	if not hero.is_on_floor():
+		_drive(clampf((slit-hero.position.x)/16.0,-1,1))
+		_jump(false)
+		await _tick()
+		return
+	if below and hero.position.y<start_y-2:
+		_drive(0,true)
+		_jump(true)
+		await _tick()
+		_jump(false)
+		return
+	var delta := slit-hero.position.x
+	if absf(delta)>7:
+		_drive(clampf(delta/20.0,-1,1))
+		if hero.is_on_wall() and ticks-last_chase_hop>24:
+			last_chase_hop = ticks
+			_jump(true)
+			await _tick(3)
+			_jump(false)
+		await _tick()
+		return
+	_drive(0)
+	if below:
+		if not hero._action_available():
+			await _tick()
+			return
+		_jump(true)
+		await _tick(11)
+		_jump(false)
+		_drive(0,true)
+		await _tick()
+		_jump(true)
+		await _tick(2)
+		_jump(false)
+		_drive(0)
+		await _tick(19)
+		print("CHASE_DIVE ",game.run.current," ",hero.position)
+	else:
+		_jump(true)
+		for j: int in 48:
+			if bad: return
+			await _tick()
+			if j>2 and hero.is_on_floor(): break
+			if j>1 and hero.velocity.y>=0 and hero.air_jumps_used==0: _jump(true)
+			if hero.position.y<start_y-7:
+				_drive(toward)
+		_jump(false)
+
+
 func _fight(urgent: bool = true, spend_q: bool = true) -> void:
 	if bad:
 		return
 	var state := hero.state
 	var fan: bool = state.drawn_weapon()==Weapons.FAN
 	var reach: float = 105 if fan else (58 if state.drawn_weapon()==Weapons.SCYTHE else 38)
+	var prior_x := hero.position.x
+	var prior_dir := 0.0
+	var stalled := 0
 	for i: int in 3600:
 		if bad:
 			return
@@ -299,16 +367,32 @@ func _fight(urgent: bool = true, spend_q: bool = true) -> void:
 		var nearest: Enemy
 		var best := INF
 		var marks := 0
+		var leading := INF
+		if game.level.room.is_wing():
+			for foe: Enemy in game.level.foes:
+				if foe.is_alive(): leading = minf(leading,foe.position.x)
 		for foe: Enemy in game.level.foes:
 			if foe.is_alive():
 				var diff: Vector2 = foe.position - hero.position
 				var dist: float = absf(diff.x) + absf(diff.y)*1.18
+				# Finish high perches before sprinting another screen east.
+				if game.level.room.is_wing() and diff.y < -90 and absf(diff.x) < 126:
+					dist = absf(diff.x)*.7 - diff.y*.28
+				if foe.position.y>Gen.FLOOR_Y+22.0 and hero.position.y<=Gen.FLOOR_Y+20:
+					dist += 155
 				if foe.kind==Enemy.MAGE:
 					dist *= 0.85
+				if foe.position.x>leading+242:
+					dist += 1250
 				if dist<best:
 					best=dist
 					nearest=foe
 				marks += foe.blossom.stacks
+		if not game.level.room.crypts.is_empty():
+			var under := nearest.position.y>Gen.FLOOR_Y+22.0
+			if under != (hero.position.y>Gen.FLOOR_Y+20.0):
+				await _chase_crypt(under,signf(nearest.position.x-hero.position.x))
+				continue
 		var d := nearest.combat_center()-hero.combat_center()
 		var h := absf(d.x)
 		var face := signf(d.x)
@@ -327,6 +411,21 @@ func _fight(urgent: bool = true, spend_q: bool = true) -> void:
 				or (gadget==Gadgets.SEAL and marks>=2)
 				or (gadget==Gadgets.BOMB and h>48 and h<171 and hero.facing==face and line)):
 				_act(&"gadget_1" if k==0 else &"gadget_2")
+		# Only assist a held chase against a real riser. Do not interrupt
+		# stationary attacks, intentional drops, hit reactions or air control.
+		var blocked := dx!=0.0 and dx==prior_dir and absf(hero.position.x-prior_x)<.35
+		prior_x = hero.position.x
+		prior_dir = dx
+		stalled = stalled+1 if blocked and hero.is_on_floor() and hero.is_on_wall() else 0
+		if stalled>=2 and ticks-last_chase_hop>=24 and hero._action_available() and h>reach:
+			last_chase_hop = ticks
+			stalled = 0
+			print("CHASE_HOP tick=",ticks," at=",hero.position," room=",game.run.current," dx=",dx)
+			_drive(dx)
+			_jump(true)
+			await _tick(3)
+			_jump(false)
+			continue
 		if _danger(dx):
 			await _tick()
 			continue
@@ -355,7 +454,7 @@ func _fight(urgent: bool = true, spend_q: bool = true) -> void:
 				await _tick()
 				_jump(false)
 				continue
-		elif hero.velocity.y>=0 and d.y< -15 and not hero._air_jump_used and not hero.is_on_floor():
+		elif hero.velocity.y>=0 and d.y< -15 and hero.air_jumps_used<(2 if game.level.room.is_wing() else 1) and not hero.is_on_floor():
 			_jump(true)
 		elif hero.velocity.y>=0:
 			_jump(false)
@@ -365,6 +464,10 @@ func _fight(urgent: bool = true, spend_q: bool = true) -> void:
 			_status()
 	_jump(false)
 	_drive(0)
+	if not bad and not game.level.room.crypts.is_empty() and hero.position.y>Gen.FLOOR_Y+20:
+		for i: int in 90:
+			await _chase_crypt(false,1)
+			if bad or hero.position.y<=Gen.FLOOR_Y: break
 	if not bad and game.level.enemies_left()>0:
 		_error("battle timed out")
 	await _tick(25)

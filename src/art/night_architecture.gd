@@ -89,8 +89,8 @@ static func _tiled_roof(b: Grid, crown: bool) -> void:
 			var ey := 8-roundi(u*u*u*5)
 			b.stroke([roundi(x*0.78),y,x,ey],AZURE,3)
 			b.stroke([roundi(x*0.78)+s,y+1,x+s,ey],LINTEL)
-			b.px(x-1,ey,BRASS,3,2)
-			b.px(x-1,ey,GOLD)
+			b.px(x-1,ey,Color("#614048"),3,2)
+			b.px(x-1,ey,Color("#94594d"))
 		var eaves: Array[int] = [0,peak,17*s,peak+h/3,34*s,-5,50*s,-2,61*s,-5,67*s,-11,69*s,-18]
 		b.stroke(eaves,LINTEL,5)
 		b.stroke(eaves,AZURE,3)

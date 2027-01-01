@@ -384,6 +384,15 @@ static func _slab(cracked: bool) -> Image:
 	for jx: int in [16, 32, 48]:
 		_rect(img, jx, 1, 1, 14, CRYPT_DARK)
 	if cracked:
+		# Leave real notches in the lip. Deep stepped faults stay legible in grayscale.
+		_rect(img, 0, 0, 64, 2, Color("#b8c7c2"))
+		for x: int in [10,26,45,55]:
+			_rect(img,x-1,0,3,2,Color.TRANSPARENT)
+			_line(img,Vector2i(x,2),Vector2i(x+3,6),CRYPT_DARK,3)
+			_line(img,Vector2i(x+3,6),Vector2i(x+1,11),CRYPT_DARK,2)
+			_line(img,Vector2i(x+1,11),Vector2i(x+4,15),CRYPT_DARK,3)
+			_line(img,Vector2i(x-2,2),Vector2i(x+1,6),Color("#afa796"),1)
+			_rect(img,x+3,14,3,2,Color.TRANSPARENT)
 		# Jagged spiritual stress fissures + pulsing golden-jade ruin rune
 		var pts: Array[Vector2i] = [
 			Vector2i(10, 2), Vector2i(18, 7), Vector2i(26, 4), Vector2i(32, 11),

@@ -80,11 +80,15 @@ func _draw_title(_at: Vector2) -> void:
 	var pad: bool = InputRouter.active_device == &"gamepad"
 	var touch: bool = _touch_shown and not pad
 	_panel(box,GOLD)
-	_label("无妄坡·" + Gen.NAMES[level.room.kind],pos+Vector2(14,26),18,TEXT,HORIZONTAL_ALIGNMENT_LEFT,_display)
+	var place: String = Gen.NAMES[level.room.kind]
+	if level.room.is_wing():
+		var act := level.room.act_index(level.player.position.x)
+		place = Gen.Wings.ACT_NAMES[level.room.kind][act]
+	_label("无妄坡·" + place,pos+Vector2(14,26),18,TEXT,HORIZONTAL_ALIGNMENT_LEFT,_display)
 	_label("舆图" if touch else ("View" if pad else "M"),pos+Vector2(box.size.x-14,25),14,JADE,HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_line(pos+Vector2(12,36),pos+Vector2(box.size.x-12,36),Color("#7c5043"))
 	Atlas.paint(self,run,Rect2(pos+Vector2(7,39),Vector2(box.size.x-14,box.size.y-45)),false,
-		int(level.foes.size() == level.room.spawns.size() and level.enemies_left() == 0))
+		int(level.foes.size() == level.room.spawns.size() and level.enemies_left() == 0),level.player.position.x)
 	if run.map.layout >= Gen.M3A:
 		_badge(box)
 	var pause := pause_box()
@@ -290,7 +294,7 @@ func _draw_abilities(at: Vector2) -> void:
 	var dock: Rect2 = _draw_ability_dock(at, true)
 	if _touch_shown or dock.size.x <= 0.0:
 		return
-	var keys: String = "F  互动      X  换手      空格  跳跃      Tab  舆图      Esc  暂停      F9  触控"
+	var keys: String = "F  互动      X  换手      空格  三连跳      Tab  舆图      Esc  暂停      F9  触控"
 	if InputRouter.active_device == &"gamepad":
 		keys = "左摇杆按下  互动     右摇杆按下  换手     View  舆图     Menu  暂停"
 	_label(keys, Vector2(at.x, dock.position.y + 79.0 if run.map.layout >= Gen.M3A else dock.position.y - 12.0), 14, TEXT, HORIZONTAL_ALIGNMENT_CENTER)

@@ -110,6 +110,7 @@ func sweep(direction: float, reach: float, age: float = 0.0, origin: Vector2 = V
 	_facing = direction
 	_ult_direction = direction
 	_ult_age = age
+	z_index = 1 # Keep windup tells visible as the spirit passes opponents.
 	_trail_left = 0.0
 	_light.color = Color("#ff8042") if _outfit_id == Outfits.DEFAULT_ID else wake_color
 	_light.height = 40.0
@@ -130,7 +131,7 @@ func _sweep_pose(progress: float) -> void:
 	# Reveal with light and opacity. Its pixel pitch stays exactly 1:1.
 	_sprite.modulate.a = (0.38 + 0.62 * smoothstep(0.0, 0.14, progress)) * (1.0 - smoothstep(0.79, 1.0, progress))
 	_light.energy = 0.72 + 1.98 * rise
-	_light.texture_scale = 0.91 + 0.96 * rise
+	_light.texture_scale = 0.65 + 0.63 * rise
 
 
 func _end_sweep() -> void:
@@ -138,6 +139,7 @@ func _end_sweep() -> void:
 		_wake.queue_free()
 	_wake = null
 	_ult_age = -1.0
+	z_index = 3
 	_sprite.texture = Pixel.ghost_frame(0)
 	_hat.texture = Accessories.companion(_outfit_id, 0)
 	_hat.visible = true

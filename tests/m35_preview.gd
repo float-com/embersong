@@ -9,12 +9,12 @@ const ClimbChain = preload("res://src/world/climb_chain.gd")
 
 
 func _sequence() -> bool:
-	app.layout_version = Gen.CURRENT
+	app.layout_version = Gen.M35
 	app._select(1)
 	game = app.dungeon
 	run = game.run
 	hero = game.level.player
-	if run.map.layout != Gen.CURRENT:
+	if run.map.layout != Gen.M35:
 		return false
 	await _ticks(4)
 	# Seed realistic mid-run build progression for HUD readability

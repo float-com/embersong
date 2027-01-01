@@ -10,7 +10,10 @@ const Synergy = preload("res://src/core/synergy_catalog.gd")
 
 const LEGACY: int = 1
 const M3A: int = 2
-const CURRENT: int = 3
+const M35: int = 3
+const SEAMLESS_V4: int = 4
+const CURRENT: int = SEAMLESS_V4
+const Wings = preload("res://src/core/wuwang_wings.gd")
 const CRYPT_Y: int = 320
 const CRYPT_DEPTH: int = 96
 const BIOME_OUTDOOR: int = 0
@@ -53,10 +56,15 @@ const ARCHER: int = 4
 const BAT: int = 5
 const SHIELD: int = 6
 const MAGE: int = 7
+const TORCH_BRUTE: int = 8
+const STONE_SLINGER: int = 9
+const PYRO_SLIME: int = 10
+const CRYO_SLIME: int = 11
 const SPIKES: int = 1
 const FIRE: int = 2
 const DANGER_HALF: int = 22
-const MONSTERS: Array[String] = ["巡夜阴兵","幽冥灯灵","赤面石魁","荒冢骨弓","赤煞扑翼","缚魂盾卫","冥火咒师"]
+const MONSTERS: Array[String] = ["巡夜阴兵","幽冥灯灵","赤面石魁","荒冢骨弓","赤煞扑翼","缚魂盾卫","冥火咒师",
+	"狂焰山魈","掷岩山魈","赤焰灵泥","玄冰灵泥"]
 const LORE: Array[StringName] = [&"moon_ferry", &"bamboo_guest", &"sea_lights"]
 
 class Site extends RefCounted:
@@ -85,6 +93,7 @@ class Room extends RefCounted:
 	var craft_v2: bool = false
 	var hazards: Array[Vector3i] = []
 	var waves: Array[int] = []
+	var acts: Array[int] = []
 	var chains: Array[Vector3i] = []
 	var slabs: Array[Rect2i] = []
 	var terraces: Array[Rect2i] = []
@@ -100,14 +109,23 @@ class Room extends RefCounted:
 	var offerings: Array[StringName] = []
 	var hidden_exit: String = ""
 
+	func is_wing() -> bool:
+		return layout == SEAMLESS_V4 and not acts.is_empty()
+
+	func act_index(x: float) -> int:
+		for i: int in range(acts.size()-1, 0, -1):
+			if x >= acts[i]:
+				return i
+		return 0
+
 	func is_expanded() -> bool:
 		return layout >= M3A
 
 	func has_craft() -> bool:
-		return layout >= CURRENT or (layout == M3A and craft_v2)
+		return layout >= M35 or (layout == M3A and craft_v2)
 
 	func has_sunken() -> bool:
-		return layout >= CURRENT and not crypts.is_empty()
+		return layout >= M35 and not crypts.is_empty()
 
 	func bottom_floor() -> int:
 		return CRYPT_Y if has_sunken() else FLOOR_Y
@@ -223,7 +241,9 @@ class Room extends RefCounted:
 			map["terraces"] = []
 			for step: Rect2i in terraces:
 				map.terraces.append([step.position.x, step.position.y, step.size.x])
-		if layout >= CURRENT:
+		if layout >= SEAMLESS_V4:
+			map["acts"] = acts.duplicate()
+		if layout >= M35:
 			map["depth"] = depth
 			map["floors"] = []
 			for seg: Rect2i in floor_segments:
@@ -317,8 +337,11 @@ func generate(run_seed: int, version: int = CURRENT, legacy_m35: bool = false) -
 		_loot[index] = _loot[pick]
 		_loot[pick] = held
 	if layout >= M3A:
-		_build_floor()
-		if layout >= CURRENT:
+		if layout == SEAMLESS_V4:
+			Wings.build(self)
+		else:
+			_build_floor()
+		if layout >= M35:
 			_decorate_craft_v3(run_seed)
 		elif craft_v2:
 			_decorate_m35_v2(run_seed)
@@ -520,6 +543,8 @@ func _decorate_craft_v3(run_seed: int) -> void:
 				prop.synergies = Synergy.roll_weapon_synergies(craft_rng, prop.rank, prop.item)
 			elif prop.kind == &"gadget":
 				prop.synergies = Synergy.roll_gadget_synergy(craft_rng, prop.item)
+		if area.is_wing():
+			continue
 		match area.kind:
 			BAMBOO_HALL:
 				area.depth = CRYPT_DEPTH
@@ -743,7 +768,7 @@ func _tower(area: Room) -> void:
 		area.spawns = [Vector3i(mid+128,158,WISP),Vector3i(62,63,ARCHER),Vector3i(mid-121,1,WISP)]
 
 
-func _new_room(type: String, cell: Vector2i) -> Room:
+func _new_room(type: String, cell: Vector2i, populate: bool = true) -> Room:
 	var room := Room.new()
 	room.kind = type
 	room.layout = layout
@@ -753,6 +778,8 @@ func _new_room(type: String, cell: Vector2i) -> Room:
 	room.variant = _rng.randi_range(0, 3)
 	rooms[room.id] = room
 	_occupied[cell] = true
+	if not populate:
+		return room
 	if layout >= M3A:
 		_populate_large(room)
 	else:
@@ -888,6 +915,8 @@ func reachable(include_secrets: bool = true) -> Array[String]:
 
 
 func valid_graph() -> bool:
+	if layout == SEAMLESS_V4:
+		return Wings.valid_graph(self)
 	var legacy: bool = layout == LEGACY
 	if rooms.size() < (9 if legacy else 15) or rooms.size() > (12 if legacy else 19):
 		return false
@@ -961,6 +990,8 @@ static func _simulate(rise: int) -> float:
 static func valid_dimensions(room: Room) -> bool:
 	if room.layout == LEGACY:
 		return true
+	if room.is_wing():
+		return room.width >= 1920 and room.width <= 2880 and room.height >= 320 and room.height <= 384 and room.depth in [0, CRYPT_DEPTH]
 	if room.kind in [BAMBOO_HALL, AMBUSH, ELITE]:
 		return room.width >= 960 and room.width <= 1280 and room.height >= 320 and room.height <= 384 and room.depth in [0, CRYPT_DEPTH]
 	if room.vertical():
@@ -1496,7 +1527,7 @@ static func _compute_jumps_diag(room: Room, broken_slabs: Array[int]) -> String:
 		for spawn: Vector3i in room.spawns:
 			if spawn.x < 24 or spawn.x > room.walk_end() - 8 or spawn.y <= room.bounds().position.y or spawn.y > room.bottom_floor():
 				return "broken=%s bad_spawn=%s" % [str(broken_slabs), str(spawn)]
-			if spawn.z < GUARD or spawn.z > MAGE:
+			if spawn.z < GUARD or spawn.z > (CRYO_SLIME if room.layout == SEAMLESS_V4 else MAGE):
 				return "broken=%s bad_spawn_kind=%s" % [str(broken_slabs), str(spawn)]
 		if room.kind == AMBUSH:
 			if room.waves.size() not in [2,3] or room.wave_end(room.waves.size()-1) != room.spawns.size():

@@ -392,12 +392,12 @@ func controls_hint_text() -> String:
 			return "左摇杆  移动     %s  跳跃     %s  互动     %s  菜单" % [
 				_gamepad(&"jump"), _gamepad(&"interact"), _gamepad(&"pause")
 			]
-		return "左摇杆  移动      %s  跳跃 / 滑翔      ↓ + 跳  下穿      ↓ + 攻击  落枪      %s  安神秘法" % [_gamepad(&"jump"), _gamepad(&"ultimate")]
+		return "左摇杆  移动      %s  三连跳 / 长按滑翔      ↓ + 跳  下穿      ↓ + 攻击  落枪      %s  安神秘法" % [_gamepad(&"jump"), _gamepad(&"ultimate")]
 	if _touch_shown:
-		return "左摇杆移动    轻点两次跳跃    摇杆向下 + 跳 下穿    向下 + 攻击 落枪"
+		return "左摇杆移动    轻点可三连跳    摇杆向下 + 跳 下穿    向下 + 攻击 落枪"
 	if not custom_controls_hint.is_empty():
 		return custom_controls_hint
-	return "A D  移动     空格  跳跃 / 滑翔     ↓ + 跳  下穿     ↓ + 攻击  落枪     Q  安神秘法     F  记录断点     B  气泡"
+	return "A D  移动     空格  三连跳 / 长按滑翔     ↓ + 跳  下穿     ↓ + 攻击  落枪     Q  安神秘法     F  记录断点     B  气泡"
 
 
 func ability_slots() -> Array[AbilitySlot]:

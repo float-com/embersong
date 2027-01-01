@@ -79,14 +79,18 @@ var position := Vector2(116, 239)
 var velocity := Vector2.ZERO
 var facing: float = 1.0
 var invulnerable: float = 0.0
-var air_jump_used: bool = false
+var air_jumps_used: int = 0
+# Old callers can still prepare a checkpoint with one spent air jump.
+var air_jump_used: bool:
+	get: return air_jumps_used > 0
+	set(used): air_jumps_used = 1 if used else 0
 var elapsed: float = 0.0
 var kills: int = 0
 var parries: int = 0
 var arrival: float = -1.0
 var elite_crystals: int = 0
 var bonus_crystals: int = 0
-var defeated: Array[int] = [0, 0, 0, 0, 0, 0, 0]
+var defeated: Array[int] = []
 var poems: Array[String] = []
 
 # M3B v3 expedition fields (Boss Arena, Heat 0..2, Shop Rerolls, Run Achievement Trackers)
@@ -347,12 +351,12 @@ func base_crystals() -> int:
 func _extras() -> Dictionary:
 	var out: Dictionary = {
 		"arrival": arrival, "elite": elite_crystals, "bonus": bonus_crystals,
-		"poems": poems.duplicate(), "defeated": defeated.duplicate(),
+		"poems": poems.duplicate(), "defeated": defeated.duplicate(), "air_jumps_used": air_jumps_used,
 		"ranks": state.weapon_ranks.duplicate(), "affixes": _strings(state.weapon_mods),
 		"streak": state.streak, "best": state.best_streak, "stream": state.proc_roll,
 		"armor": state.armor_left, "coupon": state.coupon_used, "paper": state.paper_ready
 	}
-	if map.layout >= Generator.CURRENT or map.craft_v2:
+	if map.layout >= Generator.M35 or map.craft_v2:
 		out["weapon_synergies"] = [_strings(state.weapon_synergy_list(0)), _strings(state.weapon_synergy_list(1))]
 		out["gadget_synergies"] = [_strings(state.gadget_synergy_list(0)), _strings(state.gadget_synergy_list(1))]
 		out["scrolls"] = state.scrolls.duplicate()
@@ -382,7 +386,9 @@ func _restore_extras(extra: Dictionary) -> void:
 	elite_crystals = int(extra.get("elite", 0))
 	bonus_crystals = int(extra.get("bonus", 0))
 	poems.assign(extra.get("poems", []))
-	defeated.assign(extra.get("defeated", [0, 0, 0, 0, 0, 0, 0]))
+	defeated.assign(extra.get("defeated", []))
+	while defeated.size() < Generator.MONSTERS.size():
+		defeated.append(0)
 	state.scrolls.assign([1, 1, 1])
 	state.weapon_synergies = [[], []]
 	state.gadget_synergies = [[], []]
@@ -544,7 +550,7 @@ func restore(data: Dictionary) -> bool:
 	velocity = Vector2(data.velocity[0], data.velocity[1])
 	facing = float(data.facing)
 	invulnerable = float(data.invulnerable)
-	air_jump_used = data.air_jump_used
+	air_jumps_used = int(data.get("extras", {}).get("air_jumps_used", int(data.air_jump_used)))
 	_restore_extras(data.get("extras", {}))
 	combat = Combat.restore(data.get("combat", {}))
 	return true
@@ -565,7 +571,7 @@ static func valid_data(data: Dictionary) -> bool:
 	if ev == 1:
 		if data.has("extras") or data.has("layout_version"):
 			return false
-	elif not _counter(data.get("layout_version")) or int(data.get("layout_version")) not in [Generator.LEGACY, Generator.M3A, Generator.CURRENT]:
+	elif not _counter(data.get("layout_version")) or int(data.get("layout_version")) not in [Generator.LEGACY, Generator.M3A, Generator.M35, Generator.CURRENT]:
 		return false
 	if not data.get("seed") is String or not data.seed.is_valid_int() or str(String(data.seed).to_int()) != data.seed:
 		return false
@@ -664,7 +670,13 @@ static func valid_data(data: Dictionary) -> bool:
 	if data.weapons[equipped] == Weapons.OFF_ID:
 		equipped = 1 - equipped
 	var foe_count: int = 1 if run_stage == "boss_arena" else progress.foes.size()
-	return Combat.valid(data.get("combat", {}), data.weapons[equipped], foe_count)
+	if not Combat.valid(data.get("combat", {}), data.weapons[equipped], foe_count):
+		return false
+	for shot: Dictionary in data.get("combat",{}).get("shots",[]):
+		if shot.kind=="rock":
+			if run_stage!="dungeon" or int(shot.owner)>=room_data.spawns.size() or room_data.spawns[int(shot.owner)].z!=Generator.STONE_SLINGER:
+				return false
+	return true
 
 
 static func _valid_boss_snapshot(raw: Variant, boss_defeated_flag: bool, pending: String, run_stage: String, has_combat: bool, expected_parry_breaks: int = 0) -> bool:
@@ -777,7 +789,11 @@ static func _valid_extras(data: Dictionary, expected: Generator, ev: int) -> boo
 			return false
 	if extra.stream < 1 or extra.stream >= 2147483647 or extra.elite + extra.bonus > data.soul_crystals or extra.best < extra.streak:
 		return false
-	if not extra.get("defeated") is Array or extra.defeated.size() != 7 or not _strings_unique(extra.get("poems")):
+	if extra.has("air_jumps_used"):
+		var spent: Variant = extra.air_jumps_used
+		if not _counter(spent) or spent > 2 or data.air_jump_used != (spent > 0):
+			return false
+	if not extra.get("defeated") is Array or extra.defeated.size() not in [7,Generator.MONSTERS.size()] or not _strings_unique(extra.get("poems")):
 		return false
 	for count: Variant in extra.defeated:
 		if not _counter(count):
@@ -787,7 +803,7 @@ static func _valid_extras(data: Dictionary, expected: Generator, ev: int) -> boo
 			return false
 	if not extra.get("coupon") is bool or not extra.get("paper") is bool or not _number(extra.get("armor")) or extra.armor < 0 or extra.armor > C.CHARM_ARMOR:
 		return false
-	var strict_synergy: bool = expected.layout >= Generator.CURRENT
+	var strict_synergy: bool = expected.layout >= Generator.M35
 	if strict_synergy:
 		if not extra.has("scrolls") or not extra.has("reforge_count") or not extra.has("weapon_synergies") or not extra.has("gadget_synergies"):
 			return false
@@ -930,7 +946,8 @@ static func _valid_field(record: Dictionary, area: Generator.Room, spawn_count: 
 	if record.has("shop_reroll_count"):
 		if not _counter(record.shop_reroll_count) or int(record.shop_reroll_count) > 2:
 			return false
-		if int(record.shop_reroll_count) > 0 and area.kind != Generator.SHOP:
+		if int(record.shop_reroll_count) > 0 and not area.sites.any(
+				func(site: Generator.Site) -> bool: return site.kind == &"shop"):
 			return false
 	if record.has("drop_positions"):
 		if not record.drop_positions is Array or (record.drop_positions as Array).size() > 2:
@@ -965,7 +982,8 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 	var spawned: int = spawn_count if room_data.waves.is_empty() else room_data.wave_end(wave - int(waiting))
 	if (not record.foes.is_empty() or wave > 0) and record.foes.size() != spawned:
 		return false
-	for foe: Variant in record.foes:
+	for index: int in record.foes.size():
+		var foe: Variant = record.foes[index]
 		if not foe is Dictionary or not _pair(foe.get("position")) or not _pair(foe.get("velocity")):
 			return false
 		if foe.get("facing") not in [-1.0, 1.0] or foe.get("patrol", -1.0) not in [-1.0, 1.0]:
@@ -975,6 +993,15 @@ static func _valid_visit(record: Variant, room_data: Generator.Room, version: in
 		for key: String in FOE_VALUES:
 			if not _number(foe.get(key)) or foe[key] < 0:
 				return false
+		var species: int = room_data.spawns[index].z if index < room_data.spawns.size() else Generator.GOLEM
+		if foe.has("ice_shell") != (species==Generator.CRYO_SLIME) or not foe.get("ice_shell",false) is bool:
+			return false
+		if foe.has("panic") != (species==Generator.TORCH_BRUTE) or not Combat._range(foe.get("panic",0),0,1.45):
+			return false
+		if foe.has("fuse") != (species==Generator.PYRO_SLIME) or not Combat._range(foe.get("fuse",0),0,.55):
+			return false
+		if foe.get("fuse",0)>0 and foe.hp!=0:
+			return false
 		if foe.has("aim") or room_data.is_expanded():
 			if not _pair(foe.get("aim")) or not _pair(foe.get("dive_vector")) or not foe.get("reaper_push") is bool:
 				return false

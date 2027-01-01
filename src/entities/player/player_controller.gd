@@ -69,7 +69,13 @@ var _jump_cut_available: bool = false
 var _jump_hold_left: float = 0.0
 var _jump_origin_y: float = INF
 var _lift_left: float = 0.0
-var _air_jump_used: bool = false
+var air_jumps_used: int = 0
+var _air_jump_used: bool:
+	get: return air_jumps_used > 0
+	set(used): air_jumps_used = 1 if used else 0
+var _aerial_hits: int = 0
+var _chill_left := 0.0
+var _bump_left: float = 0.0
 var _wall_lock_left: float = 0.0
 var _drop_left: float = 0.0
 var _dash_left: float = 0.0
@@ -174,12 +180,15 @@ func reset_training_state() -> void:
 	_jump_hold_left = 0.0
 	_jump_origin_y = INF
 	_lift_left = 0.0
-	_air_jump_used = false
+	air_jumps_used = 0
+	_aerial_hits = 0
+	_bump_left = 0.0
 	_wall_lock_left = 0.0
 	_drop_left = 0.0
 	_dash_left = 0.0
 	_rebound_left = 0.0
 	_invulnerable_left = 0.0
+	_chill_left = 0.0
 	_dash_vfx_left = 0.0
 	_parry_left = 0.0
 	_parry_whiff_armed = false
@@ -250,8 +259,10 @@ var _parry_whiff_armed: bool = false
 
 
 func begin_parry() -> bool:
-	if not _action_available() or state.parry_cd > 0.0 or not state.weapon_slots.has(Weapons.OFF_ID):
+	if not _guard_available():
 		return false
+	if _attack != null:
+		_clear_attack()
 	_cast_left = 0.0
 	_parry_left = _umbrella.guard.duration()
 	_parry_whiff_armed = true
@@ -284,6 +295,7 @@ func use_weapon(slot: int, drop_command: bool = false) -> bool:
 	# special aerial action may suspend gravity or ignore enemy collisions.
 	_is_dive = drop_command and not is_on_floor() and _weapon.aerial != null
 	if _is_dive:
+		_end_lift()
 		_attack_stage = Frames.DIVE_STAGE
 		_attack = _weapon.aerial
 		velocity.y = 12.0
@@ -320,7 +332,7 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 		"stage": _attack_stage, "next": _queued_stage, "cast": String(_cast_pose),
 		"opened": _attack_fx and _attack != null, "critical": _attack_crit and _attack != null,
 		"cut": _jump_cut_available, "dive": _is_dive, "falling": _dive_travel,
-		"parry_whiff": _parry_whiff_armed,
+		"parry_whiff": _parry_whiff_armed, "aerial_hits": _aerial_hits, "chill": _chill_left,
 		"swings": [], "passes": []
 	}
 	for key: String in Snapshot.TIMERS:
@@ -344,7 +356,12 @@ func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 	# Never replay a cast, pay its cost twice or reopen a consumed hitbox.
 	for key: String in Snapshot.TIMERS:
 		set("_"+key,float(record[key]))
-	_jump_cut_available = record.cut
+	_end_lift()
+	_aerial_hits = int(record.get("aerial_hits",0))
+	_chill_left = float(record.get("chill",0))
+	if air_jumps_used > 0:
+		_coyote_left = 0.0
+	_jump_cut_available = record.cut and air_jumps_used == 0
 	_attack_stage = int(record.stage)
 	_queued_stage = int(record.next)
 	_cast_pose = StringName(record.cast)
@@ -387,6 +404,7 @@ func begin_dash() -> bool:
 	_detach_chain(true)
 	_clear_attack()
 	_cast_left = 0.0
+	_end_lift()
 	_dash_left = C.DASH_DURATION
 	_invulnerable_left = maxf(_invulnerable_left, C.DASH_INVINCIBILITY)
 	_dash_vfx_left = 0.0
@@ -455,6 +473,11 @@ func begin_ultimate() -> bool:
 	return true
 
 
+func apply_chill() -> void:
+	_chill_left = 1.4
+	GameEvents.combat_bubble.emit(combat_center()-Vector2(0,14),"寒意")
+
+
 func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2, parryable: bool = true) -> bool:
 	if state.hp <= 0.0 or amount <= 0.0:
 		return false
@@ -466,6 +489,8 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 	var paper: bool = state.paper_ready
 	var used: bool = state.coupon_used
 	var lost: float = state.receive_damage(amount)
+	if lost > 0 or (not used and state.coupon_used):
+		_end_lift()
 	if paper:
 		Spirit.new().play(get_parent(),combat_center(),&"paper")
 		SfxSynth.play(&"flutter")
@@ -548,6 +573,8 @@ func _weapon_impact(enemy: Enemy, base: float, push: Vector2, critical: bool, po
 		behind_override: int = -1, allow_wisp: bool = false) -> float:
 	var active_id: StringName = weapon_id if not weapon_id.is_empty() else _weapon.id
 	var behind: bool = (behind_override > 0) if behind_override >= 0 else ((enemy.combat_center().x - combat_center().x) * enemy.facing > 0.0)
+	if behind and enemy.kind == Enemy.Dungeon.TORCH_BRUTE:
+		critical = true
 	var damage: float = state.weapon_hit(
 		base, critical, enemy.kind == Enemy.SHIELD, rank, affix, active_id, synergies,
 		enemy.status.oiled(), enemy.status.burning(), enemy.blossom.stacks > 0,
@@ -609,6 +636,8 @@ func on_chain() -> bool:
 func _detach_chain(lock_regrab: bool = false) -> void:
 	if is_instance_valid(_chain):
 		_chain = null
+		_coyote_left = 0.0
+		_end_lift()
 		_chain_cooldown = 0.20
 		_chain_from_one_way_grace = 0.0
 		if lock_regrab:
@@ -703,11 +732,10 @@ func _physics_process(delta: float) -> void:
 	var wall_normal: float = _solid_wall_normal()
 	if was_on_floor:
 		_coyote_left = C.COYOTE_TIME
-		_air_jump_used = false
-	if was_on_floor or is_on_ceiling() or _hurt_left > 0.0 or _dash_left > 0.0 or _is_dive or is_instance_valid(_chain):
-		_jump_origin_y = INF
-		_lift_left = 0.0
-		_jump_cut_available = false
+		air_jumps_used = 0
+		_aerial_hits = 0
+	if was_on_floor or velocity.y > 0 or is_on_ceiling() or _hurt_left > 0.0 or _dash_left > 0.0 or _is_dive or is_instance_valid(_chain):
+		_end_lift()
 	if was_on_floor and _on_one_way_platform() and _is_intentional_down(direction) and not is_instance_valid(_chain):
 		_down_one_way_hold += delta
 	else:
@@ -731,6 +759,11 @@ func _physics_process(delta: float) -> void:
 			if not was_on_floor and velocity.y > -120.0 and velocity.y < 135.0 and _wall_lock_left <= 0.0:
 				_assist_ledge(direction,delta)
 	move_and_slide()
+	if is_on_floor():
+		air_jumps_used = 0
+		_aerial_hits = 0
+	if is_on_floor() or is_on_ceiling() or velocity.y > 0:
+		_end_lift()
 	if is_instance_valid(_chain):
 		if (direction.y > 0.05 and is_on_floor()) or (direction.y > 0.25 and global_position.y >= _chain.bottom_y):
 			_detach_chain(true)
@@ -762,8 +795,10 @@ func _try_grab_chain(direction: Vector2, grounded: bool) -> void:
 			_chain = chain
 			_chain_from_one_way_grace = 0.25 if (grounded and _is_intentional_down(direction) and _on_one_way_platform()) else 0.0
 			collision_mask &= ~Layers.ONE_WAY
-			_air_jump_used = false
-			_coyote_left = C.COYOTE_TIME
+			air_jumps_used = 0
+			_aerial_hits = 0
+			_end_lift()
+			_coyote_left = 0.0
 			velocity = Vector2.ZERO
 			_chain.impulse(facing * 32.0)
 			SfxSynth.play(&"chain")
@@ -773,8 +808,7 @@ func _try_grab_chain(direction: Vector2, grounded: bool) -> void:
 func _tick_chain(direction: Vector2, delta: float) -> void:
 	if not is_instance_valid(_chain):
 		return
-	_coyote_left = C.COYOTE_TIME
-	_air_jump_used = false
+	_coyote_left = 0.0
 	global_position.x = move_toward(global_position.x, _chain.global_position.x, 220.0 * delta)
 	velocity = Vector2(0.0, direction.y * 136.0)
 	if absf(direction.y) > 0.25:
@@ -822,6 +856,7 @@ func _tick_footsteps(was_on_floor: bool, delta: float) -> void:
 
 
 func _tick_timers(delta: float) -> void:
+	_bump_left = _down(_bump_left, delta)
 	_coyote_left = _down(_coyote_left, delta)
 	_jump_buffer_left = _down(_jump_buffer_left, delta)
 	_jump_hold_left = _down(_jump_hold_left,delta)
@@ -829,6 +864,7 @@ func _tick_timers(delta: float) -> void:
 	_drop_left = _down(_drop_left, delta)
 	_rebound_left = _down(_rebound_left,delta)
 	_invulnerable_left = _down(_invulnerable_left, delta)
+	_chill_left = _down(_chill_left,delta)
 	var had_parry: bool = _parry_left > 0.0
 	_parry_left = _down(_parry_left, delta)
 	if had_parry and _parry_left <= 0.0 and _parry_whiff_armed:
@@ -891,6 +927,11 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 		_face_axis(direction.x)
 		begin_dash()
 		return
+	if _attack != null and _guard_available():
+		var guard_slot := state.weapon_slots.find(Weapons.OFF_ID)
+		if InputRouter.consume(&"attack" if guard_slot==0 else &"parry"):
+			begin_parry()
+			return
 	if not _action_available():
 		return
 	_face_axis(direction.x)
@@ -906,6 +947,12 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 		begin_skill()
 	else:
 		_use_slot_input(0, &"attack", down)
+
+
+func _end_lift() -> void:
+	_jump_origin_y = INF
+	_lift_left = 0.0
+	_jump_cut_available = false
 
 
 func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
@@ -944,22 +991,31 @@ func _try_jump(direction: Vector2, grounded: bool, wall_normal: float) -> void:
 		velocity = Vector2(wall_normal * C.WALL_JUMP_X, C.WALL_JUMP_Y)
 		facing = wall_normal
 		_wall_lock_left = 0.12
-		_jump_origin_y = INF
-		_lift_left = 0.0
+		_end_lift()
 	elif grounded or _coyote_left > 0.0:
 		velocity.y = C.JUMP_VELOCITY
 		_jump_origin_y = global_position.y if grounded else INF
-	elif not _air_jump_used:
+	elif air_jumps_used < 2:
 		air_jump = true
-		_air_jump_used = true
-		# Two very fast taps overwrite the first launch velocity. Carry its
-		# unfinished rise briefly at normal jump speed, never by teleportation.
+		air_jumps_used += 1
+		var third := air_jumps_used == 2
+		var impulse := C.TRIPLE_JUMP_VELOCITY if third else C.DOUBLE_JUMP_VELOCITY
+		# Measure from takeoff, never from the previous tap. A new impulse
+		# replaces any residual lift. Gravity resumes after the bounded delay.
+		_lift_left = 0.0
 		if is_finite(_jump_origin_y) and velocity.y <= 0.0:
 			var rise := maxf(0.0, _jump_origin_y - global_position.y)
-			_lift_left = maxf(0.0, C.QUICK_JUMP_RISE - rise) / -C.DOUBLE_JUMP_VELOCITY
-		_jump_origin_y = INF
-		velocity.y = C.DOUBLE_JUMP_VELOCITY
-		_butterfly_at(global_position, Vector2(-25 * facing, 14), 0.25, true)
+			var target := C.TRIPLE_JUMP_RISE if third else C.QUICK_JUMP_RISE
+			_lift_left = clampf((target - rise) / -impulse, 0.0, C.TRIPLE_LIFT_LIMIT)
+		else:
+			_jump_origin_y = INF
+		velocity.y = impulse
+		if third:
+			_jump_origin_y = INF
+			for side: int in [-1,0,1]:
+				_butterfly_at(global_position+Vector2(5*side,-1),Vector2(105*side,54-abs(side)*52),0.15,side<0)
+		else:
+			_butterfly_at(global_position, Vector2(-25 * facing, 14), 0.25, true)
 	else:
 		return
 	_coyote_left = 0.0
@@ -1029,11 +1085,34 @@ func _clear_ceiling_corner(delta: float) -> void:
 	if not test_move(global_transform,motion,head) or head.get_normal().y < 0.9:
 		return
 	var tile := head.get_collider() as CollisionObject2D
+	if tile is Enemy and (tile as Enemy).kind in [Enemy.LANTERN,Enemy.BAT]:
+		_glance_off_flyer(tile as Enemy,motion)
+		return
 	if tile == null or tile is BreakableFloor or (tile.collision_layer & Layers.WORLD) == 0:
 		return
 	var side := -signf(head.get_position().x-global_position.x)
 	for pixels: int in range(1,7):
 		var slip := Vector2(side*(pixels+0.12),0)
+		if test_move(global_transform,slip):
+			return
+		if not test_move(global_transform.translated(slip),motion):
+			move_and_collide(slip)
+			return
+
+
+func _glance_off_flyer(enemy: Enemy, motion: Vector2) -> void:
+	# Only a shallow overlap can clear in eight pixels. Test both the
+	# sideways sweep and the original ascent with the full combat mask.
+	if _bump_left <= 0:
+		_bump_left = 0.17
+		SfxSynth.play(&"flutter")
+		_flash_color = Color("#ffd790")
+		_flash_left = 0.065
+	var away := signf(global_position.x - enemy.global_position.x)
+	if away == 0:
+		return
+	for distance: int in range(1,9):
+		var slip := Vector2(distance*away,0)
 		if test_move(global_transform,slip):
 			return
 		if not test_move(global_transform.translated(slip),motion):
@@ -1049,6 +1128,7 @@ func _apply_control(direction: Vector2, grounded: bool, wall_normal: float, delt
 		return
 	var stick: float = 0.0 if state.hp <= 0.0 else direction.x
 	var speed: float = C.SKILL_MOVE_SPEED if state.skill_active() else C.MOVE_SPEED
+	if _chill_left > 0.0: speed *= .68
 	var target_speed: float = stick * speed
 	var acceleration: float = C.GROUND_ACCEL if grounded else C.AIR_ACCEL
 	if absf(stick) < 0.025:
@@ -1173,7 +1253,9 @@ func _hit_attack_targets() -> void:
 	var reach: float = _attack.reach * (C.SKILL_REACH_MULTIPLIER if state.skill_active() else 1.0) * _dive_multiplier()
 	for node: Node in get_tree().get_nodes_in_group(&"training_enemies"):
 		var target := node as Enemy
-		if target == null or not target.is_alive() or _swing_hits.has(target):
+		if target == null or _swing_hits.has(target):
+			continue
+		if not target.is_alive() and not (target.family and target.family.ticking()):
 			continue
 		var offset: Vector2 = target.combat_center() - combat_center()
 		var forward: float = absf(offset.x) if dive else offset.x * facing
@@ -1185,19 +1267,26 @@ func _hit_attack_targets() -> void:
 			# Pull only the distance to the inside of the blade. Do not drag
 			# a point-blank victim behind the player before the second stroke.
 			push.x = -facing * clampf((forward - 27.0) * 3.9, 0.0, 185.0)
+		if not target.is_alive():
+			target.family.launch_bomb(push)
+			_swing_hits[target] = true
+			continue
 		var context := Weapons.Contact.new()
 		context.forced = _attack_crit
 		context.marked = target.blossom.stacks > 0
 		context.behind = offset.x * target.facing > 0.0
 		context.remaining = target.health / target.maximum_hp
 		context.stunned = target.stun_left > 0.0
-		var critical: bool = Weapons.is_critical(_weapon.id, _attack_stage, context)
+		var critical: bool = Weapons.is_critical(_weapon.id, _attack_stage, context) or (context.behind and target.kind==Enemy.Dungeon.TORCH_BRUTE)
 		var weight: StringName = &"dive" if dive else (&"heavy" if _attack_stage >= _weapon.attack_count else &"light")
 		_swing_hits[target] = true
 		var slot: int = state.active_slot()
 		var actual: float = _weapon_impact(target,_weapon.base_damage*_attack.multiplier,push,critical,
 			_attack.poise_damage,weight,state.weapon_ranks[slot],state.weapon_mods[slot],0.0,_weapon.id,state.weapon_synergy_list(slot))
 		if actual > 0.0:
+			if not dive and not is_on_floor() and _aerial_hits < 2:
+				_aerial_hits += 1
+				velocity.y = minf(velocity.y,45.0)
 			any_critical = any_critical or critical
 			credit_rally(actual)
 			var charge: float = 12.0 if _attack_stage >= _weapon.attack_count else 7.0
@@ -1234,6 +1323,7 @@ func fan_contact(enemy: Enemy, stage: int, forced: bool, returning: bool, close:
 	var fan_syns: Array[StringName] = state.weapon_synergy_list(fan_slot) if fan_slot >= 0 else ([] as Array[StringName])
 	var travel_dir: float = -heading if returning else heading
 	var behind_flag: int = 1 if travel_dir * enemy.facing > 0.0 else 0
+	critical = critical or (enemy.kind==Enemy.Dungeon.TORCH_BRUTE and behind_flag==1)
 	var dealt: float = _weapon_impact(enemy,fan.base_damage*strike.multiplier,push,critical,
 		strike.poise_damage,&"light",rank,affix,heading if returning else -heading,Weapons.FAN,fan_syns,behind_flag,stage >= fan.attack_count)
 	if dealt > 0.0:
@@ -1340,6 +1430,15 @@ func _can_dash() -> bool:
 	return _attack == null or (
 		not _dive_travel and _attack_frame + _FRAME_EPSILON >= float(_attack.startup + _attack.active)
 	)
+
+
+func _guard_available() -> bool:
+	if state.parry_cd > 0.0 or not state.weapon_slots.has(Weapons.OFF_ID):
+		return false
+	if _attack == null:
+		return _action_available()
+	return (state.hp > 0 and not _is_dive and _hurt_left<=0 and _dash_left<=0 and _parry_left<=0
+		and _attack_frame+_FRAME_EPSILON >= float(_attack.startup+_attack.active))
 
 
 func _action_available() -> bool:

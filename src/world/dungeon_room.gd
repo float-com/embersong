@@ -88,6 +88,7 @@ func _ready() -> void:
 	_resume_combat()
 	_build_points()
 	_setup_camera()
+	_update_encounters()
 	GameEvents.screen_shake.connect(_shake)
 	player.swing_opened.connect(_on_swing)
 
@@ -123,6 +124,9 @@ func _scenery() -> void:
 		var biome_id: int = room.sub_biome()
 		indoor = biome_id == Generator.BIOME_INDOOR
 		_sky.configure_biome(biome_id, Rect2(room.bounds()), run.run_seed + room.variant * 41)
+		_sky.frame_room(room.gates.values(),room.kind in [Generator.AMBUSH,Generator.ELITE],room.variant)
+		if room.is_wing():
+			_sky.frame_wing(room.acts,room.kind==Generator.BAMBOO_HALL)
 		var ambient := get_node_or_null("NightAmbient") as CanvasModulate
 		var moon := get_node_or_null("Moonlight") as DirectionalLight2D
 		if ambient != null:
@@ -261,7 +265,7 @@ func _pavilions() -> void:
 			while y < Generator.FLOOR_Y:
 				var storey := _picture(_terrain,Architecture.wing(crown),Vector2(x-72,y-44))
 				storey.z_index = -4
-				storey.self_modulate = Color("#acbcdc")
+				storey.self_modulate = Color("#8796b6")
 				_add_light(_terrain,Vector2(x,y+52),Color("#ffae6a"),0.46,104)
 				crown = false
 				y += 104
@@ -368,6 +372,7 @@ func _masonry() -> void:
 			_hang_lantern(left+Vector2(28,8),5)
 	for st: Rect2i in room.steps:
 		_build_step(st)
+	_mark_upper_paths()
 	for link: Vector3i in room.chains:
 		var slab_gate: int = -1
 		if link.z > Generator.FLOOR_Y:
@@ -472,15 +477,9 @@ func _fill_stone_blocks(area: Rect2i) -> void:
 func _build_step(st: Rect2i) -> void:
 	# Crypt return perch (y == 282, thin 16px ledge) is one-way so Dive Slam falls cleanly through and jumps ascend cleanly.
 	var is_return_perch: bool = Generator._is_return_perch(st)
-	_solid(st, &"", Layers.ONE_WAY if is_return_perch else Layers.WORLD, is_return_perch)
-	var cap: CanvasTexture = BiomeArt.terrace_cap()
-	var body: CanvasTexture = BiomeArt.terrace_body()
-	var cols: int = maxi(1, ceili(float(st.size.x) / 16.0))
-	for col: int in cols:
-		var px: int = mini(st.position.x + col * 16, st.end.x - 16)
-		_picture(_terrain, cap, Vector2(px, st.position.y), col % 2 == 1)
-		if not is_return_perch and st.size.y > 16:
-			_picture(_terrain, body, Vector2(px, st.position.y + 16), col % 2 == 0)
+	_solid(st,&"platform" if is_return_perch else &"",Layers.ONE_WAY if is_return_perch else Layers.WORLD,is_return_perch)
+	if not is_return_perch:
+		_picture(_terrain,Surface.stone(st.size.x),Vector2(st.position))
 
 
 func _spawn_hero() -> void:
@@ -492,7 +491,7 @@ func _spawn_hero() -> void:
 	player.facing = run.facing
 	player.velocity = run.velocity
 	player._invulnerable_left = run.invulnerable
-	player._air_jump_used = run.air_jump_used
+	player.air_jumps_used = run.air_jumps_used
 	add_child(player)
 	if room.is_expanded():
 		player._sprite.self_modulate = Color(1.23,1.17,1.17)
@@ -548,6 +547,14 @@ func floor_at(point: Vector2) -> float:
 	return room.ground_below(point, run.visit().broken_slabs)
 
 
+func _update_encounters() -> void:
+	if not room.is_wing():
+		return
+	var range_x := get_viewport_rect().size.x / camera.zoom.x * 1.2
+	for foe: Enemy in foes:
+		foe.set_encounter(absf(foe.position.x - player.position.x) <= range_x)
+
+
 func _physics_process(delta: float) -> void:
 	_place_shadows()
 	if HitstopManager.frozen():
@@ -563,6 +570,7 @@ func _physics_process(delta: float) -> void:
 				Spirit.new().play(self,foes[i].combat_center(),&"spawn",1,28)
 			refresh_points()
 			wave_changed.emit(visit.wave+1)
+	_update_encounters()
 	if _save_delay > 0:
 		_save_delay = maxf(0.0,_save_delay-delta)
 		if _save_delay == 0:
@@ -571,6 +579,7 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	super._process(delta)
+	_sky.protect_actor(player.combat_center(),delta)
 	_drift_lights()
 	if not _incense.is_empty():
 		queue_redraw()
@@ -721,13 +730,32 @@ func _point_art(point: Point, art: StringName) -> CanvasTexture:
 
 
 func _platform_segment(rect: Rect2i, terrace: bool) -> void:
-	if not terrace:
-		_solid(rect, &"platform", Layers.ONEWAY, true)
-		return
-	_solid(rect, &"", Layers.ONEWAY, true)
-	var cap: CanvasTexture = BiomeArt.terrace_cap()
-	for col: int in maxi(1, rect.size.x / 16):
-		_picture(_terrain, cap, Vector2(rect.position.x + col * 16, rect.position.y), col % 3 == 1)
+	# Both kinds are pass-through. The stone piers behind a gallery are scenery.
+	_solid(rect,&"platform",Layers.ONEWAY,true)
+	if terrace:
+		_picture(_terrain,Props.bracket(),Vector2(rect.position))
+		_picture(_terrain,Props.bracket(),Vector2(rect.end.x-25,rect.position.y),true)
+
+
+func _mark_upper_paths() -> void:
+	for threshold: Vector2i in room.gates.values():
+		if threshold.y>=Generator.FLOOR_Y: continue
+		var nearest := INF
+		var approach := Vector2i.ZERO
+		for p: Rect2i in room.platforms:
+			var rise := p.position.y-threshold.y
+			if rise<24 or rise>128: continue
+			var x := clampi(threshold.x,p.position.x+20,p.end.x-20)
+			var distance := absf(x-threshold.x)+rise*.8
+			if distance<nearest:
+				nearest = distance
+				approach = Vector2i(x,p.position.y)
+		for point: Vector2i in [threshold,approach]:
+			if point==Vector2i.ZERO: continue
+			var inlay := _picture(_terrain,Surface.seal(),Vector2(point)+Vector2(-8,1))
+			inlay.set_meta(&"gate_stamp",true)
+			inlay.self_modulate = Color(1.55,1.35,1.06)
+			inlay.z_index = 1
 
 
 func _draw_terrace_support(platform: Rect2i, has_slab: bool) -> void:
@@ -891,7 +919,7 @@ func capture() -> void:
 	run.velocity = player.velocity
 	run.facing = player.facing
 	run.invulnerable = player._invulnerable_left
-	run.air_jump_used = player._air_jump_used
+	run.air_jumps_used = player.air_jumps_used
 	run.visit().foes.clear()
 	for enemy: Enemy in foes:
 		run.visit().foes.append(enemy.snapshot(foes))
@@ -917,6 +945,6 @@ func _resume_combat() -> void:
 	player.resume_action(run.combat.hero,foes)
 	for data: Dictionary in run.combat.shots:
 		match data.kind:
-			"wisp", "arrow": Wisp.new().resume(data,player,foes)
+			"wisp", "arrow", "rock": Wisp.new().resume(data,player,foes)
 			"bomb", "lamp", "trinity": Gadget.new().resume(data,player,foes)
 			"fan": Volley.new().resume(data,player,foes)

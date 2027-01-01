@@ -35,7 +35,7 @@ func _enter(id: String = "r3", value: int = 7726) -> void:
 	HitstopManager.clear()
 	InputRouter.clear()
 	trip = Run.new()
-	trip.start(value, {}, Gen.CURRENT)
+	trip.start(value, {}, Gen.M35)
 	trip.current = id
 	trip.visits[id] = Run.Visit.new()
 	trip.position = Vector2(180.0, 239.0)
@@ -505,7 +505,7 @@ func _reachability_100_seeds_and_negative() -> void:
 	var crypt_rooms: int = 0
 	for i: int in 100:
 		var s: int = 7726 + i * 97
-		gen.generate(s, Gen.CURRENT)
+		gen.generate(s, Gen.M35)
 		if not gen.valid():
 			intact_ok = false
 			break
@@ -524,7 +524,7 @@ func _reachability_100_seeds_and_negative() -> void:
 		"100 Layout v3 seeds pass intact & broken-slab directed reachability (%d crypt rooms)" % crypt_rooms)
 
 	# NEGATIVE TEST: cut off the ONLY return path from a deep crypt -> verifier MUST fail with diagnostic!
-	gen.generate(7726, Gen.CURRENT)
+	gen.generate(7726, Gen.M35)
 	var trapped: Gen.Room = gen.rooms["r3"]
 	# Deepen crypt to Y=348 (still inside valid bounds <=352, rise+lip=124 > double-jump reach) and remove return chain & steps!
 	trapped.crypts[0] = Rect2i(352, 256, 192, 92) # floor at Y=348

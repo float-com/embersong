@@ -48,13 +48,20 @@ static func revealed(run: Run) -> Array[String]:
 
 
 static func room_size(room: Gen.Room, pitch: Vector2, large: bool) -> Vector2:
+	if room.layout == Gen.SEAMLESS_V4:
+		var fit := pitch - (Vector2(16,26) if large else Vector2(6,4))
+		return (fit * Vector2(room.width/2880.0,room.height/600.0)).round().max(Vector2(7,6))
 	var scaled := Vector2(float(room.width)/640.0,float(room.height)/288.0)
 	var base: Vector2 = Vector2(minf(44,pitch.x*0.41),minf(25,(pitch.y-24)*0.44)) if large else Vector2(pitch.x*0.40,pitch.y*0.39)
 	var max_size := Vector2(pitch.x-4,pitch.y-(21 if large else 3))
 	return (base*scaled).round().max(Vector2(16,15) if large else Vector2(7,6)).min(max_size)
 
 
-static func paint(canvas: CanvasItem, run: Run, rect: Rect2, large: bool, live_clear: int = -1) -> void:
+static func progress_point(box: Rect2, room: Gen.Room, world_x: float) -> Vector2:
+	return Vector2(box.position.x + box.size.x * clampf(world_x / float(room.width),0.0,1.0),box.end.y).round()
+
+
+static func paint(canvas: CanvasItem, run: Run, rect: Rect2, large: bool, live_clear: int = -1, live_x: float = INF) -> void:
 	var open: Array[String] = revealed(run)
 	var lo: Vector2i = run.room().cell
 	var hi: Vector2i = lo
@@ -63,9 +70,14 @@ static func paint(canvas: CanvasItem, run: Run, rect: Rect2, large: bool, live_c
 		lo = lo.min(grid)
 		hi = hi.max(grid)
 	var pitch: Vector2 = Vector2(122,95) if large else Vector2(31,24)
+	if run.map.layout == Gen.SEAMLESS_V4:
+		pitch = Vector2(193,100) if large else Vector2(43,22)
 	var space := Vector2(hi - lo)
 	var padding := Vector2(106,82) if large else Vector2(26,24)
-	pitch = pitch.min((rect.size-padding)/space.max(Vector2.ONE))
+	if run.map.layout == Gen.SEAMLESS_V4:
+		pitch = pitch.min((rect.size-Vector2(6,8))/(space+Vector2.ONE))
+	else:
+		pitch = pitch.min((rect.size-padding)/space.max(Vector2.ONE))
 	var offset: Vector2 = rect.get_center()-Vector2(hi+lo)*pitch*0.5
 	for id: String in run.visits:
 		var room: Gen.Room = run.map.rooms[id]
@@ -90,6 +102,15 @@ static func paint(canvas: CanvasItem, run: Run, rect: Rect2, large: bool, live_c
 		canvas.draw_rect(box,color,false,2 if large else 1)
 		if active:
 			canvas.draw_rect(box.grow(3 if large else 1.5),Color(SUN,0.63),false,1)
+		if known and room.is_wing():
+			for edge: int in room.acts.slice(1):
+				var notch := progress_point(box,room,edge)
+				canvas.draw_line(notch,notch-Vector2(0,size.y),Color(color,0.25),1.0)
+			if active:
+				var marker := progress_point(box,room,live_x if is_finite(live_x) else run.position.x)
+				canvas.draw_line(Vector2(box.position.x,marker.y),marker,JADE,3 if large else 1)
+				canvas.draw_circle(marker,6 if large else 3,Color("#1c1b29"))
+				canvas.draw_circle(marker,4 if large else 2,Color("#fffbe0"))
 		if size.x >= 10 and size.y >= 9:
 			var scale: int = maxi(1,mini(3,floori((minf(size.x,size.y)-3)/7.0)))
 			_stamp(canvas,p,STAMPS[room.kind if known else "?"],scale,color)

@@ -29,7 +29,7 @@ func _enter(id: String, value: int = 7726) -> void:
 	HitstopManager.clear()
 	InputRouter.clear()
 	trip = Run.new()
-	trip.start(value, {})
+	trip.start(value, {}, Gen.M35)
 	trip.current = id
 	trip.visits[id] = Run.Visit.new()
 	game = Builder.new()
@@ -46,7 +46,7 @@ func _freeze_foes() -> void:
 
 func _find_room(kind: String) -> String:
 	var g := Gen.new()
-	g.generate(7726)
+	g.generate(7726, Gen.M35)
 	var ids: Array[String] = g.rooms.keys()
 	ids.sort()
 	for id: String in ids:

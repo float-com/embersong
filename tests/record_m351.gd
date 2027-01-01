@@ -19,7 +19,7 @@ var _start_frame: int = 0
 
 func _configure() -> void:
 	super._configure()
-	app.layout_version = Gen.CURRENT
+	app.layout_version = Gen.M35
 	app.fixed_seed = "7726"
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--prep-r3="):

@@ -257,7 +257,7 @@ func _p0_settled_interrupted_training_save() -> void:
 	for kind: String in ["empty", "live", "settled", "settled_future"]:
 		_clear_temp_files()
 		var trip := Run.new()
-		trip.start(7726, {}, Gen.CURRENT)
+		trip.start(7726, {}, Gen.M35)
 		trip.state.coins = 77
 		var meta: Dictionary = SaveManager.default_meta()
 		meta["soul_crystals"] = 101
@@ -348,7 +348,7 @@ func _p0_healthy_and_recoverable_controls() -> void:
 
 func _p1_v3_required_fields_and_fallback() -> void:
 	var good := Run.new()
-	good.start(7726, {}, Gen.CURRENT)
+	good.start(7726, {}, Gen.M35)
 	good.current = "r3"
 	good.visits["r3"] = Run.Visit.new()
 	good.visits["r3"].broken_slabs.append(0)
@@ -444,7 +444,7 @@ func _p1_v3_required_fields_and_fallback() -> void:
 
 func _p1_projectile_snapshot_validation_and_combat() -> void:
 	var base_run := Run.new()
-	base_run.start(7726, {}, Gen.CURRENT)
+	base_run.start(7726, {}, Gen.M35)
 	base_run.current = "r3"
 	base_run.visits["r3"] = Run.Visit.new()
 	var game := Builder.new()
@@ -527,7 +527,7 @@ func _p1_projectile_snapshot_validation_and_combat() -> void:
 func _p1_elite_chest_seven_stage_synergies() -> void:
 	_clear_temp_files()
 	var trip := Run.new()
-	trip.start(7726, {}, Gen.CURRENT)
+	trip.start(7726, {}, Gen.M35)
 	var elite_id: String = ""
 	for id: String in trip.map.rooms:
 		if trip.map.rooms[id].kind == Gen.ELITE:
@@ -646,7 +646,7 @@ func _p1_elite_chest_seven_stage_synergies() -> void:
 
 func _p1_solid_geometry_reachability_and_climb() -> void:
 	var gen := Gen.new()
-	gen.generate(7726, Gen.CURRENT)
+	gen.generate(7726, Gen.M35)
 	var r3: Gen.Room = gen.rooms["r3"]
 	_check(gen.valid() and Gen.valid_room_states(r3) and Gen.valid_jumps(r3, []) and Gen.valid_jumps(r3, [0]),
 		"normal 7726/r3 passes full room-state verification (intact sealed & broken open+returnable)")
@@ -774,7 +774,7 @@ func _p1_solid_geometry_reachability_and_climb() -> void:
 
 	# 7. Real 60Hz physics verification of crypt chain exit: W-only falls back, release & re-grab works, W -> W+D exits cleanly, stone stair route works
 	var trip := Run.new()
-	trip.start(7726, {}, Gen.CURRENT)
+	trip.start(7726, {}, Gen.M35)
 	trip.current = "r3"
 	trip.visits["r3"] = Run.Visit.new()
 	trip.visits["r3"].broken_slabs.append(0)
@@ -832,7 +832,7 @@ func _p2_reforge_and_general_modal_bounds() -> void:
 	add_child(vp)
 
 	var trip := Run.new()
-	trip.start(7726, {}, Gen.CURRENT)
+	trip.start(7726, {}, Gen.M35)
 	var shop_id: String = ""
 	for id: String in trip.map.rooms:
 		if trip.map.rooms[id].kind == Gen.SHOP:

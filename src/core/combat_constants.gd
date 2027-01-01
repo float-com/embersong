@@ -16,6 +16,9 @@ const MIN_JUMP_HOLD: float = 0.095
 const JUMP_CUT: float = 0.62
 # Preserve part of the first arc when a second tap replaces it before the apex.
 const QUICK_JUMP_RISE: float = 51.0
+const TRIPLE_JUMP_VELOCITY: float = -338.0
+const TRIPLE_JUMP_RISE: float = 103.0
+const TRIPLE_LIFT_LIMIT: float = 0.18
 const WALL_SLIDE_SPEED: float = 65.0
 const WALL_JUMP_X: float = 215.0
 const WALL_JUMP_Y: float = -335.0
@@ -36,6 +39,7 @@ const SQUASH_TIME: float = 0.09
 const ARROW_AIM: float = 0.55
 const AIM_LOCK: float = 0.15
 const ARROW_SPEED: float = 456.0
+const ROCK_MAX_HORIZONTAL := 400.0
 const ARROW_DAMAGE: float = 18.0
 const MAGE_WARNING: float = 0.65
 const MAGE_RADIUS: float = 28.0

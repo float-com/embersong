@@ -31,7 +31,7 @@ func _enter(id: String, value: int = 7726) -> void:
 		game.free()
 	HitstopManager.clear()
 	trip = Run.new()
-	trip.start(value, {}, Gen.CURRENT, 0, Run.LEGACY_V2)
+	trip.start(value, {}, Gen.M35, 0, Run.LEGACY_V2)
 	trip.current = id
 	trip.visits[id] = Run.Visit.new()
 	game = Builder.new()
@@ -197,7 +197,7 @@ func _kill(foe: Enemy) -> void:
 func _waves(count: int) -> void:
 	var search := Run.new()
 	for value: int in range(7726,7826):
-		search.start(value,{})
+		search.start(value,{},Gen.M35)
 		var id := _find(search,Gen.AMBUSH)
 		if search.map.rooms[id].waves.size()==count:
 			_enter(id,value)

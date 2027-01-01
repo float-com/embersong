@@ -101,11 +101,11 @@ func _on_settings_changed() -> void:
 			_show_touch(SettingsManager.default_touch_visible())
 
 
-func _enter() -> void:
+func _enter(stick: Touch.Stick = null) -> void:
 	HitstopManager.clear()
-	InputRouter.clear()
 	if is_instance_valid(level):
 		level.free()
+	InputRouter.clear()
 	level = RoomScene.instantiate() as Stage
 	level.run = run
 	add_child(level)
@@ -129,6 +129,7 @@ func _enter() -> void:
 	level.touch.player = level.player
 	layer.add_child(level.touch)
 	_show_touch(touch_enabled)
+	level.touch.continue_stick(stick)
 	match run.room().kind:
 		Gen.AMBUSH:
 			if level.locked():
@@ -186,7 +187,7 @@ func _physics_process(delta: float) -> void:
 		pause_run()
 	elif InputRouter.consume(&"map"):
 		_prepare(&"map")
-		menu.atlas(run)
+		menu.atlas(run,level.player.position.x)
 	elif InputRouter.consume(&"interact"):
 		interact()
 
@@ -427,7 +428,7 @@ func _cross(destination: String) -> void:
 		_transitioning = false
 		return
 	_selected = null
-	_enter()
+	_enter(level.touch.active_stick() if not menu.visible and not get_tree().paused else null)
 	checkpoint()
 	SfxSynth.play(&"gate")
 
@@ -721,7 +722,7 @@ func _choice(index: int) -> void:
 					menu.present("存档写入失败","槽位 %d" % save_slot,"本局仍在，请检查存储空间后再试。",[Menu.Option.new("返回游戏")])
 			elif index == 1:
 				_mode = &"map"
-				menu.atlas(run)
+				menu.atlas(run,level.player.position.x)
 			elif index == 3:
 				_mode = &"settings_wait"
 				menu.dismiss()

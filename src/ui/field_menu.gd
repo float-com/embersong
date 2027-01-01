@@ -7,6 +7,7 @@ const Feedback = preload("res://src/ui/ui_feedback.gd")
 const Gen = preload("res://src/core/dungeon_generator.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 const Bestiary = preload("res://src/art/night_bestiary.gd")
+const FamilyArt = preload("res://src/art/tribe_slime_art.gd")
 const Golem = preload("res://src/art/golem_art.gd")
 const Atlas = preload("res://src/ui/dungeon_map.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
@@ -43,6 +44,7 @@ var description: String
 var cards: bool = false
 var choice: int = 0
 var run_map: Run
+var _map_x: float = INF
 var report: Run
 var report_summary: Dictionary = {}
 var victory: bool
@@ -137,26 +139,40 @@ func _score(plate: Rect2) -> void:
 		_center(values[i],pos,30,PAPER,true)
 		_center(captions[i],pos+Vector2(0,28),16,SMOKE)
 	draw_line(Vector2(left,y+231),Vector2(right,y+231),Color("#654448"))
-	for i: int in report.defeated.size():
-		var p := Vector2(lerpf(left,right,(i+0.5)/7),y+300)
-		var texture: Texture2D
-		match i+1:
-			Gen.GUARD: texture = Decor.asset(&"guard")
-			Gen.WISP: texture = Decor.asset(&"lantern_wisp")
-			Gen.GOLEM: texture = Golem.frame(0)
-			_: texture = Bestiary.frame(i+1,0)
-		var extent := texture.get_size()
-		if i+1 == Gen.GOLEM:
-			extent *= 0.76
-		draw_texture_rect(texture,Rect2((p-Vector2(extent.x*0.5,extent.y*0.55)-Vector2(0,18)).round(),extent.round()),false)
-		_center(Gen.MONSTERS[i],p+Vector2(0,32),15,SMOKE)
-		_center("× %d" % report.defeated[i],p+Vector2(0,60),20,JADE if report.defeated[i] else SMOKE)
+	_roster(plate,false)
 	draw_line(Vector2(left,y+382),Vector2(right,y+382),Color("#654448"))
 	_center("碑文    " + lore_line,Vector2(x,y+416),17,PAPER)
 	var shards: String = "幽冥魂晶   %d       基础  %d    +    精英  %d    +    宝库  %d" % [
 		report.state.crystals,report.base_crystals(),report.elite_crystals,report.bonus_crystals]
 	_center(shards,Vector2(x,y+452),20,JADE)
 	_center(description,Vector2(x,y+489),16,tint)
+
+
+func roster_box(plate: Rect2, index: int) -> Rect2:
+	var stride := (plate.size.x-88.0)/float(Gen.MONSTERS.size())
+	return Rect2(plate.position+Vector2(44+stride*index,244),Vector2(stride,67))
+
+
+func _roster(plate: Rect2, compact: bool) -> void:
+	for i: int in Gen.MONSTERS.size():
+		var box := roster_box(plate,i)
+		var x := box.get_center().x
+		var y := box.position.y
+		var count := report.defeated[i] if i<report.defeated.size() else 0
+		var art: Texture2D
+		match i+1:
+			Gen.GUARD: art = Decor.asset(&"guard")
+			Gen.WISP: art = Decor.asset(&"lantern_wisp")
+			Gen.GOLEM: art = Golem.frame(0)
+			Gen.TORCH_BRUTE,Gen.STONE_SLINGER,Gen.PYRO_SLIME,Gen.CRYO_SLIME: art = FamilyArt.frame(i+1,0)
+			_: art = Bestiary.frame(i+1,0)
+		var extent := art.get_size()
+		var height := 34.0 if compact else 68.0
+		extent *= minf((box.size.x-4)/extent.x,height/extent.y)
+		var pos := Vector2(x-extent.x*.5,y+height-extent.y)
+		draw_texture_rect(art,Rect2(pos.round(),extent.round()),false,Color.WHITE if count else Color(.67,.69,.78))
+		_center(Gen.MONSTERS[i],Vector2(x,y+height+14),13 if compact else 15,SMOKE)
+		_center("× %d"%count,Vector2(x,y+height+(31 if compact else 42)),15 if compact else 20,JADE if count else SMOKE)
 
 
 func _score_m3b(plate: Rect2) -> void:
@@ -190,7 +206,8 @@ func _score_m3b(plate: Rect2) -> void:
 		_center(captions[i], pos + Vector2(0, 26), 14, SMOKE)
 	if bool(report_summary.get("no_hit_boss", false)):
 		_center("★ Boss 战零受击达成 · 获授金色称号「零伤赤蝶」 ★", Vector2(x + 52.0, y + 224.0), 15, Color("#ffe388"))
-	draw_line(Vector2(left, y + 252.0), Vector2(right, y + 252.0), Color("#654448"))
+	draw_line(Vector2(left, y + 242.0), Vector2(right, y + 242.0), Color("#654448"))
+	_roster(plate,true)
 	var bill: Dictionary = report_summary.get("bill", {})
 	var bill_parts := PackedStringArray([
 		"基础 %d" % int(bill.get("base", 0)),
@@ -203,9 +220,9 @@ func _score_m3b(plate: Rect2) -> void:
 		bill_parts.append("劫数加成 +%d (%.2f×)" % [int(bill.get("heat_bonus", 0)), float(bill.get("heat_mult", 1.0))])
 	if int(bill.get("retained", 0)) > 0:
 		bill_parts.append("遗财折算 +%d" % int(bill.get("retained", 0)))
-	_center("幽冥魂晶入账  +%d   （%d → %d）" % [int(bill.get("total", 0)), int(bill.get("before", 0)), int(bill.get("after", 0))], Vector2(x, y + 286.0), 21, JADE, true)
-	_center("  +  ".join(bill_parts), Vector2(x, y + 316.0), 15, PAPER)
-	draw_line(Vector2(left, y + 334.0), Vector2(right, y + 334.0), Color("#654448"))
+	_center("幽冥魂晶入账  +%d   （%d → %d）" % [int(bill.get("total", 0)), int(bill.get("before", 0)), int(bill.get("after", 0))], Vector2(x, y + 337.0), 20, JADE, true)
+	_center("  +  ".join(bill_parts), Vector2(x, y + 359.0), 15, PAPER)
+	draw_line(Vector2(left, y + 370.0), Vector2(right, y + 370.0), Color("#654448"))
 	var reward_lines := PackedStringArray()
 	var unlocked_heat: int = int(report_summary.get("unlocked_heat", -1))
 	if unlocked_heat > 0:
@@ -227,11 +244,12 @@ func _score_m3b(plate: Rect2) -> void:
 	if reward_lines.is_empty():
 		reward_lines.append("碑文：" + lore_line)
 	for ri: int in mini(3, reward_lines.size()):
-		_center(reward_lines[ri], Vector2(x, y + 368.0 + float(ri) * 26.0), 16, GOLD if ri == 0 else PAPER)
-	_center(description, Vector2(x, y + 452.0), 15, tint)
+		_center(reward_lines[ri], Vector2(x, y + 390.0 + float(ri) * 21.0), 16, GOLD if ri == 0 else PAPER)
+	_center(description, Vector2(x, y + 458.0), 15, tint)
 
 
-func atlas(expedition: Run) -> void:
+func atlas(expedition: Run, player_x: float = INF) -> void:
+	_map_x = player_x
 	present("无妄坡", "舆  图     /     已探 %d 间" % expedition.visits.size(), "", [])
 	run_map = expedition
 
@@ -693,8 +711,8 @@ func _draw() -> void:
 		_center("返回",_back_rect().get_center()+Vector2(0,5),16,SMOKE)
 	if run_map != null:
 		var view := Rect2(plate.position+Vector2(48,129 + header_extra),Vector2(plate.size.x-96,plate.size.y-217 - header_extra))
-		Atlas.paint(self, run_map, view, true)
-		_center("金框  所在地      碧勾  已清      红点  余敌      ？  未探索      ·      轻触或按地图键收起",Vector2(mid.x,plate.end.y-48),16,SMOKE)
+		Atlas.paint(self, run_map, view, true, -1, _map_x)
+		_center("金框  所在地    白点  长廊位置    碧勾  已清    红点  余敌    ？  未探索     ·     轻触或按地图键收起",Vector2(mid.x,plate.end.y-48),16,SMOKE)
 		return
 	if report:
 		_score(plate)

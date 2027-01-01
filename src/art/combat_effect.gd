@@ -88,7 +88,7 @@ func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: 
 			z_index = 4
 		&"spirit":
 			_lifetime = SWEEP_DURATION
-			radius = 1.6
+			radius = 1.03
 			z_index = -1
 		&"parry", &"critical", &"wall", &"death":
 			_lifetime = 0.37
@@ -109,7 +109,7 @@ func play(parent: Node, at: Vector2, style: StringName, direction: float, tint: 
 	_halo.show_behind_parent = true
 	_halo.position.x = offset_x
 	_halo.scale = Vector2.ONE * radius
-	_halo.modulate = Color(_tint, 0.22 if style == &"parry" else 0.34)
+	_halo.modulate = Color(_tint, 0.22 if style in [&"parry",&"spirit"] else 0.34)
 	add_child(_halo)
 	if FlameArt.BOUNDS.has(style) and style != &"spirit":
 		# Light the target and masonry behind Hu Tao. Her own spear light

@@ -133,4 +133,24 @@ func _run() -> void:
 	total += result.assertions
 	print("Embersong M4D: %d/%d assertions passed (%d M1-M4C, %d M4D)." % [
 		total-failures.size(),total,m4c_total,total-m4c_total])
+	var master := load("res://tests/m4e_master_checks.gd") as Script
+	if master == null or not master.can_instantiate():
+		push_error("M4E master suite could not load")
+		quit(1)
+		return
+	var master_suite := master.new() as Node
+	root.add_child(master_suite)
+	var tested: Variant = await master_suite.call(&"run",saves)
+	master_suite.free()
+	if total < 3126 or not tested is Dictionary or not tested.has("failures") or int(tested.get("assertions",0)) < 430:
+		push_error("Incomplete M4D / M4E coverage")
+		quit(1)
+		return
+	for failure: String in tested.failures:
+		printerr("FAIL m4e: "+failure)
+		failures.append(failure)
+	var m4d_total := total
+	total += tested.assertions
+	print("Embersong M4E: %d/%d assertions passed (%d M1-M4D, %d M4E)." % [
+		total-failures.size(),total,m4d_total,total-m4d_total])
 	quit(0 if failures.is_empty() else 1)

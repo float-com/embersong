@@ -118,6 +118,15 @@ func _aura(at: Vector2, extent: Vector2, tint: Color, depth: int, parent: Node2D
 	return sprite
 
 
+func _contact(id: String, at: Vector2, width: float) -> void:
+	# Set on the boards above the standing lamp wash, below the furnishing.
+	var shade := _decor(Art.light_texture(),at+Vector2(1,1),-5)
+	shade.centered = true
+	shade.name = "Contact_"+id
+	shade.modulate = Color("#120b19",.96)
+	shade.scale = Vector2(width*1.65,13.0)/128.0
+
+
 func _build_hub_architecture() -> void:
 	_unlit.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
 	_additive.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
@@ -144,7 +153,9 @@ func _build_hub_architecture() -> void:
 	_decor(HubArt.decor(&"bay"), Vector2(-96, -48), -15)
 	for x: int in range(48, 769, 144):
 		_decor(HubArt.station(&"pillar"), Vector2(x - 42, 0), -12)
-		_aura(Vector2(x, 234), Vector2(216, 72), Color("#ff8438", 0.37), -6)
+		_aura(Vector2(x, 234), Vector2(198, 64), Color("#ff8438", 0.23), -6)
+		_contact("Post%d"%x,Vector2(x,FLOOR_Y),50)
+		_aura(Vector2(x, 31), Vector2(188, 86), Color("#ff9d56",.21 if x!=480 else .10), -11)
 		var hanger := Node2D.new()
 		hanger.position = Vector2(x, 23 if x == 480 else 33)
 		hanger.z_index = -10
@@ -219,6 +230,7 @@ func _build_stations() -> void:
 		st.subtitle = d[2]
 		st.at = Vector2(float(d[3]), float(FLOOR_Y))
 		var tex: CanvasTexture = HubArt.station(st.id)
+		_contact(String(st.id),st.at,tex.get_width())
 		st.sprite = _picture(_terrain, tex, st.at)
 		st.sprite.centered = true
 		st.sprite.position = st.at - Vector2(0.0, tex.get_height() * 0.5)
@@ -370,13 +382,13 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	super._process(delta)
-	var near := nearest_station()
+	var near := nearest_station() if not has_open_modal() else null
 	for i: int in stations.size():
 		var st: Station = stations[i]
 		var lit: bool = st == near
-		st.glow.energy = (0.95 if lit else 0.42) + 0.08 * sin(_clock * 4.0 + float(i))
-		st.aura.modulate.a = move_toward(st.aura.modulate.a, 0.40 if lit else 0.0, delta * 2.2)
-		st.sprite.modulate = Color(1.16, 1.12, 1.08) if lit else Color.WHITE
+		st.glow.energy = (1.02 if lit else 0.25) + 0.04 * sin(_clock * 4.0 + float(i))
+		st.aura.modulate.a = move_toward(st.aura.modulate.a, 0.34, delta * 2.65) if lit else 0.0
+		st.sprite.modulate = Color(1.16, 1.12, 1.08) if lit else (Color.WHITE if st.id == &"wuwang_gate" else Color("#d1c6ce"))
 	for j: int in _bamboo.size():
 		_bamboo[j].position.x = 56.0 + j * 144 + roundf(sin(_clock * 1.1 + j) * 2.5)
 	_ornaments.queue_redraw()
@@ -683,8 +695,10 @@ class _HallDetails extends Node2D:
 		var progress: Dictionary = hub.get(&"meta")
 		for st: Station in hub.get(&"stations"):
 			var base := st.at
+			var lit := st.aura.modulate.a>0.0
 			match st.id:
 				&"wardrobe":
+					if not lit: continue
 					var mirror := base + Vector2(43, -36)
 					_glow(mirror, Vector2(42, 42), Color("#fff0ae", 0.23 + 0.12 * sin(clock * 2)))
 					_diamond(mirror + Vector2(4, -3), 1.8 + 0.9 * sin(clock * 2), Color.WHITE)
@@ -699,12 +713,13 @@ class _HallDetails extends Node2D:
 						var px := (n - (owned.size() - 1) * 0.5) * 14
 						var point := base + Vector2(px - 9.0, -64.0)
 						draw_texture(HubArt.station(id), point)
-						if id == Weapons.MAIN_ID:
+						if lit and id == Weapons.MAIN_ID:
 							_glow(point + Vector2(9, 10), Vector2(44, 48), Color("#ff5517", 0.30 + 0.1 * sin(clock * 4)))
 							_diamond(point + Vector2(9, 11), 2, HubArt.GOLD)
 						n += 1
 				&"soul_furnace":
-					_fire(base + Vector2(-1, -40), Color("#27efd3"), 1.06)
+					_fire(base + Vector2(-1, -40), Color("#40eac8") if lit else Color("#328e96"), .94 if lit else .55)
+					if not lit: continue
 					for j: int in 7:
 						var t := j * 2.6 + clock * 1.26
 						var p := base + Vector2(32.0 * cos(t), -47 - 12.0 * sin(t) - j % 3 * 4)
@@ -726,7 +741,7 @@ class _HallDetails extends Node2D:
 					var tint: Color = HEAT[hub.get(&"selected_heat")]
 					_diamond(base + Vector2(0, -87), 5, tint)
 					for d: int in [-1, 1]:
-						_fire(base + Vector2(d * 32, -99), tint, 0.85)
+						_fire(base + Vector2(d * 32, -99), tint, 0.91 if lit else .62)
 		for k: int in 100:
 			var x := fposmod(k * 79.7 + sin(clock * 0.45 + k) * 9.0, 960.0)
 			var y := 240.0 - fposmod(k * 17.3 + clock * (2.5 + k % 5), 232.0)
@@ -779,10 +794,12 @@ class _HubOverlay extends Control:
 			var w := face.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 			if p.x < w * 0.5 + 14.0 or p.x > size.x - w * 0.5 - 14.0:
 				continue
-			var color := HubArt.SILK if active else Color("#fff0cd")
+			var color := HubArt.SILK if active else Color("#d8c7b7")
 			var at := Vector2(roundf(p.x - w * 0.5), p.y)
 			draw_texture_rect(Art.light_texture(), Rect2(p.x - w * 1.2 - 34, p.y - 31, w * 2.4 + 68, 48), false, Color("#140f1c", 0.93))
-			for d: int in [-1, 1]:
+			if active:
+				draw_line(p+Vector2(-w*.5,5),p+Vector2(w*.5,5),HubArt.GOLD,1.5)
+			for d: int in [-1, 1] if active else []:
 				var x := p.x + d * (w * 0.5 + 10)
 				draw_colored_polygon(PackedVector2Array([Vector2(x - 3, p.y - 6), Vector2(x, p.y - 10), Vector2(x + 3, p.y - 6), Vector2(x, p.y - 2)]), HubArt.GOLD)
 			draw_string_outline(face, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 3, Color("#211324"))

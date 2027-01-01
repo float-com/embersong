@@ -11,6 +11,7 @@ const CombatEffect := preload("res://src/art/combat_effect.gd")
 const GolemArt := preload("res://src/art/golem_art.gd")
 const Dungeon := preload("res://src/core/dungeon_generator.gd")
 
+const Family = preload("res://src/entities/enemies/tribe_slime_behavior.gd")
 const Bestiary := preload("res://src/art/night_bestiary.gd")
 const Spirit := preload("res://src/art/spirit_effect.gd")
 const Weapons := preload("res://src/core/weapon_catalog.gd")
@@ -34,6 +35,8 @@ const _LANTERN_WINDUP: float = 0.52
 
 @export_enum("Practice dummy", "Night guard", "Nether lantern", "Red golem", "Tomb archer", "Scarlet bat", "Bronze sentinel", "Nether mage") var kind: int = DUMMY
 var in_dungeon: bool = false
+var encounter_active: bool = true
+var family: Family
 var hp_scale: float = 1.0
 var atk_scale: float = 1.0
 var elite_affix: StringName = &""
@@ -99,6 +102,8 @@ func _ready() -> void:
 		BAT: maximum_hp = 27.0
 		SHIELD: maximum_hp = 122.0
 		MAGE: maximum_hp = 67.0
+	if kind >= Dungeon.TORCH_BRUTE and kind <= Dungeon.CRYO_SLIME:
+		family = Family.new(self)
 	if kind != DUMMY and not is_equal_approx(hp_scale, 1.0):
 		maximum_hp = roundf(maximum_hp * hp_scale)
 	frost_ward_active = kind == GOLEM and elite_affix == &"frost_ward"
@@ -121,6 +126,8 @@ func _build_body() -> void:
 		rect.size = Vector2(32, 49)
 	elif kind in [ARCHER, SHIELD, MAGE]:
 		rect.size = Vector2(16, 32)
+	if family:
+		rect.size = Vector2(23,18) if family.slime else Vector2(19,32)
 	collider.shape = rect
 	collider.position.y = _body_center_height()
 	add_child(collider)
@@ -134,6 +141,8 @@ func _build_body() -> void:
 		BAT: _sprite.position.y = 0
 		SHIELD: _sprite.position.y = -29
 		MAGE: _sprite.position.y = -31
+	if family:
+		_sprite.position.y = -20 if family.slime else -33
 	_sprite_height = _sprite.position.y
 	_flash_material = ShaderMaterial.new()
 	_flash_material.shader = HitFlash
@@ -157,15 +166,20 @@ func _build_body() -> void:
 		_light.height = 44
 		_light.texture_scale = 1.04
 		_light.color = Color("#ff6d43")
-	if kind >= ARCHER:
+	if kind >= ARCHER and kind <= MAGE:
 		_light.enabled = true
 		_light.texture_scale = 0.49
 		_light.color = [Color("#ff766c"),Color("#ed454a"),Color("#f9b677"),Color("#9dbbff")][kind-ARCHER]
+	if family:
+		_light.enabled = true
+		_light.texture_scale = .36
+		_light.color = Family.GLOW[family.index]
 	add_child(_light)
 	z_index = 2
 
 
 func reset_training_state() -> void:
+	if family: family.reset()
 	global_position = spawn_position
 	velocity = Vector2.ZERO
 	collision_layer = Layers.ENEMY
@@ -211,6 +225,7 @@ func reset_training_state() -> void:
 
 
 func enemy_id() -> StringName:
+	if family: return Family.IDS[family.index]
 	match kind:
 		DUMMY:
 			return &"practice_dummy"
@@ -302,6 +317,9 @@ func receive_player_hit(
 		damage_kind == &"blossom" or damage_kind == &"burn"
 		or (is_instance_valid(owner) and owner.get("state") != null and owner.state.skill_active() and damage_kind == &"normal")
 	)
+	if family:
+		is_fire_hit = is_fire_hit or damage_kind in [&"fire",&"pyro",&"ignite"] or weight==&"spell" and damage_kind==&"normal"
+		amount = family.defend(amount,owner,is_fire_hit,weight)
 	var should_ignite: bool = status.oiled() and is_fire_hit
 	if not knockback.is_zero_approx():
 		velocity = knockback
@@ -342,6 +360,9 @@ func apply_burn(owner: Node2D) -> bool:
 	if not is_alive():
 		return false
 	_status_owner = owner
+	if family and not status.oiled():
+		family.panic_or_shatter(owner)
+		if not is_alive(): return false
 	if status.oiled():
 		_trigger_ignite(owner)
 		return true
@@ -375,6 +396,11 @@ func _trigger_ignite(owner: Node2D) -> void:
 				victims.append(foe)
 	for victim: Node2D in victims:
 		if bool(victim.call(&"is_alive")):
+			# Splash has already installed burn. Signal panic once at ignition
+			# rather than repeatedly extending it on damage-over-time ticks.
+			if victim.get(&"kind")==Dungeon.TORCH_BRUTE:
+				var tribe := victim.get(&"family") as Family
+				if tribe: tribe.panic_or_shatter(owner)
 			victim.call(&"_record_damage", burst, owner, &"burn", true, false, false)
 
 
@@ -390,6 +416,13 @@ func apply_blossom(owner: Node2D) -> void:
 	if is_alive():
 		blossom.apply(int(owner.call(&"blossom_limit")) if is_instance_valid(owner) and owner.has_method(&"blossom_limit") else C.BLOSSOM_STACK_CAP)
 		_blossom_owner = owner
+
+
+func on_parried_melee(hero: Node2D) -> void:
+	if family:
+		family.parried(hero)
+	else:
+		parry_stun(C.PARRY_STUN)
 
 
 func parry_stun(duration: float) -> void:
@@ -430,9 +463,32 @@ func launch_wisp(angle: float = 0.0) -> Node2D:
 	return shot
 
 
-func _physics_process(delta: float) -> void:
-	if HitstopManager.frozen() or not is_alive():
+func set_encounter(active: bool) -> void:
+	if encounter_active == active:
 		return
+	encounter_active = active
+	if not active:
+		# Keep the body, gravity and all existing status timers in the simulation.
+		# An interrupted ranged warning must never fire immediately on re-entry.
+		_windup_left = 0.0
+		_lunge_left = 0.0
+		_ward_ally = null
+		_attack_cooldown = maxf(_attack_cooldown,0.25)
+		if _knockback_left <= 0:
+			velocity.x = 0
+		if kind in [LANTERN,BAT]:
+			velocity.y = 0
+
+
+func _physics_process(delta: float) -> void:
+	if HitstopManager.frozen():
+		return
+	if not is_alive():
+		if family: family.death_step(delta)
+		return
+	if family:
+		family.panic = maxf(0,family.panic-delta)
+		family.bounce = maxf(0,family.bounce-delta)
 	_clock += delta
 	_flash_left = maxf(0.0, _flash_left - delta)
 	squash_left = maxf(0.0,squash_left-delta)
@@ -474,8 +530,11 @@ func _physics_process(delta: float) -> void:
 		_tick_ember_aura(ai_delta, _get_player())
 	if _knockback_left > 0.0:
 		velocity.x = move_toward(velocity.x, 0.0, 118.0 * delta)
-	elif stun_left > 0.0:
+	elif stun_left > 0.0 or not encounter_active:
 		velocity.x = move_toward(velocity.x, 0.0, 660.0 * delta)
+		if not encounter_active:
+			_windup_left = 0.0
+			_lunge_left = 0.0
 	else:
 		_wall_ready = false
 		match kind:
@@ -492,6 +551,7 @@ func _physics_process(delta: float) -> void:
 			BAT: _tick_bat(ai_delta,_get_player())
 			SHIELD: _tick_shield(ai_delta,_get_player())
 			MAGE: _tick_mage(ai_delta,_get_player())
+			_: if family: family.tick(ai_delta,_get_player())
 		if pace < 0.99:
 			velocity.x *= pace
 			if kind in [LANTERN, BAT]:
@@ -815,6 +875,11 @@ func _try_wall_slam(speed: float) -> void:
 func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, critical: bool, reaper: bool = false, marked: bool = false) -> float:
 	if amount <= 0.0 or not is_alive():
 		return 0.0
+	if family and damage_kind in [&"burn",&"blossom"]:
+		if family.ice_shell:
+			amount += family.shatter()
+		elif kind == Dungeon.TORCH_BRUTE and not status.burning():
+			family.panic_or_shatter(owner)
 	if warded():
 		amount *= 0.50
 	if exposed_left > 0:
@@ -836,14 +901,22 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 	CombatEffect.new().play(get_parent(), combat_center(), style, direction, tint, 1.0, false, false, theme)
 	GameEvents.damage_number.emit(combat_center(), last_damage, label_kind)
 	if not is_alive():
-		visible = false
 		collision_layer = 0
-		velocity = Vector2.ZERO
+		if family:
+			family.die(owner)
+		else:
+			visible = false
+			velocity = Vector2.ZERO
 		if is_instance_valid(owner) and owner.has_method(&"confirm_enemy_defeat"):
 			owner.call(&"confirm_enemy_defeat", self)
 		reaper_kill = reaper
 		HitstopManager.finisher()
-		Spirit.new().play(get_parent(),combat_center(),&"shatter",facing,54.0 if kind == GOLEM else 37.0)
+		# The red slime stays visible and kickable until the actual detonation.
+		if kind != Dungeon.PYRO_SLIME:
+			var debris := &"shatter"
+			if family:
+				debris = &"ice_chip" if kind == Dungeon.CRYO_SLIME else &"cinders"
+			Spirit.new().play(get_parent(),combat_center(),debris,facing,54.0 if kind == GOLEM else 37.0)
 		SfxSynth.play(&"rupture")
 		GameEvents.enemy_defeated.emit(enemy_id())
 		defeated.emit()
@@ -855,6 +928,7 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 func _body_center_height() -> float:
 	if kind == GOLEM:
 		return -24.5
+	if family and family.slime: return -9.0
 	return 0.0 if kind in [LANTERN,BAT] else (-16.0 if kind >= ARCHER else -12.0)
 
 
@@ -885,9 +959,10 @@ func _update_visuals() -> void:
 			pose = 5
 		_sprite.texture = GolemArt.frame(pose)
 		_light.color = Color("#ff3618") if smash else Color("#ffe080")
-	else:
+	elif not family:
 		_sprite.texture = Bestiary.frame(kind,_new_pose()) if kind >= ARCHER else Pixel.asset(identifier)
 	_deform()
+	if family: family.animate()
 	_sprite.show_behind_parent = warded() or exposed_left > 0.0
 	_sprite.flip_h = facing < 0.0
 	_sprite.modulate = Color("#9ceaff") if status.frosted() else (Color("#c5b3e8") if status.oiled() else Color.WHITE)
@@ -995,9 +1070,13 @@ func _new_pose() -> int:
 
 
 func _draw() -> void:
+	if family:
+		family.draw_threat()
+		if not is_alive(): return
 	_draw_threat()
 	var crown: float = -38.0 if kind == GUARD else -16.0
-	if kind >= ARCHER:
+	if family: crown = -40 if family.slime else -48
+	if kind >= ARCHER and kind <= MAGE:
 		crown = [-45.0,-22.0,-55.0,-57.0][kind-ARCHER]
 	if kind == GOLEM:
 		crown = -76.0
@@ -1065,6 +1144,7 @@ func snapshot(foes: Array = []) -> Dictionary:
 		out["frost_ward"] = frost_ward_active
 		out["ember_clock"] = _ember_aura_clock
 		out["ember_warn"] = _ember_aura_warn
+	if family: family.save_to(out)
 	return out
 
 
@@ -1111,7 +1191,8 @@ func restore(data: Dictionary, hero: Node2D) -> void:
 		_ember_aura_clock = float(data.ember_clock)
 	if data.has("ember_warn"):
 		_ember_aura_warn = float(data.ember_warn)
-	visible = is_alive()
+	if family: family.restore(data,hero)
+	visible = is_alive() or (family and family.ticking())
 	collision_layer = Layers.ENEMY if is_alive() else 0
 	_update_visuals()
 

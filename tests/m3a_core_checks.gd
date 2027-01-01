@@ -27,8 +27,8 @@ func _maps() -> void:
 	var branches: int = 0
 	for index: int in 100:
 		var seed_value: int = 7726+index*109 if index%2 == 0 else -index
-		gen.generate(seed_value)
-		clone.generate(seed_value)
+		gen.generate(seed_value, Gen.M35)
+		clone.generate(seed_value, Gen.M35)
 		var available: Array[StringName] = []
 		var total: int = 0
 		var kinds: Array[int] = []
@@ -88,7 +88,7 @@ func _maps() -> void:
 	var wide := Atlas.room_size(ambush,Vector2(92,76),true)
 	var basic := Atlas.room_size(gen.rooms[Gen.ENTRY],Vector2(92,76),true)
 	_check(wide.x > basic.x*1.85 and wide.y > basic.y,"map scales halls along both axes")
-	print("M3A Wuwang: 100 current seeds, BFS + 60 Hz + hazard-free routes checked")
+	print("M3A Wuwang: 100 layout 3 seeds, BFS + 60 Hz + hazard-free routes checked")
 
 
 func _collections() -> void:
@@ -160,7 +160,7 @@ func _counters() -> void:
 	state.receive_damage(1)
 	_check(state.hp==0,"second lethal hit kills")
 	var trip := Run.new()
-	trip.start(7726,{})
+	trip.start(7726,{},Gen.M35)
 	trip.state.take_relic(Relics.PAPER)
 	_check(trip.travel("r1") and trip.state.paper_ready,"enter a fresh battle with paper")
 	trip.state.on_kill()
@@ -172,7 +172,7 @@ func _counters() -> void:
 func _rewards() -> void:
 	var trip := Run.new()
 	for time: float in [299.9,300.0,300.0001]:
-		trip.start(7726,{})
+		trip.start(7726,{},Gen.M35)
 		trip.current = "r10"
 		trip.visits["r10"] = Run.Visit.new()
 		trip.elapsed = time
@@ -213,7 +213,7 @@ func _save_contract() -> void:
 	var again := Run.new()
 	_check(again.restore(SaveManager.load_run(2)) and again.map.layout==1 and again.map.serialize()==old.map.serialize(),"legacy generation preserved on second load")
 	var trip := Run.new()
-	trip.start(7726,{})
+	trip.start(7726,{},Gen.M35)
 	trip.current = "r9"
 	trip.visits.r9 = Run.Visit.new()
 	trip.position = Vector2(1180,238)

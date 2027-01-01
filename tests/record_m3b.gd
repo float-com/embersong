@@ -73,7 +73,7 @@ func _go(x: float, y: float = 240) -> void:
 			await _leap(to.x, to.y)
 		else:
 			if hero.is_on_floor() and hero.is_on_wall() and dir != 0.0:
-				# Hop cleanly over 16px stone terrace steps (e.g. r7 x=580)!
+				# Hop across terrace lips when navigating to a site.
 				_drive(dir)
 				_jump(true)
 				await _tick(3)
@@ -102,7 +102,7 @@ func _configure() -> void:
 	_orig_settings = SettingsManager.get_settings_path()
 	SettingsManager.configure_path(temp.path_join("settings.cfg"))
 	SettingsManager.reset_defaults()
-	app.layout_version = Gen.CURRENT
+	app.layout_version = Gen.M35
 	app.expedition_version = Builder.Run.VERSION
 	app.fixed_seed = "7726"
 	speedrun = true

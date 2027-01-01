@@ -2,6 +2,8 @@ extends Node2D
 
 const Scenery = preload("res://src/art/courtyard_art.gd")
 const Pixel = preload("res://src/art/procedural_pixel_factory.gd")
+const Vista = preload("res://src/art/wuwang_silhouettes.gd")
+const Landmarks = preload("res://src/art/wing_landmarks.gd")
 const BiomeArt = preload("res://src/art/biome_art.gd")
 const GroundMistShader = preload("res://assets/shaders/ground_mist.gdshader")
 const PALE_PETAL: Color = Color("#ff9a97")
@@ -30,6 +32,11 @@ var _ray_polygons: Array[Polygon2D] = []
 var _dust_motes: Array[Vector3] = []
 var _foreground: Node2D
 var _fg_items: Array[Dictionary] = []
+var _distance_planes: Array[Dictionary] = []
+var _moon_shift := 0.0
+var _wing_edges: Array[int] = []
+var _wing_gallery := false
+var _moon_tint := Color.WHITE
 var _mist_rect: ColorRect
 var _mist_material: ShaderMaterial
 
@@ -93,6 +100,15 @@ func configure_biome(mode: int, bounds: Rect2, room_seed: int = 0) -> void:
 
 
 func _clear_biome_layers() -> void:
+	for layer: Dictionary in _distance_planes:
+		var sprite := layer.node as Sprite2D
+		sprite.queue_free()
+	_distance_planes.clear()
+	_moon_shift = 0.0
+	if not _wing_edges.is_empty():
+		_panorama.self_modulate = _moon_tint
+		_layers[2].self_modulate = Color.WHITE
+		_wing_edges.clear()
 	for node: Node in [_indoor_root, _god_rays, _foreground, _mist_rect]:
 		if is_instance_valid(node):
 			node.queue_free()
@@ -294,12 +310,114 @@ func _build_foreground_parallax(include_bamboo: bool, _room_seed: int) -> void:
 		_fg_items.append({"node": stalk, "anchor": anchor, "factor": 0.16})
 
 
+func _plane(art: CanvasTexture, anchor: Vector2, factor: float, strength: float, depth: int, mirror: bool) -> void:
+	var layer := _sprite(art,"Depth")
+	layer.z_as_relative = false
+	layer.z_index = depth
+	layer.self_modulate.a = strength
+	layer.flip_h = mirror
+	layer.position = anchor
+	_distance_planes.append({"node":layer,"anchor":anchor,"factor":factor})
+
+
+func frame_room(thresholds: Array, danger: bool, variant: int) -> void:
+	for gate: Vector2i in thresholds:
+		if gate.y < 150:
+			_moon_shift = -92.0 if gate.x > _room_rect.size.x*.5 else 92.0
+			break
+	var width := int(_room_rect.size.x)
+	match biome:
+		BIOME_OUTDOOR:
+			for x: int in range(-140,width+80,366):
+				var n := (x+140)/366
+				_plane(Vista.gate_roof(),Vector2(x,103-(n%3)*13),.23,.60 if n%2 else .74,-69,n%2==1)
+			for x: int in range(352,width-110,413):
+				var index := (x-352)/413+variant
+				var stem := Sprite2D.new()
+				stem.texture = Vista.high_bamboo(index%2==1)
+				stem.centered = false
+				stem.use_parent_material = true
+				stem.flip_h = index%2==0
+				stem.position = Vector2(x,-63)
+				stem.self_modulate.a = .56 if index%2==1 else .4
+				_foreground.add_child(stem)
+				_fg_items.append({"node":stem,"anchor":stem.position,"factor":.16})
+		BIOME_TOWER:
+			for side: int in [-1,1]:
+				var x := 140 if side<0 else width-254
+				for y: int in range(int(_room_rect.position.y)-24,209,108):
+					_plane(Vista.lattice(),Vector2(x,y),.085,.73,-63,side<0)
+				var hang_x := 219 if side<0 else width-270
+				for y: int in range(int(_room_rect.position.y)-16,224,384):
+					_plane(Vista.rigging(side<0),Vector2(hang_x,y),.042,.9,-30,side<0)
+		BIOME_INDOOR:
+			if danger:
+				for x: int in range(67,width-52,309):
+					var i := (x-67)/309
+					_plane(Vista.banner(),Vector2(x,46+11*(i%2)),.049,.94,-17,(variant+i)%2==0)
+	for entry: Dictionary in _fg_items:
+		var item := entry.node as Sprite2D
+		entry.base_alpha = item.self_modulate.a
+
+
+func frame_wing(edges: Array[int], gallery: bool) -> void:
+	var interior := biome==BIOME_INDOOR
+	var start := Landmarks.Motif.DRUM if interior else (Landmarks.Motif.CHIMES if gallery else Landmarks.Motif.BRIDGE)
+	var drift := .064 if interior else .115
+	if not interior:
+		_wing_edges = edges.duplicate()
+		_moon_tint = _panorama.self_modulate
+		_wing_gallery = gallery
+	for i: int in edges.size():
+		var end := edges[i+1] if i+1<edges.size() else int(_room_rect.size.x)
+		var center := (edges[i]+end)*.5
+		# Anchor at the centre of this beat even on the widest rolled maps.
+		var left := center-Landmarks.EXTENT.x*.5-(center-travel_width*.5)*drift
+		_plane(Landmarks.picture(start+i),Vector2(left,10),drift,.87 if interior else .82,-16 if interior else -51,false)
+		var item := _distance_planes.back().node as Sprite2D
+		item.name = "Landmark"+str(i)
+
+
+func _tint_wing(x: float) -> void:
+	# Change gently over 420 world pixels, with no transition or input lock.
+	var jade := smoothstep(_wing_edges[1]-210,_wing_edges[1]+210,x)
+	var violet := smoothstep(_wing_edges[2]-210,_wing_edges[2]+210,x)
+	var lanterns := smoothstep(_wing_edges[3]-210,_wing_edges[3]+210,x)
+	var mid := Color("#bc9ec7") if _wing_gallery else Color("#8ad4c1")
+	var lake := Color("#afa8ec") if _wing_gallery else Color("#a2c4dc")
+	var late := Color("#ffbcaa") if _wing_gallery else Color("#dfa8c5")
+	_panorama.self_modulate = _moon_tint.lerp(mid,jade).lerp(lake,violet).lerp(late,lanterns)
+	var shade := lerpf(.80 if _wing_gallery else .95,.36,jade)
+	_layers[2].self_modulate = Color(1,1,1,lerpf(shade,.56,lanterns))
+
+
+func protect_actor(at: Vector2, delta: float) -> void:
+	for entry: Dictionary in _fg_items:
+		var item := entry.node as Sprite2D
+		var local := item.to_local(at)
+		var distance := local.distance_to(local.clamp(item.get_rect().position,item.get_rect().end))
+		var k := smoothstep(14.0,74.0,distance)
+		var target := float(entry.get("base_alpha",.75)) * lerpf(.08,1.0,k)
+		var speed := 20.0 if target<item.self_modulate.a else 8.0
+		item.self_modulate.a = lerpf(item.self_modulate.a,target,1.0-exp(-speed*delta))
+
+
 func set_view(view: Vector2, half_view: float) -> void:
+	if _wing_edges.size()==4:
+		_tint_wing(view.x)
 	var center: Vector2 = view - Vector2(260, 155)
 	var scene_scale: float = maxf(1.0, (half_view * 2.0 + 60.0) / 744.0)
+	if _moon_shift!=0.0:
+		scene_scale = maxf(scene_scale,1.12)
 	_panorama.scale = Vector2.ONE * scene_scale
 	var sky_x: float = -320.0 + (half_view - 256.0) * -0.50 - center.x * 0.135
-	_panorama.position = (view + Vector2(clampf(sky_x, half_view - 744.0 * scene_scale + 3.0, -half_view - 3.0), -150.0)).round()
+	if _moon_shift!=0.0:
+		sky_x = -372*scene_scale+_moon_shift - (view.x-travel_width*.5)*.033
+	_panorama.position = (view + Vector2(clampf(sky_x, half_view - 744.0 * scene_scale + 3.0, -half_view - 3.0), -150.0-40*(scene_scale-1))).round()
+	for entry: Dictionary in _distance_planes:
+		var node := entry.node as Sprite2D
+		var drift := Vector2(view.x-travel_width*.5,view.y-_room_rect.get_center().y if vertical else 0.0)
+		node.position = (Vector2(entry.anchor)+drift*float(entry.factor)).round()
 	# High shafts should never reveal the cropped top edge of a bamboo plane.
 	_drift_y = minf(center.y+68.0,0.0) if vertical else 0.0
 	center.y -= _drift_y

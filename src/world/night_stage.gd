@@ -2,6 +2,7 @@ extends Node2D
 ## Shared physical masonry, live lighting, camera and shadows for the two modes.
 
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
+const Surface = preload("res://src/art/surface_art.gd")
 const Props = preload("res://src/art/courtyard_props.gd")
 const Layers = preload("res://src/core/collision_layers.gd")
 const Player = preload("res://src/entities/player/player_controller.gd")
@@ -78,9 +79,14 @@ func _follow_room(delta: float, instant: bool) -> void:
 	var max_center := stage_bounds.end-half_view-Vector2.ONE
 	var aim := Vector2(player.facing*31.0+clampf(player.velocity.x*0.18,-46,46),
 		-66+clampf(player.velocity.y*0.053,-24,19))
+	var long_room := stage_bounds.size.x >= 1920
+	if long_room:
+		aim.x = player.facing * (36.0 + minf(18.0,absf(player.velocity.x)*0.1))
 	_look_ahead = _look_ahead.lerp(aim,1.0 if instant else 1.0-exp(-delta*5.5))
 	var wanted := (player.position+_look_ahead).clamp(min_center,max_center)
 	var center := camera.position.lerp(wanted,1.0 if instant else 1.0-exp(-delta*8.8))
+	if long_room and not instant:
+		center.x = lerpf(camera.position.x, wanted.x, 1.0-exp(-delta*18.0))
 	# Keep the hat on screen even during a sudden jump or long plunge.
 	center.y = clampf(center.y,player.position.y-half_view.y*0.75,player.position.y+half_view.y-62)
 	camera.position = center.clamp(min_center,max_center)
@@ -143,6 +149,11 @@ func _solid(rect: Rect2i, tile_id: StringName, layer: int, one_way: bool = false
 	_terrain.add_child(body)
 	if tile_id.is_empty():
 		return
+	if one_way and tile_id == &"platform":
+		var deck := _picture(body,Surface.board(rect.size.x),Vector2.ZERO)
+		deck.name = "Deck"
+		deck.self_modulate = Color(1.34,1.23,1.06)
+		return
 	for row: int in rect.size.y / 16:
 		for column: int in rect.size.x / 16:
 			var art_id: StringName = tile_id
@@ -201,6 +212,12 @@ func _setup_shadows(actors: Array[Node2D]) -> void:
 		var shadow := Sprite2D.new()
 		shadow.texture = Art.light_texture()
 		shadow.self_modulate = Color("#0b0b1a")
+		if actor==player:
+			var matte := CanvasItemMaterial.new()
+			matte.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+			shadow.material = matte
+			shadow.z_as_relative = false
+			shadow.z_index = 14
 		_terrain.add_child(shadow)
 		_shadows.append(shadow)
 
@@ -220,6 +237,9 @@ func _place_shadows() -> void:
 			shadow.global_position = contact + Vector2(0, 1)
 			shadow.scale = Vector2((0.43 if i == 0 else 0.34) - lift * 0.16, 0.061)
 			shadow.self_modulate.a = 0.98 - lift * 0.75
+			if actor==player:
+				shadow.scale = Vector2(.37-lift*.1,.052)
+				shadow.global_position.y += 1
 
 
 func _add_light(parent: Node2D, at: Vector2, tint: Color, energy: float, diameter: float) -> PointLight2D:

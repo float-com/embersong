@@ -50,6 +50,10 @@ static func valid(record: Variant, equipped: StringName, count: int) -> bool:
 	for key: String in ["dive","falling","opened","critical","cut"]:
 		if not hero.get(key) is bool:
 			return false
+	if hero.has("chill") and not _range(hero.chill,0,1.4):
+		return false
+	if hero.has("aerial_hits") and (not _range(hero.aerial_hits,0,2) or hero.aerial_hits != int(hero.aerial_hits)):
+		return false
 	if hero.has("parry_whiff") and not hero.get("parry_whiff") is bool:
 		return false
 	if hero.get("cast") not in ["idle","skill_e","ult_q","parry"] or hero.cast_left > hero.cast_duration:
@@ -87,7 +91,9 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 	if not _pair(shot.get("start")) or not _pair(shot.get("vector")):
 		return false
 	match shot.get("kind"):
-		"wisp", "arrow":
+		"wisp", "arrow", "rock":
+			if shot.kind=="rock" and (not shot.has("damage") or shot.get("passed",false) or absf(shot.vector[0])>C.ROCK_MAX_HORIZONTAL or absf(shot.vector[1])>1600):
+				return false
 			if shot.has("syn_wisp") or not shot.get("passed",false) is bool or not shot.get("reflected") is bool:
 				return false
 			if not _whole(shot.get("owner"),0,count-1) or not _range(shot.get("life"),0,5.0):
@@ -153,6 +159,8 @@ static func restore(record: Dictionary) -> Dictionary:
 		return result
 	result.hero.stage = int(result.hero.stage)
 	result.hero.next = int(result.hero.next)
+	if result.hero.has("aerial_hits"):
+		result.hero.aerial_hits = int(result.hero.aerial_hits)
 	for ids: Array in [result.hero.swings,result.hero.passes]:
 		_restore_indices(ids)
 	for shot: Dictionary in result.shots:

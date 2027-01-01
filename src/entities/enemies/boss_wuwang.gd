@@ -11,7 +11,7 @@ const Patterns = preload("res://src/core/boss_patterns.gd")
 const BossArt = preload("res://src/art/boss_art.gd")
 const WispShot = preload("res://src/entities/projectiles/wisp_projectile.gd")
 
-const BOSS_KIND: int = 8
+const BOSS_KIND: int = 100 # Boss kills count towards the total, outside the common roster.
 
 var phase: int = 1
 var phase2_triggered: bool = false

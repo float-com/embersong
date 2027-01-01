@@ -45,7 +45,7 @@ func _ready() -> void:
 	add_child(player)
 	dummy = _spawn_enemy("PracticeDummy", Enemy.DUMMY, Vector2(232, 239))
 	sentinel = _spawn_enemy("NightSentinel", Enemy.GUARD, Vector2(370, 239))
-	wisp = _spawn_enemy("HollowLantern", Enemy.LANTERN, Vector2(452, 186))
+	wisp = _spawn_enemy("HollowLantern", Enemy.LANTERN, Vector2(664, 104))
 	_setup_shadows([player, dummy, sentinel, wisp])
 	camera = Camera2D.new()
 	camera.name = "CourtyardCamera"
@@ -79,6 +79,8 @@ func _ready() -> void:
 	SettingsManager.settings_changed.connect(_on_settings_changed)
 	if save_slot != 1:
 		hud.notice("练功存档 · 槽位 %d" % save_slot)
+	elif init_touch:
+		hud.notice("连点三次跳上高台 · 亮弧表示剩余空跳")
 	GameEvents.screen_shake.connect(_shake)
 	GameEvents.perfect_parry.connect(_record_parry)
 	GameEvents.enemy_defeated.connect(_record_kill)

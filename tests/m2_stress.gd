@@ -101,7 +101,7 @@ func _check_maps() -> bool:
 	var waves: Dictionary[int, int] = {}
 	var slab_states: int = 0
 	for value: int in range(-RADIUS, RADIUS):
-		generator.generate(value)
+		generator.generate(value, Gen.M35)
 		if not generator.valid():
 			printerr("Invalid map at seed ", value, " (", generator.last_error, "): ", generator.serialize())
 			return false

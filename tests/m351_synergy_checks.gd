@@ -29,7 +29,7 @@ func _enter(id: String = "r3", value: int = 7726) -> void:
 	HitstopManager.clear()
 	InputRouter.clear()
 	trip = Run.new()
-	trip.start(value, {}, Gen.CURRENT)
+	trip.start(value, {}, Gen.M35)
 	trip.current = id
 	trip.visits[id] = Run.Visit.new()
 	trip.position = Vector2(180.0, 239.0)

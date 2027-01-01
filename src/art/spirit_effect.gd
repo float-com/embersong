@@ -31,6 +31,12 @@ func play(stage: Node, at: Vector2, style: StringName, facing: float = 1, radius
 		&"shatter":
 			lifetime = 0.62
 			tint = PEACH
+		&"ice_chip":
+			lifetime = 0.50
+			tint = ICE
+		&"cinders":
+			lifetime = 0.53
+			tint = Color(1.72,0.42,0.06)
 		&"block": lifetime = 0.23
 		&"pillar":
 			lifetime = 0.40
@@ -137,6 +143,8 @@ func _draw() -> void:
 	var t: float = clampf(age/lifetime,0,1)
 	var u: float = 1.0-pow(1.0-t,3.0)
 	match kind:
+		&"ice_chip": _ice_chips(t,u)
+		&"cinders": _cinders(t,u)
 		&"block": _block(t,u)
 		&"shatter",&"plague",&"mark": _shatter(t,u)
 		&"pillar":
@@ -166,6 +174,40 @@ func _draw() -> void:
 			rim(self,Vector2.ZERO,span*u,span*u,Color(hue,1-t),t*4)
 			for i: int in 7:
 				glint(self,Vector2.from_angle(i*TAU/7+t)*span*0.82*u,Color(hue,1-t),2)
+
+
+func _ice_chips(t: float, u: float) -> void:
+	for i: int in 24:
+		var ray := Vector2.from_angle(2.399*i+0.48)
+		var p := ray*(span*(0.42+0.55*fposmod(i*0.62,1.0))*u)
+		p.y += t*t*49-t*35
+		if i%3==1:
+			dot(self,p,Color(WHITE,1.0-t),2,2)
+			continue
+		# Each crystal has a dark facet, a blue plane and a short glint.
+		var axis := Vector2.from_angle(t*5+i*3.76)
+		var length := maxf(1.0,(6+i%5)*(1-t))
+		var width := minf(2.0,0.32*length)
+		for j: int in ceili(length):
+			var q := p+axis*(j-length*0.5)
+			var edge := axis.orthogonal()*width*(1-absf(2*j/length-1))
+			draw_line((q-edge).round(),(q+edge).round(),Color(AZURE,1-t*t))
+			draw_line(q.round(),(q+edge).round(),Color(ICE,1-t*t))
+			if j<length*0.6: dot(self,q+edge,Color(WHITE,1-t*t))
+
+
+func _cinders(t: float, u: float) -> void:
+	for i: int in 29:
+		var ray := Vector2.from_angle(2.399*i)
+		var p := ray*(span*u*(0.44+0.56*fposmod(0.71*i,1.0)))
+		p.y -= t*34.0
+		if i%4==0 and t<0.65:
+			flame(self,p,13*(1-t),i+t*12)
+		else:
+			var trail := (p-ray*(12-i%6)*(1-t)+Vector2(0,t*4)).round()
+			draw_line(trail,p.round(),Color(RED,1-t),2.0)
+			dot(self,p,Color(GOLD,1-t*t),2,2)
+			if i%3==0: dot(self,p+Vector2(1,0),Color(WHITE,1-t))
 
 
 func _block(t: float, u: float) -> void:

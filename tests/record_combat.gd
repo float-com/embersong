@@ -72,6 +72,8 @@ func _record() -> void:
 			correct = false
 	correct = correct and _parries == 1 and _heals == 2 and _court.player.state.outfit_id == Outfits.TRIAL_ID
 	print("TAKE ", "48" if fallback else "128", " poses ", _observed.size(), " parry ", _parries, " heals ", _heals, " OK=", correct)
+	SfxSynth.stop_bgm()
+	await get_tree().create_timer(.52,true,false,true).timeout
 	_court.queue_free()
 	await get_tree().process_frame
 	HitstopManager.clear()

@@ -23,7 +23,7 @@ func _boot() -> void:
 	if is_instance_valid(app):
 		app.free()
 	app = Scene.instantiate() as App
-	app.layout_version = Gen.CURRENT
+	app.layout_version = Gen.M35
 	app.expedition_version = Run.LEGACY_V2
 	app.fixed_seed = "7726"
 	add_child(app)
@@ -131,7 +131,7 @@ func _all_four_versions_round_trip() -> void:
 	# 4. Fresh M3.5.1 Layout v3 run (including sunken crypt position Y=320)
 	_clear_temp_files()
 	var v3 := Run.new()
-	v3.start(7726, {}, Gen.CURRENT)
+	v3.start(7726, {}, Gen.M35)
 	v3.current = "r3"
 	v3.visits["r3"] = Run.Visit.new()
 	v3.visits["r3"].broken_slabs.append(0)
@@ -141,7 +141,7 @@ func _all_four_versions_round_trip() -> void:
 	_boot()
 	_key(KEY_ENTER)
 	await _ticks(3)
-	_check(app.dungeon != null and app.dungeon.run.map.layout == Gen.CURRENT and is_equal_approx(app.dungeon.level.player.position.y, float(Gen.CRYPT_Y)),
+	_check(app.dungeon != null and app.dungeon.run.map.layout == Gen.M35 and is_equal_approx(app.dungeon.level.player.position.y, float(Gen.CRYPT_Y)),
 		"M3.5.1 v3 restores live inside sunken crypt at Y=320")
 	_check(app.dungeon.checkpoint() == OK and app.dungeon.checkpoint() == OK, "M3.5.1 v3 two consecutive saves succeed")
 
@@ -226,7 +226,7 @@ func _future_version_all_four_files() -> void:
 		{"file": "slot_1_run.json.bak", "payload": JSON.stringify({"schema_version": 1, "mode": "wuwang", "expedition_version": 2, "layout_version": 99}, "\t", true, true), "layer": &"run"},
 	]
 	var dummy_run := Run.new()
-	dummy_run.start(7726, {}, Gen.CURRENT)
+	dummy_run.start(7726, {}, Gen.M35)
 	for entry: Dictionary in cases:
 		_clear_temp_files()
 		var fname: String = entry.file
@@ -291,7 +291,7 @@ func _three_slot_isolation_and_tamper() -> void:
 		"cycling slots, practice mode, and restart leave all three slots isolated and verbatim")
 	# Tamper rejections: live run must not be mutated on failed restore
 	var live := Run.new()
-	live.start(7726, {}, Gen.CURRENT)
+	live.start(7726, {}, Gen.M35)
 	live.current = "r3"
 	live.visits["r3"] = Run.Visit.new()
 	var valid_v3: Dictionary = live.serialize()
