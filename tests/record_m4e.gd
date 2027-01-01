@@ -26,6 +26,10 @@ var _lastx := -1.0
 var _last_hp := -1.0
 var _last_drift := Vector2.INF
 
+func _revision() -> String:
+	return "M4E"
+
+
 func _launch() -> void:
 	artifact = OS.get_environment("RUN_CAPTURE_DIR")
 	if artifact.is_empty():
@@ -62,14 +66,14 @@ func _launch() -> void:
 	speedrun = true
 	checking = "--audit" in args
 	set_physics_process(checking)
-	var rev := "M4E"
+	var rev := _revision()
 	app = Scene.instantiate() as App
 	app.fixed_seed = "7728"
 	app.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(app)
 	var captured_seed := app.fixed_seed
 	_start_frame = Engine.get_process_frames()
-	print("M4E_RUN revision=",rev," seed=",app.fixed_seed," layout=",app.layout_version," version=",app.expedition_version," viewport=",get_viewport().get_visible_rect().size," driver=",DisplayServer.get_name()," stick=",stick_mode," slot=",SaveManager.slot_state(1))
+	print(rev,"_RUN revision=",rev," seed=",app.fixed_seed," layout=",app.layout_version," version=",app.expedition_version," viewport=",get_viewport().get_visible_rect().size," driver=",DisplayServer.get_name()," stick=",stick_mode," slot=",SaveManager.slot_state(1))
 	if reload_check:
 		await _inspect_after_restart()
 	elif SaveManager.has_run(1) or not SaveManager.peek_meta(1).is_empty() and not SaveManager.peek_meta(1).get("settled_run","").is_empty():
@@ -93,13 +97,13 @@ func _launch() -> void:
 	log.close()
 	events.close()
 	trace.close()
-	print("M4E_RUN_COMPLETE success=",goal_met and not bad," fingers=",taps," drags=",drags," jumps=",jumps," max_stall_ticks=",longest_stall," actions=",tap_counts," areas=",seen_zones)
+	print(rev,"_RUN_COMPLETE success=",goal_met and not bad," fingers=",taps," drags=",drags," jumps=",jumps," max_stall_ticks=",longest_stall," actions=",tap_counts," areas=",seen_zones)
 	get_tree().quit(0 if goal_met and not bad else 1)
 
 func _stamp(label: String) -> void:
 	var f := Engine.get_process_frames()
 	timeline.append({"frame":f,"label":label})
-	print("M4E [%03d.%02d s | %06d] %s" % [f/60,roundi(f%60*100.0/60.0),f,label])
+	print(_revision()," [%03d.%02d s | %06d] %s" % [f/60,roundi(f%60*100.0/60.0),f,label])
 
 func _menu() -> Field:
 	if is_instance_valid(app.hub): return app.hub.menu

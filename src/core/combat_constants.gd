@@ -28,8 +28,8 @@ const ACTION_BUFFER: float = 0.15
 const DROP_TIME: float = 0.18
 const GLIDE_MAX_FALL_SPEED: float = 82.0
 
-const DASH_SPEED: float = 335.0
-const DASH_DURATION: float = 0.21
+const DASH_SPEED: float = 400.0
+const DASH_DURATION: float = 0.215
 const DASH_INVINCIBILITY: float = 0.28
 const DASH_COOLDOWN: float = 0.42
 

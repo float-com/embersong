@@ -81,13 +81,13 @@ static func weapon_schools(id: StringName) -> Array[int]:
 	match id:
 		Weapons.MAIN_ID:
 			return [CRIMSON]
-		Weapons.BANE, Weapons.BLADES:
+		Weapons.BANE, Weapons.BLADES, Weapons.LONGBOW, Weapons.KUNAI:
 			return [CRIMSON, NETHER]
-		Weapons.FAN:
+		Weapons.FAN, Weapons.CROSSBOW:
 			return [NETHER]
-		Weapons.SCYTHE:
+		Weapons.SCYTHE, Weapons.WARDEN:
 			return [WANGSHENG]
-		Weapons.OFF_ID:
+		Weapons.OFF_ID, Weapons.MIRROR:
 			return [WANGSHENG, NETHER]
 	return [CRIMSON]
 
@@ -156,6 +156,8 @@ static func synergy_multiplier(
 
 static func eligible_synergies(item_id: StringName) -> Array[StringName]:
 	match item_id:
+		Weapons.WARDEN, Weapons.MIRROR:
+			return [COAT_OIL, INFLICT_BURN, INFLICT_FROST, SPREAD_WISP, VS_OIL, VS_BURN, VS_BLOSSOM, VS_FROST]
 		Weapons.OFF_ID:
 			return [COAT_OIL, INFLICT_BURN, INFLICT_FROST, SPREAD_WISP]
 		Gadgets.BOMB:
@@ -164,7 +166,7 @@ static func eligible_synergies(item_id: StringName) -> Array[StringName]:
 			return [COAT_OIL, INFLICT_BURN, INFLICT_FROST, VS_OIL, VS_BURN, VS_BLOSSOM, VS_FROST, VS_BEHIND]
 		Gadgets.SEAL:
 			return [COAT_OIL, INFLICT_BURN, INFLICT_FROST, SPREAD_WISP, VS_OIL, VS_BURN, VS_FROST]
-	if item_id in Weapons.MAINS:
+	if item_id in Weapons.OFFENSE:
 		return ALL.duplicate()
 	return []
 

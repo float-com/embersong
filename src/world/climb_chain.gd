@@ -9,6 +9,7 @@ var bottom_y: float = 236.0
 var requires_slab: int = -1
 var _sway: float = 0.0
 var _sway_vel: float = 0.0
+var swing_angle := 0.0
 var _links: Array[Sprite2D] = []
 var _tassel: Sprite2D
 var _clock: float = 0.0
@@ -54,7 +55,8 @@ func _physics_process(delta: float) -> void:
 	_sway_vel += spring * delta
 	_sway = clampf(_sway + _sway_vel * delta, -0.32, 0.32)
 	var idle_wind: float = sin(_clock * 1.4 + position.x * 0.03) * 0.024
-	var angle: float = _sway + idle_wind
+	swing_angle = _sway + idle_wind
+	var angle := swing_angle
 	var count: int = maxi(1, _links.size())
 	for i: int in _links.size():
 		var frac: float = float(i + 1) / float(count)
@@ -64,6 +66,12 @@ func _physics_process(delta: float) -> void:
 	if is_instance_valid(_tassel):
 		_tassel.position.x = roundf(sin(angle) * 23.0)
 		_tassel.rotation = angle * 0.85
+
+
+func local_bend(world_y: float) -> float:
+	var start := maxf(top_y,240.0) if requires_slab >= 0 else top_y
+	var f := clampf((world_y-start+2.0)/(14.0*maxi(1,_links.size())),0.0,1.0)
+	return sin(swing_angle)*f*f*22.0
 
 
 func impulse(vx: float) -> void:

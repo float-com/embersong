@@ -17,6 +17,9 @@ var passed: bool = false
 var damage: float = 13.0
 var reflected: bool = false
 var _parry_synergies: Array[StringName] = []
+var _guard_id: StringName = Weapons.OFF_ID
+var _guard_rank := 0
+var _guard_affix: StringName = &""
 var _source: Node2D
 var _player: Node2D
 var _heading: Vector2 = Vector2.RIGHT
@@ -89,6 +92,10 @@ func _arm_arrow() -> void:
 func snapshot(foes: Array) -> Dictionary:
 	var data: Dictionary = {"kind":"rock" if rock else ("arrow" if arrow else "wisp"),"passed":passed,"start":Snapshot.pack(global_position),"vector":Snapshot.pack(_heading),
 		"life":_life,"owner":foes.find(_source),"reflected":reflected,"damage":damage}
+	if reflected and _guard_id != Weapons.OFF_ID:
+		data.guard = String(_guard_id)
+		data.guard_rank = _guard_rank
+		data.guard_affix = String(_guard_affix)
 	if reflected and not _parry_synergies.is_empty():
 		var names: Array[String] = []
 		for s: StringName in _parry_synergies:
@@ -107,7 +114,10 @@ func resume(data: Dictionary, user: Node2D, foes: Array) -> void:
 	passed = data.get("passed",false)
 	reflected = bool(data.reflected)
 	_parry_synergies.clear()
-	if reflected and data.has("syns") and Synergy.valid_item_synergies(Weapons.OFF_ID, data.syns, 2):
+	_guard_id = StringName(data.get("guard",Weapons.OFF_ID))
+	_guard_rank = int(data.get("guard_rank",0))
+	_guard_affix = StringName(data.get("guard_affix",""))
+	if reflected and data.has("syns") and Synergy.valid_item_synergies(_guard_id, data.syns, 2):
 		for s: Variant in data.syns:
 			_parry_synergies.append(StringName(s))
 	if data.kind == "arrow":
@@ -136,8 +146,11 @@ func parry_reflect(player: Node2D, damage_multiplier: float) -> bool:
 	_player = player
 	_parry_synergies.clear()
 	if is_instance_valid(player) and "state" in player and player.state != null:
-		var off_slot: int = player.state.weapon_slots.find(Weapons.OFF_ID)
+		var off_slot: int = player.state.guard_slot()
 		if off_slot >= 0:
+			_guard_id = player.state.weapon_slots[off_slot]
+			_guard_rank = player.state.weapon_ranks[off_slot]
+			_guard_affix = player.state.weapon_mods[off_slot]
 			_parry_synergies = player.state.weapon_synergy_list(off_slot)
 	damage *= damage_multiplier
 	_life = 3.2
@@ -178,11 +191,18 @@ func hit_enemy(target: Node2D) -> bool:
 	if _spent or not reflected or not _is_live_enemy(target):
 		return false
 	var direction: float = signf(_heading.x)
+	var power := damage
+	if _guard_id != Weapons.OFF_ID:
+		power = Weapons.refine(damage, _guard_rank, _guard_affix, true, target.kind == target.SHIELD)
+		power *= Synergy.synergy_multiplier(_parry_synergies, target.status.oiled(), target.status.burning(),
+			target.blossom.stacks > 0, target.status.frosted(), target.stun_left > 0.0, false)
 	var applied: float = float(target.call(
-		&"receive_player_hit", damage, Vector2(direction * 168.0, -39.0),
-		true, _player, &"parry"
+		&"receive_player_hit", power, Vector2(direction * 168.0, -39.0),
+		true, _player, &"parry",18.0,&"light",_guard_affix
 	))
 	if applied > 0.0:
+		if _guard_affix == Weapons.BLOSSOM and _is_live_enemy(target) and is_instance_valid(_player) and _player.state.mark_proc(_guard_affix):
+			target.apply_blossom(_player)
 		if rock and _is_live_enemy(target):
 			target.call(&"parry_stun",1.15)
 		if is_instance_valid(_player) and not _parry_synergies.is_empty() and _player.has_method(&"apply_parry_synergies"):
@@ -196,14 +216,14 @@ func hit_enemy(target: Node2D) -> bool:
 
 
 func _physics_process(delta: float) -> void:
-	if _spent or HitstopManager.frozen():
+	if _spent or is_queued_for_deletion() or HitstopManager.frozen():
 		return
 	_life -= delta
 	if _life <= 0.0:
 		_despawn()
 		return
 
-	var seek_target: Node2D = _source if reflected and _is_live_enemy(_source) else _player
+	var seek_target: Node2D = _source if reflected and is_instance_valid(_source) and _is_live_enemy(_source) else _player
 	if reflected and seek_target == _player:
 		seek_target = _nearest_target()
 	if not rock and is_instance_valid(seek_target) and (not arrow or reflected):

@@ -3,6 +3,7 @@ extends "res://src/art/procedural_pixel_factory.gd"
 ## its own projected transform. The original Homa/parasol layers stay intact.
 
 const Weapons = preload("res://src/core/weapon_catalog.gd")
+const Extra = preload("res://src/art/arsenal_extra_art.gd")
 const Gadgets = preload("res://src/core/gadget_catalog.gd")
 const Brush = preload("res://src/art/pixel_brush.gd")
 const Combat = preload("res://src/core/combat_constants.gd")
@@ -18,11 +19,14 @@ const LILAC := Color("#ba8aff")
 const ROSE := Color("#ff82ae")
 const BLADE := Color("#fff8db")
 const REACH: Dictionary[StringName, int] = {
-	Weapons.BANE: 38, Weapons.BLADES: 24, Weapons.FAN: 27, Weapons.SCYTHE: 53
+	Weapons.BANE: 38, Weapons.BLADES: 24, Weapons.FAN: 27, Weapons.SCYTHE: 53,
+	Weapons.CROSSBOW: 31, Weapons.LONGBOW: 33, Weapons.KUNAI: 25, Weapons.WARDEN: 17, Weapons.MIRROR: 19
 }
 const COLORS: Dictionary[StringName, Color] = {
 	Weapons.MAIN_ID: Color("#ff8034"), Weapons.OFF_ID: GOLD, Weapons.BANE: Color("#ffc342"),
 	Weapons.BLADES: MINT, Weapons.FAN: ROSE, Weapons.SCYTHE: LILAC,
+	Weapons.CROSSBOW: MINT, Weapons.LONGBOW: Color("#ff7962"), Weapons.KUNAI: ROSE,
+	Weapons.WARDEN: Color("#ffc364"), Weapons.MIRROR: Color("#ff906d"),
 	Gadgets.BOMB: Color("#ff8346"), Gadgets.LANTERN: MINT, Gadgets.SEAL: ROSE
 }
 
@@ -55,7 +59,7 @@ static func attach(body: Sprite2D, action: StringName, frame: int, pool: Array[S
 	# uses this identical path, including the left hand and the inherited dye.
 	if clip != null:
 		for index: int in clip.weapon_layers.size():
-			if clip.weapon_layers[index].id == &"homa":
+			if clip.weapon_layers[index].id == &"homa" or id in Weapons.GUARDS:
 				pool[index].hide()
 	else:
 		body.texture = unarmed_frame(action, frame)
@@ -87,7 +91,24 @@ static func attach(body: Sprite2D, action: StringName, frame: int, pool: Array[S
 			forearm = Vector2(1 - hand * 2, 0.25)
 			axis = grip.direction_to(Vector2(fallback.weapon_tip))
 		var angle: float = axis.angle()
-		if id == Weapons.BLADES:
+		if id in Weapons.GUARDS:
+			# The shield guards the open hand, not the polearm anchor.
+			origin = (Vector2(14,-22) - body.position * side) / body.scale
+			if clip != null and not clip.offhand_anchors.is_empty():
+				origin = clip.offhand_anchors[clip.index_for(frame)] - Vector2(clip.frame_size)*.5
+				origin += Vector2(10,-2) if id == Weapons.WARDEN else Vector2(17,-4)
+			angle = -.08
+		elif id in Weapons.LAUNCHERS:
+			if clip != null and not clip.offhand_anchors.is_empty() and String(action).begins_with("attack_"):
+				var lead := clip.offhand_anchors[clip.index_for(frame)] - Vector2(clip.frame_size)*.5
+				if lead.x>origin.x: origin = lead
+				origin += Vector2(4.0,2.0)
+			if id == Weapons.CROSSBOW:
+				origin.x = maxf(origin.x,(7.0-body.position.x*side.x)/body.scale.x)
+			angle = 0.0 if String(action).begins_with("attack_") else -.24 + .12 * axis.y
+			if id == Weapons.KUNAI:
+				angle = forearm.angle() * .45
+		elif id == Weapons.BLADES:
 			angle = lerp_angle(axis.angle(), forearm.angle(), 0.64) - 0.48
 			if hand == 1:
 				angle = forearm.angle() + (0.95 if forearm.x > 0.0 else -0.60)
@@ -105,12 +126,20 @@ static func attach(body: Sprite2D, action: StringName, frame: int, pool: Array[S
 		var end := Vector2(REACH[id], -2.0 if id == Weapons.BLADES else 0.0)
 		if id == Weapons.SCYTHE:
 			end = Vector2(52, 0)
-		sprite.texture = weapon(id, hand)
+		if id in Weapons.GUARDS:
+			zoom = .70 if id == Weapons.WARDEN else .63
+		elif id == Weapons.CROSSBOW:
+			zoom = .51
+		elif id == Weapons.KUNAI:
+			zoom = .48
+		elif id == Weapons.LONGBOW and not String(action).begins_with("attack_"):
+			end = Vector2(-8, -34)
+		sprite.texture = weapon(id, 1 if id == Weapons.LONGBOW and String(action).begins_with("attack_") else hand)
 		sprite.flip_h = body.flip_h
 		sprite.scale = Vector2.ONE * zoom / body.scale
 		sprite.position = origin * side
 		sprite.rotation = angle * side.x
-		sprite.show_behind_parent = hand == 1 or (axis.x < -0.15 and id != Weapons.FAN)
+		sprite.show_behind_parent = hand == 1 or (axis.x < -0.15 and id != Weapons.FAN and id not in Weapons.NEW_GEAR)
 		sprite.show()
 		if hand == 0:
 			tip = body.position + (origin * body.scale + end.rotated(angle) * zoom) * side
@@ -122,6 +151,8 @@ static func weapon(id: StringName, hand: int = 0) -> CanvasTexture:
 
 
 static func _draw_arm(id: StringName, hand: int) -> Image:
+	if id in Weapons.NEW_GEAR:
+		return Extra.arm(id, hand != 0)
 	var size := Vector2i(116, 84) if id == Weapons.SCYTHE else Vector2i(84, 64)
 	var b := Brush.new(size, Vector2(size) * 0.5)
 	match id:
@@ -217,6 +248,8 @@ static func icon(id: StringName) -> CanvasTexture:
 
 
 static func _draw_icon(id: StringName) -> Image:
+	if id in Weapons.NEW_GEAR:
+		return Extra.icon(id)
 	var b := Brush.new(Vector2i(32,32), Vector2(16,16))
 	match id:
 		Weapons.BANE:

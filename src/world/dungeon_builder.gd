@@ -457,7 +457,7 @@ func pause_run() -> void:
 func _shop() -> void:
 	_prepare(&"shop")
 	var rerolls_used: int = run.visit().shop_reroll_count
-	_stock = Gen.shop_stock_for(_selected.item, run.run_seed, run.current, rerolls_used)
+	_stock = Gen.shop_stock_for(_selected.item, run.run_seed, run.current, rerolls_used, run.map.expanded_arsenal)
 	var rows: Array[Menu.Option] = []
 	for id: StringName in _stock:
 		var weapon := Weapons.get_weapon(id)
@@ -484,7 +484,9 @@ func _price(id: StringName) -> int:
 func _weapon_stats(id: StringName) -> String:
 	var weapon := Weapons.get_weapon(id)
 	if weapon.guard != null:
-		return "招架 11 帧    反弹 2.5 倍"
+		return "招架 %d 帧    反弹 %.1f 倍" % [weapon.guard.active, 3.0 if id == Weapons.MIRROR else 2.5]
+	if id in Weapons.LAUNCHERS:
+		return "远程 %d 发   射程 %d" % [Weapons.CAPACITY[id], roundi(weapon.max_reach())]
 	return "%d 段   %.2f 秒   射程 %d" % [weapon.attack_count,weapon.combo_seconds(),roundi(weapon.max_reach())]
 
 
@@ -527,7 +529,7 @@ func _reforge_modal() -> void:
 		var weapon := Weapons.get_weapon(id)
 		var can_roll: bool = run.state.can_reforge_weapon(slot)
 		var cur: String = Synergy.describe_list(run.state.weapon_synergy_list(slot))
-		var scope: String = " · 招架/反弹" if id == Weapons.OFF_ID else ""
+		var scope: String = " · 招架/反弹" if id in Weapons.GUARDS else ""
 		var detail: String = "%s%s   %d 币" % [cur if not cur.is_empty() else "尚无联动词缀", scope, price]
 		rows.append(Menu.Option.new(weapon.display_name, detail, Gear.icon(id), Gear.COLORS[id], can_roll))
 	for slot: int in 2:
@@ -581,7 +583,9 @@ func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &
 			else:
 				action = "已经携带"
 		elif old == Weapons.OFF_ID:
-			action += "   ·   失去招架与滑翔"
+			action += "   ·   失去滑翔" if id in Weapons.GUARDS else "   ·   失去招架与滑翔"
+		elif old in Weapons.GUARDS and id not in Weapons.GUARDS:
+			action += "   ·   失去招架"
 		rows.append(Menu.Option.new(name,first+"\n"+action,Gear.icon(old),Gear.COLORS[old],available))
 	var detail: String = Gadgets.DETAILS.get(id,"")
 	var title: String = Gadgets.NAMES.get(id,"")
@@ -590,7 +594,7 @@ func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &
 	if is_gear:
 		title = weapon.display_name
 		detail = weapon.description + "\n" + weapon.critical_rule
-		if id == Weapons.OFF_ID:
+		if id in Weapons.GUARDS:
 			detail += "\n联动词缀规则：" + Synergy.UMBRELLA_RULE_HINT
 		context = "%s    /    %s" % [school_tag, _weapon_stats(id)]
 		if rank > 0:
@@ -606,7 +610,7 @@ func _offer_item(id: StringName, cost: int, rank: int = 0, affix: StringName = &
 	if cost > 0:
 		context += "    /    %d 魂币" % cost
 	menu.present(title, context, detail, rows, true, true, Gear.icon(id))
-	if any_available and is_gear and not weapon.effect.is_empty() and DisplayServer.get_name() != "headless":
+	if any_available and is_gear and id not in Weapons.LAUNCHERS and not weapon.effect.is_empty() and DisplayServer.get_name() != "headless":
 		_warm_offer(weapon)
 
 

@@ -22,6 +22,7 @@ const Outfits = preload("res://src/core/outfit_catalog.gd")
 const DungeonBuilder = preload("res://src/world/dungeon_builder.gd")
 const WispShot = preload("res://src/entities/projectiles/wisp_projectile.gd")
 const GadgetShot = preload("res://src/entities/projectiles/gadget_projectile.gd")
+const Ranged = preload("res://src/entities/projectiles/ranged_volley.gd")
 const Volley = preload("res://src/entities/projectiles/fan_volley.gd")
 const Menu = preload("res://src/ui/field_menu.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
@@ -125,7 +126,7 @@ func _ready() -> void:
 func entry_notice_text() -> String:
 	if _standalone_preview:
 		return "血月预览模式（独立运行 · 只读不写存档）"
-	if is_instance_valid(player) and player.state.weapon_slots.has(Weapons.OFF_ID):
+	if is_instance_valid(player) and player.state.guard_slot() >= 0:
 		return "无妄煞影 · 连弹三连居合可破防跪地，红印冲锋请跃起或化蝶！"
 	return "无妄煞影 · 善用化蝶闪避与重击削韧破防，红印冲锋请跃起或化蝶！"
 
@@ -199,6 +200,11 @@ func _build_arena() -> void:
 			var tile := _tile(_terrain, &"stone", Vector2(col * 16, 256 + row * 16), (col + row) % 3 == 0)
 			var v: float = 0.65 - 0.14 * float(row)
 			tile.modulate = Color(v * 0.88, v * 0.84, v)
+	# Extra masonry below the usual crop when the two actors take opposite edges.
+	var base := Polygon2D.new()
+	base.polygon = PackedVector2Array([Vector2(0,320),Vector2(880,320),Vector2(880,408),Vector2(0,408)])
+	base.vertex_colors = PackedColorArray([Color("#161321"),Color("#161321"),Color("#02030b"),Color("#02030b")])
+	_terrain.add_child(base)
 	_solid(Rect2i(0, -160, 16, 460), &"wall", Layers.WORLD)
 	_solid(Rect2i(Patterns.ARENA_WIDTH - 16, -160, 16, 460), &"wall", Layers.WORLD)
 	_solid(Rect2i(0, -104, Patterns.ARENA_WIDTH, 16), &"", Layers.WORLD)
@@ -276,16 +282,119 @@ func _resume_mid_boss_combat() -> void:
 		match data.kind:
 			"wisp", "arrow": WispShot.new().resume(data, player, foes_arr)
 			"bomb", "lamp", "trinity": GadgetShot.new().resume(data, player, foes_arr)
+			"volley": Ranged.new().resume(data, player, foes_arr)
 			"fan": Volley.new().resume(data, player, foes_arr)
+
+
+# Keep even the widest tablet shot above 2.12x at 720p. The room and
+# collision coordinates never change. Grow at once and ease back after a leap.
+const MAX_VIEW_H := 339.0
+const LANE_PAD := Patterns.PILLAR_WIDTH * .5 + 10.0
+const SEAL_EDGE := Patterns.PILLAR_WIDTH * .5 + 4.0
+const SAFE_EDGE_PX := 8.0
+var _focus_span := Vector2.ZERO
+var _view_h := 256.0
+var _near_lanes: Array[Dictionary] = []
+
+
+func _camera_bounds() -> Rect2:
+	if not mobile_framing(): return stage_bounds
+	var lower := 288.0+maxf(0,_view_h-256)*.20
+	return Rect2(0,-552,Patterns.ARENA_WIDTH,lower+552)
+
+
+func _span_with(span: Vector2, x: float, pad: float) -> Vector2:
+	return Vector2(minf(span.x,x-pad),maxf(span.y,x+pad)).clampf(5,Patterns.ARENA_WIDTH-5)
+
+
+func _framing_height(size: Vector2, instant: bool, delta: float) -> float:
+	var here := player.position.x
+	var there := boss.position.x if is_instance_valid(boss) else here
+	var limit := MAX_VIEW_H * size.x / size.y
+	var actors := _span_with(Vector2(here-49,here+49),there,49)
+	_near_lanes.clear()
+	if is_instance_valid(boss) and not boss.pillars.is_empty():
+		_near_lanes.assign(boss.pillars)
+		var approach := actors.y-actors.x>limit
+		_near_lanes.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+			# While the boss is beyond the frame, cover the approach even
+			# when the player has just turned to retreat.
+			if approach:
+				var front_a: bool = (a.x-here)*(there-here)>=0
+				var front_b: bool = (b.x-here)*(there-here)>=0
+				if front_a!=front_b: return front_a
+			var da := absf(a.x-here)
+			var db := absf(b.x-here)
+			if is_equal_approx(da,db):
+				return absf(a.x-there)<absf(b.x-there)
+			return da<db)
+		if _near_lanes.size()>3: _near_lanes.resize(3)
+	var full := actors
+	for p: Dictionary in _near_lanes:
+		full = _span_with(full,p.x,LANE_PAD)
+	_focus_span = full
+	if full.y-full.x>limit:
+		# Never sacrifice a nearby raised weapon to fit a distant fire lane.
+		# In the outer refuge, even player to third seal can exceed 480px.
+		_focus_span = Vector2(here-24,here+24).clampf(5,Patterns.ARENA_WIDTH-5)
+		if absf(there-here)<=200:
+			_focus_span = _span_with(_focus_span,there,32)
+		# At the cap, use the actual projected seal and screen margin.
+		# The usual extra breathing room can cost a whole lane at a tight fit.
+		var tight_pad := SEAL_EDGE + (SAFE_EDGE_PX + .125) * MAX_VIEW_H / size.y
+		for p: Dictionary in _near_lanes:
+			var next := _span_with(_focus_span,p.x,tight_pad)
+			if next.y-next.x<=limit: _focus_span = next
+		var with_boss := _span_with(_focus_span,there,32)
+		if with_boss.y-with_boss.x<=limit: _focus_span = with_boss
+	var width := maxf(384.0,full.y-full.x)
+	var target := clampf(width*size.y/size.x,256.0,MAX_VIEW_H)
+	_view_h = target if instant or _view_h<target else lerpf(_view_h,target,1.0-exp(-delta*3.0))
+	return _view_h
+
+
+func _frame_targets(center: Vector2, half_view: Vector2) -> Vector2:
+	if is_instance_valid(boss):
+		var lo := _focus_span.y-half_view.x
+		var hi := _focus_span.x+half_view.x
+		# At an exact fit the projection can round lo a fraction above hi.
+		center.x = clampf(lerpf(center.x,boss.position.x,.16),lo,hi) if lo<hi else (lo+hi)*.5
+		if boss.position.y < player.position.y and absf(boss.position.x-center.x)<half_view.x:
+			center.y = minf(center.y,boss.position.y+half_view.y-93.0)
+	return center
+
+
+func boss_edge(safe: Rect2) -> int:
+	if not is_instance_valid(boss) or not boss.is_alive(): return 0
+	var pose := boss.get_global_transform_with_canvas()
+	var x := pose.origin.x
+	if boss.move == &"teleport_backstab" and boss.move_stage == 0:
+		x = (boss.get_canvas_transform()*Vector2(boss._teleport_target_x,Patterns.FLOOR_Y)).x
+	var margin := 24.0*pose.x.length()
+	if x<safe.position.x+margin: return -1
+	if x>safe.end.x-margin: return 1
+	return 0
+
+
+func edge_pillars(safe: Rect2) -> Array[Dictionary]:
+	var missing: Array[Dictionary] = []
+	if not mobile_framing() or boss.pillars.is_empty(): return missing
+	var view := get_canvas_transform()
+	var margin := SEAL_EDGE*view.x.length()+SAFE_EDGE_PX
+	for p: Dictionary in _near_lanes:
+		var sx := (view*Vector2(p.x,Patterns.FLOOR_Y)).x
+		if sx<safe.position.x+margin or sx>safe.end.x-margin:
+			missing.append(p)
+	return missing
 
 
 func _setup_camera() -> void:
 	camera = Camera2D.new()
 	camera.limit_left = 0
-	camera.limit_top = -104
+	camera.limit_top = -552
 	camera.limit_right = Patterns.ARENA_WIDTH
 	# Extra bottom margin lifts the FLOOR_Y=240 combat lane well above the bottom ability dock!
-	camera.limit_bottom = 308
+	camera.limit_bottom = 408
 	add_child(camera)
 	camera.make_current()
 	_update_camera(0.0, true)
@@ -420,6 +529,8 @@ func capture() -> void:
 			shots.append((child as WispShot).snapshot(foes_arr))
 		elif child is GadgetShot:
 			shots.append((child as GadgetShot).snapshot(foes_arr))
+		elif child is Ranged:
+			shots.append((child as Ranged).snapshot(foes_arr))
 		elif child is Volley:
 			shots.append((child as Volley).snapshot(foes_arr))
 	run.combat = {"hero": player.snapshot(foes_arr), "shots": shots}
@@ -879,7 +990,7 @@ class _BackdropVfx extends Node2D:
 		var clk: float = float(arena.get(&"_clock"))
 		# Atmospheric crimson sky glow & drifting plum petals (sky panorama provides the true pixel moon!)
 		if blend > 0.02:
-			draw_rect(Rect2(0.0, -104.0, float(Patterns.ARENA_WIDTH), 344.0), Color("#66152c", 0.16 * blend))
+			draw_rect(Rect2(0.0, -552.0, float(Patterns.ARENA_WIDTH), 792.0), Color("#66152c", 0.16 * blend))
 		for pt: Vector3 in arena.get(&"_petals"):
 			var x: float = fposmod(pt.x + clk * (14.0 + pt.z * 3.0), float(Patterns.ARENA_WIDTH))
 			var y: float = fposmod(pt.y + clk * (11.0 + pt.z * 2.0), float(Patterns.FLOOR_Y))
@@ -1041,10 +1152,45 @@ class _BossBarOverlay extends Control:
 		draw_rect(Rect2(poise.position, Vector2(length, 3)), Color("#ffdc82"))
 		if flash > 0:
 			draw_rect(poise.grow(1), Color("#fff5a3", flash))
-		if boss.move == &"wall_charge":
-			var bx := boss.get_global_transform_with_canvas().origin.x
-			if bx < safe.position.x + 20 or bx > safe.end.x - 20:
-				var arrow := "◀ 煞影冲锋" if bx < safe.get_center().x else "煞影冲锋 ▶"
-				var w := disp.get_string_size(arrow, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
-				var x := safe.position.x + 12 if bx < safe.get_center().x else safe.end.x - w - 12
-				draw_string(disp, Vector2(x, safe.get_center().y), arrow, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#ff6270"))
+		_edge_tells(safe,boss)
+
+	func _edge_tells(safe: Rect2, boss: BossScript) -> void:
+		var side: int = arena.boss_edge(safe)
+		var y := roundf(safe.position.y+safe.size.y*.365)
+		if side:
+			var label := "煞影"
+			var tint := GOLD
+			if boss.move==&"wall_charge" and boss.move_stage<2:
+				label = "冲锋"
+				tint = Color("#ff5260")
+			elif boss.parry_warning():
+				label = "背刺" if boss.move==&"teleport_backstab" else "居合·"+["一","二","三"][clampi(boss.move_stage,0,2)]
+				tint = Color("#91faff")
+			elif boss.move==&"teleport_backstab" and boss.move_stage==0:
+				label = "移形"
+			_marker(safe,y,side,label,tint)
+		# Report only the cropped member(s) of the nearest group, never
+		# relocate an actual seal or imply damage inside the safe refuge.
+		var canvas := boss.get_canvas_transform()
+		for p: Dictionary in arena.edge_pillars(safe):
+			var lane_side := -1 if (canvas*Vector2(p.x,0)).x<safe.get_center().x else 1
+			var elapsed := float(p.age)-float(p.delay)
+			var lit := elapsed>=float(p.warn)
+			y += 32
+			var label := "地火" if lit else "火柱 %.1f"%(ceilf((float(p.warn)-elapsed)*10)*.1)
+			_marker(safe,y,lane_side,label,Color("#ff6a52") if lit else Color("#ffbf78"))
+
+	func _marker(safe: Rect2,y: float,side: int,label: String,tint: Color) -> void:
+		var font := UiType.font()
+		var w := ceilf(font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x)
+		var tip := Vector2(safe.position.x+8 if side<0 else safe.end.x-8,y)
+		var dir := Vector2(side,0)
+		var a := tip-dir*14
+		var b := tip-dir*(w+26)
+		var dy := Vector2(0,14)
+		var path := PackedVector2Array([tip,a-dy,b-dy,b+dy,a+dy,tip])
+		draw_colored_polygon(path,Color("#0e101eeb"))
+		draw_polyline(path,Color(tint,.8),1.5,true)
+		draw_colored_polygon(PackedVector2Array([tip-dir*4,a-Vector2(0,7),a+Vector2(0,7)]),tint)
+		var start := Vector2(minf(a.x,b.x)+6,y+6)
+		draw_string(font,start,label,HORIZONTAL_ALIGNMENT_LEFT,-1,17,tint)

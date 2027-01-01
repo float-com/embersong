@@ -208,6 +208,8 @@ func open_curse() -> void:
 func can_equip(slot: int, id: StringName, rank: int = 0, affix: StringName = &"", synergies: Array[StringName] = []) -> bool:
 	if slot not in [0, 1] or WeaponCatalog.get_weapon(id) == null or weapon_slots[1 - slot] == id:
 		return false
+	if id in WeaponCatalog.GUARDS and weapon_slots[1 - slot] in WeaponCatalog.GUARDS:
+		return false
 	if not WeaponCatalog.valid_roll(id, rank, affix) or not Synergy.valid_item_synergies(id, synergies, 2):
 		return false
 	if id != weapon_slots[slot] or rank > weapon_ranks[slot]:
@@ -232,7 +234,7 @@ func equip_weapon(slot: int, id: StringName, rank: int = 0, affix: StringName = 
 	weapon_ranks[slot] = rank
 	weapon_mods[slot] = affix
 	weapon_synergies[slot] = synergies.duplicate()
-	drawn_slot = slot if id != WeaponCatalog.OFF_ID else 1 - slot
+	drawn_slot = slot if id not in WeaponCatalog.GUARDS else 1 - slot
 	return true
 
 
@@ -244,8 +246,20 @@ func swap_hands() -> void:
 	drawn_slot = 0
 
 
+func guard_slot() -> int:
+	for slot: int in weapon_slots.size():
+		if weapon_slots[slot] in WeaponCatalog.GUARDS:
+			return slot
+	return -1
+
+
+func guard_id() -> StringName:
+	var slot := guard_slot()
+	return weapon_slots[slot] if slot >= 0 else &""
+
+
 func active_slot() -> int:
-	return 1 - drawn_slot if weapon_slots[drawn_slot] == WeaponCatalog.OFF_ID else drawn_slot
+	return 1 - drawn_slot if weapon_slots[drawn_slot] in WeaponCatalog.GUARDS else drawn_slot
 
 
 func attack_speed() -> float:

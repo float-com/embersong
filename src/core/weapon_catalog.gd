@@ -8,7 +8,24 @@ const BANE: StringName = &"dragons_bane"
 const BLADES: StringName = &"butterfly_blades"
 const FAN: StringName = &"plum_fan"
 const SCYTHE: StringName = &"soul_scythe"
+const CROSSBOW := &"shadow_crossbow"
+const LONGBOW := &"plum_longbow"
+const KUNAI := &"crimson_kunai"
+const WARDEN := &"iron_warden_shield"
+const MIRROR := &"blossom_mirror"
+const MELEE := &"melee"
+const RANGED := &"ranged"
+const DEFENSE := &"defense"
+# MAINS is the original five. Historical drop tables and the six-piece
+# collection achievement must remain deterministic across upgrades.
 const MAINS: Array[StringName] = [MAIN_ID, BANE, BLADES, FAN, SCYTHE]
+const LAUNCHERS: Array[StringName] = [CROSSBOW, LONGBOW, KUNAI]
+const GUARDS: Array[StringName] = [OFF_ID, WARDEN, MIRROR]
+const OFFENSE: Array[StringName] = [MAIN_ID, BANE, BLADES, FAN, SCYTHE, CROSSBOW, LONGBOW, KUNAI]
+const ROLLABLE: Array[StringName] = [MAIN_ID, BANE, BLADES, FAN, SCYTHE, CROSSBOW, LONGBOW, KUNAI, WARDEN, MIRROR]
+const NEW_GEAR: Array[StringName] = [CROSSBOW, LONGBOW, KUNAI, WARDEN, MIRROR]
+const ALL: Array[StringName] = [MAIN_ID, OFF_ID, CROSSBOW, WARDEN, LONGBOW, KUNAI, MIRROR, BANE, BLADES, FAN, SCYTHE]
+const CAPACITY := {CROSSBOW: 8, LONGBOW: 5, KUNAI: 6}
 const SLOT_COUNT: int = 2
 
 const BLOSSOM: StringName = &"petal"
@@ -30,8 +47,8 @@ const POWER: Array[float] = [1.0, 1.18, 1.35]
 
 static func valid_roll(id: StringName, rank: int, affix: StringName) -> bool:
 	if rank == 0:
-		return affix == &""
-	return rank in [1,2] and affix in AFFIXES and id in MAINS
+		return affix == &"" and id in ALL
+	return rank in [1,2] and affix in AFFIXES and id in ROLLABLE
 
 
 static func refine(base: float, rank: int, affix: StringName, critical: bool, vs_shield: bool) -> float:
@@ -57,7 +74,7 @@ class Contact extends RefCounted:
 
 
 static func is_critical(id: StringName, stage: int, hit: Contact) -> bool:
-	if id not in MAINS:
+	if id not in OFFENSE:
 		return false
 	if hit.forced:
 		return true
@@ -71,6 +88,7 @@ static func is_critical(id: StringName, stage: int, hit: Contact) -> bool:
 
 class Weapon extends RefCounted:
 	var id: StringName
+	var category: StringName
 	var display_name: String
 	var description: String
 	var critical_rule: String
@@ -90,6 +108,7 @@ class Weapon extends RefCounted:
 		pose_keys: Array[int] = [], cue: StringName = &"swing", arc: StringName = &""
 	) -> void:
 		id = weapon_id
+		category = DEFENSE if id in GUARDS else (RANGED if id in LAUNCHERS or id == FAN else MELEE)
 		display_name = label
 		description = detail
 		critical_rule = critical
@@ -135,6 +154,24 @@ static func _universal_dive() -> FrameData.Attack:
 
 static func _create(id: StringName) -> Weapon:
 	match id:
+		CROSSBOW:
+			return Weapon.new(id, "逐影连弩", "移动连射 · 八发袖弩", "血梅香、灼烧或冥油目标必暴。",
+				[FrameData.Attack.new(2, 1, 6, 1.0, 330, 9, Vector2(32,-10), 0, 9)],
+				_universal_dive(), null, 10.0, [1], &"sting", &"bolt")
+		LONGBOW:
+			return Weapon.new(id, "落梅神弓", "引火贯穿 · 五支梅羽箭", "距离 ≥96 或贯穿次目标必暴，一箭碎冰。",
+				[FrameData.Attack.new(10, 1, 15, 1.0, 524, 12, Vector2(273,-79), 0, 56)],
+				_universal_dive(), null, 28.0, [1], &"reap", &"plume")
+		KUNAI:
+			return Weapon.new(id, "赤蝶符镖", "双蝶追踪 · 六组飞镖", "同敌每第三镖必暴，投掷可挂血梅香。",
+				[FrameData.Attack.new(1, 1, 7, 1.0, 275, 9, Vector2(13,-8), 0, 5)],
+				_universal_dive(), null, 6.5, [2], &"flutter", &"dart")
+		WARDEN:
+			return Weapon.new(id, "玄铁镇狱盾", "十三帧招架 · 举盾减伤 65%", "反震击退前方群敌，重创架势。",
+				[], null, FrameData.Attack.new(0, 13, 13, 0, 42, 44, Vector2.ZERO, 0), 0.0)
+		MIRROR:
+			return Weapon.new(id, "炽羽梅心镜", "三倍反射 · 火矢追魂", "弹反挂双梅、追射三箭并额外回能 18。",
+				[], null, FrameData.get_parry(), 0.0)
 		BANE:
 			return Weapon.new(BANE, "匣里灭辰", "短柄快枪，四连追刺。", "命中带血梅香的目标必暴。", [
 				FrameData.Attack.new(3, 2, 6, 1.00, 37, 22, Vector2(38, -12), 123, 10),
@@ -151,7 +188,7 @@ static func _create(id: StringName) -> Weapon:
 				FrameData.Attack.new(4, 3, 8, 1.64, 34, 36, Vector2(226, -66), 215, 20)
 			], _universal_dive(), null, 8.5, [2, 1, 3, 2, 1], &"twin", &"butterfly")
 		FAN:
-			return Weapon.new(FAN, "赤梅折扇", "三段飞梅，穿敌折返，可边退边打。", "贴身三瓣全中或回程命中必暴。", [
+			return Weapon.new(FAN, "赤梅折扇", "中距折返 · 三段飞梅，穿敌回旋。", "贴身三瓣全中或回程命中必暴。", [
 				FrameData.Attack.new(5, 3, 12, 1.00, 114, 26, Vector2(13, -9), 0, 7),
 				FrameData.Attack.new(6, 3, 12, 1.10, 126, 31, Vector2(16, -11), 0, 8),
 				FrameData.Attack.new(8, 4, 15, 1.40, 150, 38, Vector2(28, -18), 0, 10)
@@ -180,6 +217,11 @@ static func _create(id: StringName) -> Weapon:
 	return null
 
 
+static func available(id: StringName, owned: Array) -> bool:
+	# The starter pair is permanently on loan even to an unmodified M4E file.
+	return id in [CROSSBOW, WARDEN] or owned.has(String(id))
+
+
 static func default_slots() -> Array[StringName]:
 	return [MAIN_ID, OFF_ID]
 
@@ -196,4 +238,4 @@ static func restore_slots(ids: Array) -> Array[StringName]:
 		if get_weapon(id) == null or restored.has(id):
 			return default_slots()
 		restored.append(id)
-	return restored
+	return restored if restored[0] in OFFENSE or restored[1] in OFFENSE else default_slots()

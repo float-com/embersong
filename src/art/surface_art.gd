@@ -19,6 +19,46 @@ static func seal() -> CanvasTexture:
 	return generated_asset(&"ash_seal",_seal)
 
 
+static func foundation(width: int, warm := false) -> CanvasTexture:
+	return generated_asset(StringName("plinth_%d_%d" % [width, int(warm)]), _plinth.bind(width, warm))
+
+
+static func _plinth(width: int, warm: bool) -> Image:
+	# Long staggered ashlar under the walkable lip, falling off into shadow.
+	var b := Brush.new(Vector2i(width, 32))
+	var base := Color("4b2b34") if warm else Color("2c3247")
+	var light := Color("966040") if warm else Color("555067")
+	b.px(0, 0, Color("0d0c19"), width, 32)
+	for row: int in 3:
+		var y := 4 + row * 10
+		for x: int in range(-17 * (row % 2), width, 34):
+			var vein := posmod(x * 3 + 17 * row, 13)
+			var face := base.darkened(row * .19 + vein * .011)
+			b.px(x + 1, y, face, 33, 9)
+			b.px(x + 2, y, light.darkened(.20 * row + .12), 30)
+			b.px(x + 2, y + 1, face.lightened(.05), 1, 6)
+			b.px(x + 2, y + 7, face.darkened(.23), 31, 2)
+			b.px(x + 6 + vein, y + 5, face.darkened(.14), 9)
+			b.px(x + 12 + vein, y + 4, face.darkened(.14), 4)
+			b.px(x + 29 - vein, y + 2, face.lightened(.06), 3)
+			if vein < 3:
+				b.px(x + 12, y, DARK, 1, 2)
+				b.px(x + 11, y + 2, DARK, 1, 2)
+	for x: int in range(0, width, 68):
+		b.px(x, 0, light, 67)
+		b.px(x, 1, base, 67, 2)
+		b.px(x + 8, 0, BRONZE.darkened(.24), 14)
+		b.px(x + 12, 0, BRASS.darkened(.20), 4)
+		# Old copper tying plate with a tiny lamp inset.
+		b.px(x + 46, 1, DARK, 9, 6)
+		b.px(x + 48, 7, DARK, 5, 2)
+		b.px(x + 47, 2, BRONZE.darkened(.4), 7)
+		b.px(x + 49, 4, BRONZE, 3)
+		b.px(x + 50, 3, BRASS, 1, 3)
+		b.px(x + 50, 4, HONEY)
+	return b.image
+
+
 static func _walk(w: int) -> Image:
 	var b := Brush.new(Vector2i(w,12))
 	b.px(0,0,DARK,w,9)

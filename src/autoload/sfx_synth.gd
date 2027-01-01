@@ -28,12 +28,13 @@ const DUNGEON_CUES: Dictionary[StringName, float] = {
 	&"bomb": 0.37, &"seal": 0.38, &"loot": 0.44, &"gate": 0.53,
 	&"clang": 0.29, &"chime": 0.20, &"streak": 0.69, &"screech": 0.29,
 	&"draw_bow": 0.50, &"arrow": 0.22, &"rupture": 0.35, &"eruption": 0.58,
-	&"step_stone": 0.075, &"step_wood": 0.085, &"chain": 0.12,
+	&"step_stone": 0.075, &"step_wood": 0.085, &"chain": 0.12, &"chain_slide": 0.16,
 	&"slab_break": 0.44, &"oil_ignite": 0.38, &"frost_shatter": 0.34,
 	&"scroll": 0.56, &"reforge": 0.46,
 	&"boss_iai": 0.24, &"boss_red": 0.46, &"boss_phase2": 0.85,
 	&"boss_teleport": 0.28, &"boss_pillar": 0.52, &"boss_break": 0.62,
-	&"boss_kill": 0.96, &"hub_forge": 0.52, &"hub_wardrobe": 0.38
+	&"boss_kill": 0.96, &"hub_forge": 0.52, &"hub_wardrobe": 0.38,
+	&"plum_draw": 0.16
 }
 signal ui_cue(cue: StringName)
 
@@ -273,6 +274,9 @@ func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> 
 			return (_tone(t, 215.0, 0.016) * 0.26 + noise * exp(-85.0 * t) * 0.34 + soft * exp(-42.0 * t) * 0.22) * 0.72
 		&"step_wood":
 			return (_tone(t, 142.0, 0.026) * 0.36 + _tone(t, 294.0, 0.018) * 0.18 + soft * exp(-34.0 * t) * 0.32) * 0.78
+		&"chain_slide":
+			var rasp := .45 + .55 * pow(absf(sin(PI * 26.0 * t)),3.0)
+			return (noise*.30 + soft*.32 + _sweep(t,2400,1270,.088)*.17) * rasp * sin(PI*x) + _bell(t-.044,1860,.039)*.24
 		&"chain":
 			return (_bell(t, 1680.0, 0.042) * 0.34 + _bell(t - 0.028, 2410.0, 0.036) * 0.24 + noise * exp(-72.0 * t) * 0.28) * 0.78
 		&"slab_break":
@@ -311,6 +315,11 @@ func _layers(cue: StringName, t: float, x: float, noise: float, soft: float) -> 
 			return _bell(t,1457,0.26)*0.78 + _bell(t-0.042,2184,0.22)*0.46
 		&"screech":
 			return (sin(TAU*(1250*t-750*t*t)+sin(65*t)*3.2)*0.21 + noise*0.17) * pow(sin(PI*x),2)
+		&"plum_draw":
+			# A short rising string creak and a dry nock click before release.
+			var strain := sin(TAU*(215*t+1100*t*t) + .16*sin(TAU*49*t))
+			var pull := (.38*strain + .21*soft + .14*noise)*sin(PI*x)
+			return pull + (.53*noise + .34*_tone(t,970,.024))*exp(-94*t)
 		&"draw_bow":
 			return (soft*0.42 + _tone(t,262+73*x,0.4)*0.18) * sin(PI*x)
 		&"arrow":

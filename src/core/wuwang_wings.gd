@@ -2,6 +2,7 @@ extends RefCounted
 ## Layout 4. An act is a landmark inside one physics world. Only links
 ## between rooms change the scene or create a new visit/checkpoint.
 const G = preload("res://src/core/dungeon_generator.gd")
+const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Tools = preload("res://src/core/gadget_catalog.gd")
 const ACT_NAMES := {
 	G.START: ["月渡残桥", "夜竹林", "沉灯古亭", "三生祠"],
@@ -38,6 +39,23 @@ static func build(g: G) -> void:
 	g._connect(bank,stack if bank.variant%2 else curse,Vector2i(bank.acts[3]+168,96))
 	g._connect(grove,vault,Vector2i(grove.width-48,240))
 	g._connect(court,peak,Vector2i(court.acts[2]+384,88))
+	if g.expanded_arsenal:
+		_distribute(g)
+
+
+static func _distribute(g: G) -> void:
+	# A separate deck: no draw here changes platforms, elites or room variants.
+	# The first table, gallery and shop never repeat one another's featured gear.
+	var dealer := RandomNumberGenerator.new()
+	dealer.seed = g.last_seed ^ 0x45C24F
+	var offers: Array[StringName] = Weapons.ROLLABLE.duplicate()
+	offers.erase(Weapons.MAIN_ID)
+	for room: G.Room in g.rooms.values():
+		for site: G.Site in room.sites:
+			if site.kind in [&"weapon", &"shop"]:
+				site.item = offers.pop_at(dealer.randi_range(0, offers.size() - 1))
+			elif site.rank > 0 and site.item in Weapons.MAINS:
+				site.item = Weapons.ROLLABLE[dealer.randi_range(0, Weapons.ROLLABLE.size() - 1)]
 
 
 static func _wing(g: G, kind: String, cell: Vector2i) -> G.Room:

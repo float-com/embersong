@@ -153,4 +153,37 @@ func _run() -> void:
 	total += tested.assertions
 	print("Embersong M4E: %d/%d assertions passed (%d M1-M4D, %d M4E)." % [
 		total-failures.size(),total,m4d_total,total-m4d_total])
+	var m4e_total := total
+	var m4f_total := 0
+	var suites := [["m4f_polish_checks",419],["m4f_arsenal_checks",101],["m4f_combat_checks",102],["m4f_climb_checks",16],["m4f_settlement_checks",260],
+		["m4g_polish_checks",65],["m4g_defeat_checks",20]]
+	for spec: Array in suites:
+		if spec[0]=="m4g_polish_checks":
+			m4f_total = total
+			print("Embersong M4F: %d/%d assertions passed (%d M1-M4E, %d M4F)." % [
+				total-failures.size(),total,m4e_total,total-m4e_total])
+			if m4f_total<4454:
+				push_error("M4F coverage incomplete")
+				quit(1)
+				return
+		var polish := load("res://tests/%s.gd" % spec[0]) as Script
+		if polish == null or not polish.can_instantiate():
+			push_error("Polish suite could not load: %s" % spec[0])
+			quit(1)
+			return
+		var extra := polish.new() as Node
+		root.add_child(extra)
+		var report: Variant = await extra.call(&"run", saves)
+		extra.free()
+		if m4e_total < 3556 or not report is Dictionary or not report.has("failures") or int(report.get("assertions",0)) < spec[1]:
+			push_error("Incomplete coverage: %s" % spec[0])
+			quit(1)
+			return
+		for failure: String in report.failures:
+			printerr("FAIL %s: %s" % [spec[0],failure])
+			failures.append(failure)
+		total += report.assertions
+		print("%s: %d/%d" % [spec[0],report.assertions - report.failures.size(),report.assertions])
+	print("Embersong M4G: %d/%d assertions passed (%d M1-M4F, %d M4G)." % [
+		total-failures.size(),total,m4f_total,total-m4f_total])
 	quit(0 if failures.is_empty() else 1)

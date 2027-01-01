@@ -54,7 +54,7 @@ static func _three_hit_combo(tree: SceneTree, room: Room, check: Callable) -> vo
 	check.call(room.player.begin_dash(), "平刺后摇可化蝶取消")
 	var start: float = room.player.position.x
 	await _active_ticks(tree, 13)
-	check.call(absf(room.player.position.x - start - C.DASH_SPEED * C.DASH_DURATION) < 0.1, "冲刺末帧裁切到 70.35 像素")
+	check.call(absf(room.player.position.x - start - C.DASH_SPEED * C.DASH_DURATION) < 0.1, "冲刺末帧裁切到 86 像素")
 	check.call(not room.player.receive_enemy_attack(20.0, room.dummy, room.dummy.combat_center()), "位移结束后仍有无敌余量")
 	await _active_ticks(tree, 6)
 	check.call(room.player.receive_enemy_attack(20.0, room.dummy, room.dummy.combat_center()), "无敌帧结束后正常受伤")

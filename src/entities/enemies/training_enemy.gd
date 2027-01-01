@@ -314,7 +314,7 @@ func receive_player_hit(
 			SfxSynth.play(&"frost_shatter")
 	# Oil + Fire/Pyro Ignite: triggers explosive splash + Burning.
 	var is_fire_hit: bool = (
-		damage_kind == &"blossom" or damage_kind == &"burn"
+		damage_kind in [&"blossom", &"burn", &"fire"]
 		or (is_instance_valid(owner) and owner.get("state") != null and owner.state.skill_active() and damage_kind == &"normal")
 	)
 	if family:
@@ -891,7 +891,7 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 	_flash_left = 0.12
 	_flash_material.set_shader_parameter("flash_color", Color("#ffc65d") if critical else Color("#fff1d7"))
 	_update_visuals()
-	var label_kind: StringName = &"critical" if critical and damage_kind == &"normal" else damage_kind
+	var label_kind: StringName = &"critical" if critical and damage_kind in [&"normal",&"fire"] else damage_kind
 	var direction: float = signf(velocity.x)
 	var tint: Color = Color("#ff4454") if damage_kind == &"blossom" else Color("#ff7230")
 	var style: StringName = label_kind if is_alive() else &"death"

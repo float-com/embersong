@@ -26,9 +26,10 @@ const ROWS: Array[Dictionary] = [
 	{"key": &"reset_defaults", "label": "恢复默认设置", "kind": "action"},
 	{"key": &"shake_scale", "label": "屏幕震动", "kind": "float", "step": 0.1, "min": 0.0, "max": 1.0},
 	{"key": &"joystick_mode", "label": "左手摇杆模式", "kind": "enum", "values": ["fixed", "floating"], "labels": ["固定摇杆", "随手摇杆"]},
+	{"key": &"camera_framing", "label": "镜头景别", "kind": "enum", "values": ["auto", "mobile_close", "standard"], "labels": ["自动", "手机近景", "标准远景"]},
 ]
 # Rows are persistent control IDs. Navigation follows the visual order.
-const ROW_ORDER: Array[int] = [0, 1, 2, 10, 3, 4, 5, 6, 7, 11, 8, 9]
+const ROW_ORDER: Array[int] = [0, 1, 2, 10, 3, 4, 5, 6, 7, 11, 12, 8, 9]
 
 var choice: int = 0
 var status_message: String = ""
@@ -124,8 +125,8 @@ func _panel() -> Rect2:
 
 func _row_rect(index: int) -> Rect2:
 	var p: Rect2 = _panel()
-	var top: float = p.position.y + 78.0
-	var pitch: float = (p.size.y - 130.0) / float(ROWS.size())
+	var top: float = p.position.y + 74.0
+	var pitch: float = (p.size.y - 120.0) / float(ROWS.size())
 	return Rect2(p.position.x + 28.0, top + float(ROW_ORDER.find(index)) * pitch, p.size.x - 56.0, pitch - 2.0)
 
 

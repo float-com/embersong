@@ -2,6 +2,7 @@ extends RefCounted
 ## Strict catalog of 18 achievements: exactly 10 visible + 8 hidden.
 ## Preserves the historical `first_parry` key and maps outfit/title rewards cleanly.
 
+const Weapons = preload("res://src/core/weapon_catalog.gd")
 const Outfits = preload("res://src/core/outfit_catalog.gd")
 
 const FIRST_HOMA: StringName = &"first_homa"
@@ -156,7 +157,11 @@ static func progress_for(meta: Dictionary, id: StringName, live_progress: int = 
 	var inferred: int = saved
 	match id:
 		ALL_WEAPONS:
-			inferred = maxi(inferred, (meta.get("unlocked_weapons", []) as Array).size())
+			var collected := 0
+			for weapon_id: StringName in Weapons.MAINS + [Weapons.OFF_ID]:
+				if (meta.get("unlocked_weapons", []) as Array).has(String(weapon_id)):
+					collected += 1
+			inferred = maxi(inferred, collected)
 		KILLS_100:
 			inferred = maxi(inferred, int(stats.get("kills", 0)))
 		PARRY_30:

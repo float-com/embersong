@@ -182,7 +182,7 @@ static func retained_crystals_on_death(coins_at_death: int, starting_coins_grant
 
 
 static func valid_hub_weapons(slots: Array, unlocked_weapons: Array) -> bool:
-	if slots.size() != 2:
+	if slots.size() != 2 or not (slots[0] is String or slots[0] is StringName) or not (slots[1] is String or slots[1] is StringName):
 		return false
 	var a := StringName(slots[0])
 	var b := StringName(slots[1])
@@ -190,14 +190,9 @@ static func valid_hub_weapons(slots: Array, unlocked_weapons: Array) -> bool:
 		return false
 	if Weapons.get_weapon(a) == null or Weapons.get_weapon(b) == null:
 		return false
-	# At least one main weapon is required; double Umbrella is forbidden.
-	if a == Weapons.OFF_ID and b == Weapons.OFF_ID:
+	if a not in Weapons.OFFENSE and b not in Weapons.OFFENSE:
 		return false
-	if a not in Weapons.MAINS and b not in Weapons.MAINS:
-		return false
-	if not unlocked_weapons.has(String(a)) or not unlocked_weapons.has(String(b)):
-		return false
-	return true
+	return Weapons.available(a, unlocked_weapons) and Weapons.available(b, unlocked_weapons)
 
 
 static func formal_outfit_for_meta(meta: Dictionary) -> StringName:

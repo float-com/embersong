@@ -402,18 +402,20 @@ func protect_actor(at: Vector2, delta: float) -> void:
 		item.self_modulate.a = lerpf(item.self_modulate.a,target,1.0-exp(-speed*delta))
 
 
-func set_view(view: Vector2, half_view: float) -> void:
+func set_view(view: Vector2, half_view: float, half_height := 0.0) -> void:
 	if _wing_edges.size()==4:
 		_tint_wing(view.x)
 	var center: Vector2 = view - Vector2(260, 155)
 	var scene_scale: float = maxf(1.0, (half_view * 2.0 + 60.0) / 744.0)
 	if _moon_shift!=0.0:
 		scene_scale = maxf(scene_scale,1.12)
+	# A wide boss opening can pull back beyond the original 310 px sky.
+	scene_scale = maxf(scene_scale,(half_height*2.0+8.0)/310.0)
 	_panorama.scale = Vector2.ONE * scene_scale
 	var sky_x: float = -320.0 + (half_view - 256.0) * -0.50 - center.x * 0.135
 	if _moon_shift!=0.0:
 		sky_x = -372*scene_scale+_moon_shift - (view.x-travel_width*.5)*.033
-	_panorama.position = (view + Vector2(clampf(sky_x, half_view - 744.0 * scene_scale + 3.0, -half_view - 3.0), -150.0-40*(scene_scale-1))).round()
+	_panorama.position = (view + Vector2(clampf(sky_x, half_view - 744.0 * scene_scale + 3.0, -half_view - 3.0), -maxf(half_height+3.0,150.0+40*(scene_scale-1)))).round()
 	for entry: Dictionary in _distance_planes:
 		var node := entry.node as Sprite2D
 		var drift := Vector2(view.x-travel_width*.5,view.y-_room_rect.get_center().y if vertical else 0.0)

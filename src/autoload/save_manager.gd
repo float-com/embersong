@@ -505,10 +505,13 @@ func _valid_schema(data: Dictionary, layer: StringName) -> bool:
 			and float(data["highest_heat"]) <= 2.0 and _valid_stats(data.get("lifetime_stats"))
 		):
 			return false
+		for id: String in data.unlocked_weapons:
+			if StringName(id) not in WeaponCatalog.ALL:
+				return false
 		if data.has("hub_outfit") and not OutfitCatalog.valid_id_string(data.get("hub_outfit")):
 			return false
 		if data.has("hub_weapons"):
-			if not _string_array(data.get("hub_weapons")) or (data.get("hub_weapons") as Array).size() != 2:
+			if not _string_array(data.get("hub_weapons")) or not MetaUpgrades.valid_hub_weapons(data.hub_weapons, data.unlocked_weapons):
 				return false
 		if data.has("hub_heat") and (not _counter(data.get("hub_heat")) or float(data["hub_heat"]) > 2.0):
 			return false

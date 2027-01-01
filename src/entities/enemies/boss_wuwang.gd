@@ -31,6 +31,7 @@ var _teleport_target_x: float = 440.0
 var _dissolve_left: float = 0.0
 var _parry_break_count: int = 0
 var _wall_hit_done: bool = false
+var _glint: Node2D
 var _arena_ref: Node = null
 
 
@@ -76,6 +77,13 @@ func _build_body() -> void:
 	_mark_sprite.modulate = Color(1.54, 1.07, 0.92, 0.98)
 	_mark_sprite.z_index = 1
 	add_child(_mark_sprite)
+	_glint = Node2D.new()
+	_glint.z_index = 3
+	var ink := CanvasItemMaterial.new()
+	ink.light_mode = CanvasItemMaterial.LIGHT_MODE_UNSHADED
+	_glint.material = ink
+	_glint.draw.connect(_draw_glint)
+	add_child(_glint)
 
 	_light = PointLight2D.new()
 	_light.position.y = _body_center_height()
@@ -241,7 +249,7 @@ func _record_damage(amount: float, owner: Node2D, damage_kind: StringName, criti
 	_recent_damage.append(Vector2(_clock, last_damage))
 	_flash_left = 0.11
 	_flash_material.set_shader_parameter("flash_color", Color("#ffc65d") if critical else Color("#fff1d7"))
-	var label_kind: StringName = &"critical" if critical and damage_kind == &"normal" else damage_kind
+	var label_kind: StringName = &"critical" if critical and damage_kind in [&"normal",&"fire"] else damage_kind
 	var tint: Color = Color("#ff4454") if damage_kind == &"blossom" else Color("#ff7230")
 	var theme := CombatEffect.blossom_theme(owner if damage_kind == &"blossom" else null)
 	CombatEffect.new().play(get_parent(), combat_center(), label_kind if is_alive() else &"death", -facing, tint, 1.0, false, false, theme)
@@ -621,7 +629,7 @@ func _tick_teleport_backstab(delta: float, hero: Node2D) -> void:
 			SfxSynth.play(&"boss_iai")
 		return
 	if move_stage == 1:
-		# 0.35s gold '!' telegraph before parryable backstab slash!
+		# 0.35s blue-white telegraph before parryable backstab slash!
 		velocity.x = 0.0
 		move_timer = maxf(0.0, move_timer - delta)
 		_windup_left = move_timer
@@ -736,7 +744,48 @@ func _update_visuals() -> void:
 	_mark_sprite.position = Vector2(-12, -62.0 + 2.0 * sin(_clock * 5.0))
 	_light.color = Color("#ff3c4e") if phase == 2 else (Color("#ff4a38") if move == &"wall_charge" else Color("#72dcff"))
 	_light.energy = 0.0 if hidden_vanish else (1.45 if phase == 2 else 1.05) + (0.65 if _windup_left > 0.0 else 0.0)
+	_glint.queue_redraw()
 	queue_redraw()
+
+
+func parry_warning() -> bool:
+	return is_alive() and _windup_left>0.0 and (move==&"iai_triple" or (move==&"teleport_backstab" and move_stage==1))
+
+
+func _draw_glint() -> void:
+	if not parry_warning(): return
+	# A cool, unlit glint always sits above player sprites and the red moon wash.
+	# Count the cuts with gold ticks, not a second red hazard icon.
+	var strike := move_stage+1 if move==&"iai_triple" else 1
+	var accent := Color("#36e5ff")
+	var dark := Color("#071528")
+	var core := Color("#f7ffff")
+	var warm := Color("#ffda78")
+	var at := Vector2(0,-89)
+	var span := 11+floorf(5*(1-smoothstep(0,.18,_windup_left)))
+	for step: int in [-1,1]:
+		var turn := Vector2(1,step)
+		_glint.draw_line(at-turn*6,at+turn*6,dark,3)
+		_glint.draw_line(at-turn*6,at+turn*6,warm,1.5)
+	for n: int in 3:
+		var r := span+2-n*2
+		var w := 5.5-n*2
+		_glint.draw_colored_polygon(PackedVector2Array([
+			at+Vector2(-r,0),at+Vector2(-w,-w),at+Vector2(0,-r-2),at+Vector2(w,-w),
+			at+Vector2(r,0),at+Vector2(w,w),at+Vector2(0,r+2),at+Vector2(-w,w)
+		]),[dark,accent,core][n])
+	for n: int in strike:
+		var tick := at+Vector2((n-(strike-1)*.5)*8,-20)
+		_glint.draw_line(tick,tick+Vector2(2,-4),dark,5)
+		_glint.draw_line(tick,tick+Vector2(2,-4),warm,2.5)
+	var length := Patterns.IAI_REACH if move==&"iai_triple" else Patterns.TELEPORT_REACH
+	var base := Vector2(facing*9,-27)
+	var tip := Vector2(facing*length,-29)
+	_glint.draw_line(base,tip,Color(dark,.8),4)
+	_glint.draw_line(base,tip,accent,2)
+	var gleam := base.lerp(tip,1-smoothstep(0,.36,_windup_left))
+	_glint.draw_line(base,gleam,core,1.2)
+	_glint.draw_line(gleam-Vector2(0,5),gleam+Vector2(0,5),core,1.5)
 
 
 func _draw() -> void:
@@ -763,16 +812,6 @@ func _draw() -> void:
 		var sig := Vector2(0.0, crown - 16.0)
 		draw_colored_polygon(PackedVector2Array([sig + Vector2(0, -9), sig + Vector2(9, 0), sig + Vector2(0, 9), sig + Vector2(-9, 0)]), Color("#2b1018"))
 		draw_colored_polygon(PackedVector2Array([sig + Vector2(0, -6), sig + Vector2(6, 0), sig + Vector2(0, 6), sig + Vector2(-6, 0)]), red_glow)
-	# Parryable Gold '!' telegraph for Iai Triple and Teleport Backstab
-	elif (move == &"iai_triple" and _windup_left > 0.0) or (move == &"teleport_backstab" and move_stage == 1):
-		var pulse: float = 1.25 + 0.25 * sin(_clock * 34.0)
-		var gold := Color(pulse, pulse * 0.82, pulse * 0.32)
-		var top: float = crown - 18.0
-		draw_rect(Rect2(-3, top - 1, 6, 15), Color("#261724"))
-		draw_rect(Rect2(-1.5, top + 1, 3, 8), gold)
-		draw_rect(Rect2(-1.5, top + 11, 3, 2), gold)
-		# Horizontal blade gleam hint
-		draw_line(Vector2(facing * 8.0, -24.0), Vector2(facing * Patterns.IAI_REACH, -24.0), Color(gold, 0.52), 1.5)
 	# Kneel stagger stars
 	if kneel_left > 0.0:
 		for i: int in 4:

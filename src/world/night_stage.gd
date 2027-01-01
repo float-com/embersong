@@ -66,19 +66,46 @@ func _update_camera(delta: float, instant: bool = false) -> void:
 		# offset as well, including the first frame after changing aspect.
 		var margin := get_viewport_rect().size/(2*camera.zoom.x)
 		var shown := camera.position+camera.offset
-		camera.offset = shown.clamp(stage_bounds.position+margin,stage_bounds.end-margin)-camera.position
-		_sky.set_view(camera.position+camera.offset,margin.x)
+		var bounds := _camera_bounds()
+		camera.offset = shown.clamp(bounds.position+margin,bounds.end-margin)-camera.position
+		_sky.set_view(camera.position+camera.offset,margin.x,margin.y)
+
+
+func mobile_framing() -> bool:
+	match SettingsManager.camera_framing:
+		"standard": return false
+		"mobile_close": return true
+	var size := get_viewport_rect().size
+	var enabled := touch._wanted if is_instance_valid(touch) else SettingsManager.default_touch_visible()
+	return enabled or size.x >= size.y*1.85
+
+
+func _camera_bounds() -> Rect2:
+	return stage_bounds
+
+
+func _framing_height(_size: Vector2, _instant: bool, _delta: float) -> float:
+	return 240.0
+
+
+func _frame_targets(center: Vector2, _half_view: Vector2) -> Vector2:
+	return center
 
 
 func _follow_room(delta: float, instant: bool) -> void:
 	var size := get_viewport_rect().size
-	var zoom: float = maxf(size.y / minf(288.0,stage_bounds.size.y-4),size.x/(stage_bounds.size.x-8))
+	var close := mobile_framing()
+	var height := _framing_height(size,instant,delta) if close else 288.0
+	var bounds := _camera_bounds()
+	var zoom: float = maxf(size.y / minf(height,bounds.size.y-4),size.x/(bounds.size.x-8))
 	camera.zoom = Vector2.ONE*zoom
 	var half_view := size/(zoom*2)
-	var min_center := stage_bounds.position+half_view+Vector2.ONE
-	var max_center := stage_bounds.end-half_view-Vector2.ONE
+	var min_center := bounds.position+half_view+Vector2.ONE
+	var max_center := bounds.end-half_view-Vector2.ONE
 	var aim := Vector2(player.facing*31.0+clampf(player.velocity.x*0.18,-46,46),
 		-66+clampf(player.velocity.y*0.053,-24,19))
+	if close:
+		aim.y = -minf(half_view.y*.60,74) + clampf(player.velocity.y*.045,-12,22)
 	var long_room := stage_bounds.size.x >= 1920
 	if long_room:
 		aim.x = player.facing * (36.0 + minf(18.0,absf(player.velocity.x)*0.1))
@@ -87,6 +114,8 @@ func _follow_room(delta: float, instant: bool) -> void:
 	var center := camera.position.lerp(wanted,1.0 if instant else 1.0-exp(-delta*8.8))
 	if long_room and not instant:
 		center.x = lerpf(camera.position.x, wanted.x, 1.0-exp(-delta*18.0))
+	if close:
+		center = _frame_targets(center,half_view)
 	# Keep the hat on screen even during a sudden jump or long plunge.
 	center.y = clampf(center.y,player.position.y-half_view.y*0.75,player.position.y+half_view.y-62)
 	camera.position = center.clamp(min_center,max_center)
@@ -96,7 +125,7 @@ func _follow_garden(delta: float, instant: bool) -> void:
 	var viewport_size: Vector2 = get_viewport_rect().size
 	# Fill very wide displays without exposing the edge of the floor.
 	# Leave four world pixels on each side for camera shake.
-	var zoom_factor: float = maxf(viewport_size.y / 288.0, viewport_size.x / (stage_width - 8.0))
+	var zoom_factor: float = maxf(viewport_size.y / (240.0 if mobile_framing() else 288.0), viewport_size.x / (stage_width - 8.0))
 	camera.zoom = Vector2(zoom_factor, zoom_factor)
 	var half_view: float = viewport_size.x / (zoom_factor * 2.0)
 	var left: float = half_view + 4.0
@@ -108,6 +137,7 @@ func _follow_garden(delta: float, instant: bool) -> void:
 	target_y = maxf(target_y, player.position.y - viewport_size.y * 0.30 / zoom_factor)
 	camera.position = camera.position.lerp(Vector2(target_x, target_y), 1.0 if instant else 1.0 - exp(-delta * 7.0))
 	camera.position.x = clampf(camera.position.x,left,right)
+	camera.position.y = clampf(camera.position.y,player.position.y - viewport_size.y*.37/zoom_factor,player.position.y+viewport_size.y*.5/zoom_factor-62)
 	_sky.set_view(camera.position, half_view)
 
 

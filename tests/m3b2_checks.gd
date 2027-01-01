@@ -738,7 +738,7 @@ func _item4_boss_hud_dual_weapons_and_devices() -> void:
 		and slots_u0_cd[0].cooldown > 0.0 and slots_u0_cd[1].cooldown == 0.0
 		and touch_u0_rem0 > 0.0 and touch_u0_rem3 == 0.0
 		and homa_swung_slot1
-		and a.touch._caption(0) == "弹反" and a.touch._caption(3) == "攻击"
+		and a.touch._caption(0) == "弹反" and a.touch._caption(3) == "副攻"
 		and a.touch._icon(0) == Armory.icon(Weapons.OFF_ID) and a.touch._icon(3) == Armory.icon(Weapons.MAIN_ID),
 		"Item4 Umbrella swapped to slot 0 moves parry label, hint, touch icon/caption/cd to slot 0 and K swings Homa")
 	a.free()
@@ -784,7 +784,7 @@ func _item4_boss_hud_dual_weapons_and_devices() -> void:
 		and not ("弹反" in hint_dual) and not ("滑翔" in hint_dual) and "J 攻击" in hint_dual and "K 攻击" in hint_dual
 		and parry_blocked and drew_slot1 and drew_slot0 and g0_cd_live and touch_pause_ok
 		and slots_touch.size() == 4
-		and a2.touch._caption(0) == "攻击" and a2.touch._caption(3) == "攻击"
+		and a2.touch._caption(0) == "攻击" and a2.touch._caption(3) == "副攻"
 		and a2.touch._icon(0) == Armory.icon(Weapons.FAN) and a2.touch._icon(3) == Armory.icon(Weapons.MAIN_ID),
 		"Item4 dual-main [Fan, Homa] Boss HUD, touch dock, real J/K attacks, live gadget CD, and touch pause sync with zero parry prompts")
 

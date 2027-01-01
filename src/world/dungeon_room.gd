@@ -16,6 +16,7 @@ const Run = preload("res://src/core/dungeon_run.gd")
 const Enemy = preload("res://src/entities/enemies/training_enemy.gd")
 const Wisp = preload("res://src/entities/projectiles/wisp_projectile.gd")
 const Gadget = preload("res://src/entities/projectiles/gadget_projectile.gd")
+const Ranged = preload("res://src/entities/projectiles/ranged_volley.gd")
 const Volley = preload("res://src/entities/projectiles/fan_volley.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
 const Effect = preload("res://src/art/combat_effect.gd")
@@ -325,6 +326,7 @@ func _masonry() -> void:
 				var tile: Sprite2D = _tile(_terrain, &"stone", Vector2(column * 16, 256 + row * 16), column%3 == 0)
 				var v: float = 0.67 - row * 0.16
 				tile.modulate = Color(v * 0.84, v * 0.96, v)
+		_picture(_terrain, Surface.foundation(room.width - 32), Vector2(16, 256))
 	else:
 		_build_sunken_floor()
 	var crown: int = mini(96, room.top() - 112)
@@ -472,6 +474,8 @@ func _fill_stone_blocks(area: Rect2i) -> void:
 				continue
 			var tile: Sprite2D = _tile(_terrain, &"stone", Vector2(x, y), (col + row) % 3 == 0)
 			tile.modulate = Color(v * 0.84, v * 0.96, v)
+	if area.position.y == 256 and area.size.x > 0:
+		_picture(_terrain, Surface.foundation(area.size.x), Vector2(area.position))
 
 
 func _build_step(st: Rect2i) -> void:
@@ -690,7 +694,8 @@ func _elite_chest(dual_index: int = -1, chest_x: int = 0) -> void:
 		# Independent deterministic roll for second elite chest in Heat 2
 		var rng := RandomNumberGenerator.new()
 		rng.seed = (run.run_seed ^ 0x4E17E2) + dual_index * 919
-		chest.item = Weapons.MAINS[rng.randi_range(0, Weapons.MAINS.size() - 1)]
+		var pool: Array[StringName] = Weapons.ROLLABLE if room.expanded_arsenal else Weapons.MAINS
+		chest.item = pool[rng.randi_range(0, pool.size() - 1)]
 		chest.rank = 2
 		chest.affix = Weapons.AFFIXES[rng.randi_range(0, Weapons.AFFIXES.size() - 1)]
 		chest.synergies = Synergy.roll_weapon_synergies(rng, 2, chest.item)
@@ -879,6 +884,14 @@ func _scatter(origin: Vector2, coins: int, crystals: int, elite: bool) -> void:
 		pickups.append(item)
 
 
+func unclaimed_crystals() -> int:
+	var remaining := 0
+	for item: Pickup in pickups:
+		if item.kind == &"crystal" and not item.is_queued_for_deletion():
+			remaining += item.value
+	return remaining
+
+
 func _collect(item: Pickup) -> void:
 	if not pickups.has(item):
 		return
@@ -934,6 +947,8 @@ func capture() -> void:
 			shots.append((child as Wisp).snapshot(foes))
 		elif child is Gadget:
 			shots.append((child as Gadget).snapshot(foes))
+		elif child is Ranged:
+			shots.append((child as Ranged).snapshot(foes))
 		elif child is Volley:
 			shots.append((child as Volley).snapshot(foes))
 	run.combat = {"hero":player.snapshot(foes),"shots":shots}
@@ -947,4 +962,5 @@ func _resume_combat() -> void:
 		match data.kind:
 			"wisp", "arrow", "rock": Wisp.new().resume(data,player,foes)
 			"bomb", "lamp", "trinity": Gadget.new().resume(data,player,foes)
+			"volley": Ranged.new().resume(data,player,foes)
 			"fan": Volley.new().resume(data,player,foes)

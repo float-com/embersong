@@ -79,7 +79,11 @@ func _draw_title(_at: Vector2) -> void:
 	var safe := UiType.safe_rect(get_viewport())
 	var pad: bool = InputRouter.active_device == &"gamepad"
 	var touch: bool = _touch_shown and not pad
-	_panel(box,GOLD)
+	if touch:
+		draw_rect(box,Color("#07142392"))
+		draw_line(box.position,box.position+Vector2(box.size.x,0),Color("#b1e9d897"),1.0)
+	else:
+		_panel(box,GOLD)
 	var place: String = Gen.NAMES[level.room.kind]
 	if level.room.is_wing():
 		var act := level.room.act_index(level.player.position.x)
@@ -95,6 +99,10 @@ func _draw_title(_at: Vector2) -> void:
 	_panel(pause,BORDER)
 	for x: int in [-5,4]:
 		draw_rect(Rect2(pause.get_center()+Vector2(x-1,-7),Vector2(3,14)),GOLD)
+	if touch:
+		_compact_status(safe)
+		_draw_points(safe)
+		return
 	var ribbon := safe.position + Vector2(36,128)
 	if run.map.layout >= Gen.M3A:
 		draw_rect(Rect2(ribbon-Vector2(10,22),Vector2(283 if _reward_left <= 0 else 435,28)),Color("#111827b0"))
@@ -127,6 +135,24 @@ func _draw_title(_at: Vector2) -> void:
 		_label(Relics.NAMES[id],status+Vector2(25,0),15,GOLD)
 		status.x += 42+_measure(Relics.NAMES[id],15)
 	_draw_points(safe)
+
+
+func _compact_status(safe: Rect2) -> void:
+	var origin := Vector2(safe.get_center().x,safe.position.y+32)
+	if level.locked():
+		var text := "封门伏击　余敌 %d" % level.enemies_left()
+		if not level.room.waves.is_empty():
+			text = "伏魂阵　%d / %d　"%[run.visit().wave+1,level.room.waves.size()]
+			text += ("鬼火 %.1f"%run.visit().wave_left if run.visit().wave_left>0 else "余敌 %d"%level.enemies_left())
+		var w := _measure(text,16)+36
+		draw_rect(Rect2(origin-Vector2(w*.5,18),Vector2(w,34)),Color("#221522ce"))
+		for side: int in [-1,1]: _diamond(origin+Vector2((w*.5-7)*side,-1),3,GOLD)
+		_label(text,origin+Vector2(0,5),16,GOLD,HORIZONTAL_ALIGNMENT_CENTER)
+		if level.room.is_expanded(): _wave_edges(safe)
+	if run.state.curse>0:
+		_label("诅咒 · 受击即死　余 %d"%run.state.curse,origin+Vector2(0,43),16,Atlas.THREAT,HORIZONTAL_ALIGNMENT_CENTER)
+	elif _reward_left>0:
+		_label(_reward,origin+Vector2(0,43),15,Color(GOLD,minf(1,_reward_left*2)),HORIZONTAL_ALIGNMENT_CENTER)
 
 
 # A wave can span two and a half screens. Point to off-screen opponents
@@ -176,7 +202,8 @@ func _badge(box: Rect2) -> void:
 	var tag := Rect2(box.position+Vector2(0,box.size.y+9),Vector2(box.size.x,43))
 	if pulse > 0:
 		draw_rect(tag.grow(pulse*6),Color(GOLD,pulse*0.32))
-	_panel(tag,ink)
+	if dock_visible(): _panel(tag,ink)
+	else: draw_rect(tag,Color("#0815229c"))
 	var start := tag.position
 	_label(str(count),start+Vector2(38,27),22+roundi(pulse*5),ink,HORIZONTAL_ALIGNMENT_RIGHT,_numbers)
 	_label("连杀无伤",start+Vector2(45,25),15,TEXT)
@@ -221,6 +248,30 @@ func _vault_label(p: Level.Point, at: Vector2, selected: bool, key: String, safe
 		var pos := Vector2(clampf(at.x,safe.position.x+width*0.5+10,safe.end.x-width*0.5-10),at.y+90)
 		_panel(Rect2(pos-Vector2(width*0.5,22),Vector2(width,33)),GOLD)
 		_label(label,pos,16,GOLD,HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func exit_detail(point: Level.Point) -> String:
+	if point.type not in [&"arch", &"finish"]:
+		return ""
+	var remaining := level.unclaimed_crystals()
+	return "本房尚余 %d 枚魂晶" % remaining if remaining > 0 else ""
+
+
+func _prompt_box(at: Vector2, width: float, extra: float, safe: Rect2) -> Rect2:
+	var left := safe.position.x+12
+	var right := safe.end.x-width-12
+	var x := clampf(at.x-width*.5,left,right)
+	var box := Rect2(x,maxf(at.y-30-extra,safe.position.y+2),width,35+extra)
+	if not _touch_shown or not is_instance_valid(level.touch) or not level.touch.covers_label(box):
+		return box
+	# The two-line hint can reach into the gadget row by the right-hand exit.
+	# Slide toward open space using the actual safe area, preset and button radii.
+	var inner := 1.0 if at.x<safe.get_center().x else -1.0
+	for offset: float in [60,120,180,240,300,360]:
+		box.position.x = clampf(x+inner*offset,left,right)
+		if not level.touch.covers_label(box) and not box.intersects(map_box()): return box
+	box.position = Vector2(safe.get_center().x-width*.5,safe.position.y+204)
+	return box
 
 
 func _draw_points(safe: Rect2) -> void:
@@ -274,10 +325,15 @@ func _draw_points(safe: Rect2) -> void:
 			elif point.type == &"reforge":
 				label = "重铸词缀（%d 魂币）" % run.state.reforge_price()
 			label = axis + "   " + label
-			var width := _measure(label,17) + 36.0
-			at.x = clampf(at.x,safe.position.x+width*0.5+12,safe.end.x-width*0.5-12)
-			_panel(Rect2(at.x-width*0.5,at.y-30,width,35),tint)
+			var detail := exit_detail(point)
+			var width := maxf(_measure(label,17),_measure(detail,15)) + 36.0
+			var extra := 22.0 if not detail.is_empty() else 0.0
+			var box := _prompt_box(at,width,extra,safe)
+			at = box.position+Vector2(width*.5,30)
+			_panel(box,tint)
 			_label(label,at-Vector2(0,6),17,tint,HORIZONTAL_ALIGNMENT_CENTER)
+			if not detail.is_empty():
+				_label(detail,at+Vector2(0,15),15,JADE,HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			var distance: float = absf(hero.x-at.x)
 			if distance > 65.0:

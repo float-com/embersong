@@ -50,6 +50,10 @@ static func valid(record: Variant, equipped: StringName, count: int) -> bool:
 	for key: String in ["dive","falling","opened","critical","cut"]:
 		if not hero.get(key) is bool:
 			return false
+	if not _range(hero.get("phase", 0.0), 0.0, 0.140001) or hero.get("phase_side", 1.0) not in [-1.0, 1.0]:
+		return false
+	if hero.has("ammo") and not _magazine(hero.ammo, count):
+		return false
 	if hero.has("chill") and not _range(hero.chill,0,1.4):
 		return false
 	if hero.has("aerial_hits") and (not _range(hero.aerial_hits,0,2) or hero.aerial_hits != int(hero.aerial_hits)):
@@ -84,6 +88,29 @@ static func valid(record: Variant, equipped: StringName, count: int) -> bool:
 	for shot: Variant in record.shots:
 		if not shot is Dictionary or not _valid_shot(shot,count):
 			return false
+		if shot.kind == "volley" and shot.ticket > hero.get("ammo",{}).get("serial",0):
+			return false
+	return true
+
+
+static func _magazine(data: Variant, count: int) -> bool:
+	if not data is Dictionary or not _whole(data.get("serial"),0,1000000000) or not data.get("debts") is Dictionary:
+		return false
+	if not _whole(data.get("last"),-1,count-1) or not _whole(data.get("streak"),0,2):
+		return false
+	var issued := {}
+	for key: Variant in data.debts:
+		if not key is String or StringName(key) not in Weapons.LAUNCHERS: return false
+		var entry: Variant = data.debts[key]
+		if not entry is Dictionary or not _range(entry.get("delay"),0,1) or not entry.get("rows") is Array:
+			return false
+		if entry.rows.size() > Weapons.CAPACITY[StringName(key)]: return false
+		for row: Variant in entry.rows:
+			if not row is Dictionary or not _whole(row.get("ticket"),1,int(data.serial)):
+				return false
+			if issued.has(int(row.ticket)) or not row.get("marked") is bool or not _targets(row.get("foes"),count):
+				return false
+			issued[int(row.ticket)] = true
 	return true
 
 
@@ -100,8 +127,16 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 				return false
 			if shot.has("damage") and not _range(shot.get("damage"),0.5,500.0):
 				return false
+			if not shot.get("guard","") is String: return false
+			var guard := StringName(shot.get("guard",Weapons.OFF_ID))
+			if guard not in Weapons.GUARDS or (not shot.reflected and (shot.has("guard") or shot.has("guard_affix") or shot.has("guard_rank"))):
+				return false
+			if not _whole(shot.get("guard_rank",0),0,2) or not shot.get("guard_affix","") is String:
+				return false
+			if not Weapons.valid_roll(guard,int(shot.get("guard_rank",0)),StringName(shot.get("guard_affix",""))):
+				return false
 			if shot.has("syns"):
-				if not shot.reflected or not _valid_parry_syns(shot.get("syns")):
+				if not shot.reflected or not _valid_parry_syns(shot.get("syns"),guard):
 					return false
 			return true
 		"bomb", "lamp", "trinity":
@@ -112,6 +147,19 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 			if not _whole(shot.get("target"),-1,count-1) or not _range(shot.get("age"),0,3.5):
 				return false
 			return _whole(shot.get("bounces"),0,1) and (shot.kind == "trinity" or (shot.kind == "bomb") == (shot.target < 0))
+		"volley":
+			if not shot.get("weapon") is String or not _whole(shot.get("rank"),0,2) or not shot.get("affix") is String:
+				return false
+			var id := StringName(shot.weapon)
+			if id not in Weapons.LAUNCHERS and id != Weapons.MIRROR: return false
+			if not Weapons.valid_roll(id,int(shot.rank),StringName(shot.affix)) or not Synergy.valid_item_synergies(id,shot.get("syns"),2):
+				return false
+			var reach := 366.0 if id == Weapons.MIRROR else Weapons.get_weapon(id).max_reach()
+			if not _range(shot.get("distance"),0,reach) or not _pair(shot.get("origin")): return false
+			if absf(Vector2(shot.vector[0],shot.vector[1]).length()-1.0) > .001: return false
+			if not _whole(shot.get("ticket"),0,1000000000) or (shot.ticket == 0) != (id == Weapons.MIRROR): return false
+			return (shot.get("forced") is bool and shot.get("mark") is bool and (not shot.mark or id == Weapons.KUNAI)
+				and _targets(shot.get("hits"),count) and _whole(shot.get("target"),-1,count-1))
 		"fan":
 			if shot.has("syns") or shot.has("syn_wisp"):
 				return false
@@ -123,13 +171,13 @@ static func _valid_shot(shot: Dictionary, count: int) -> bool:
 	return false
 
 
-static func _valid_parry_syns(items: Variant) -> bool:
+static func _valid_parry_syns(items: Variant, guard := Weapons.OFF_ID) -> bool:
 	if not items is Array or items.size() > 2:
 		return false
 	for item: Variant in items:
 		if not item is String:
 			return false
-	return Synergy.valid_item_synergies(Weapons.OFF_ID, items, 2)
+	return Synergy.valid_item_synergies(guard, items, 2)
 
 
 static func _targets(ids: Variant, count: int) -> bool:

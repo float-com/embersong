@@ -56,6 +56,7 @@ var slacking_triggered: bool = false
 var _mode: StringName = &""
 var _rack_slot: int = 0
 var _rack_pool: Array[StringName] = []
+var _rack_page := 0
 var _window_focused: bool = true
 var _touch_enabled: bool = false
 var _last_touch_mode: String = ""
@@ -187,6 +188,7 @@ func _build_hub_architecture() -> void:
 		branch.flip_v = true
 		branch.modulate = Color("#db9e89")
 	_decor(HubArt.decor(&"floor"), Vector2(0, FLOOR_Y), -8)
+	_decor(Surface.foundation(960, true), Vector2(0, FLOOR_Y + 16), -7)
 	_decor(HubArt.decor(&"loft"), Vector2(356, 152), -7)
 	_solid(Rect2i(16, FLOOR_Y, int(HUB_WIDTH) - 32, 16), &"", Layers.WORLD)
 	_solid(Rect2i(0, -160, 16, 460), &"", Layers.WORLD)
@@ -208,7 +210,7 @@ func _spawn_hero() -> void:
 	player.facing = 1.0
 	add_child(player)
 	player.state.weapon_slots = selected_weapons.duplicate()
-	player.state.drawn_slot = 0 if selected_weapons[0] != Weapons.OFF_ID else 1
+	player.state.drawn_slot = 0 if selected_weapons[0] in Weapons.OFFENSE else 1
 	player.refresh_equipment()
 	player.set_outfit(MetaUpgrades.formal_outfit_for_meta(meta))
 	player.snap_companion()
@@ -472,7 +474,7 @@ func _open_weapon_rack() -> void:
 	var unlocked: Array = meta.get("unlocked_weapons", [String(Weapons.MAIN_ID), String(Weapons.OFF_ID)])
 	var w0 := Weapons.get_weapon(selected_weapons[0])
 	var w1 := Weapons.get_weapon(selected_weapons[1])
-	var desc: String = "已收录 %d / 6 兵器。起手需含至少一把主武器，禁双纸伞或同名重复。\n其余兵器在地牢中实际装备后将永久收录于此。" % unlocked.size()
+	var desc: String = "已收录 %d / 11 兵器。逐影连弩、玄铁镇狱盾可直接试用。\n两槽分别出招，至少保留一把攻击兵器。只有装备防具才能弹反。" % unlocked.size()
 	var opts: Array[Menu.Option] = [
 		Menu.Option.new("槽位 1：" + w0.display_name, _weapon_brief(w0.id), Armory.icon(w0.id), Armory.COLORS[w0.id]),
 		Menu.Option.new("槽位 2：" + w1.display_name, _weapon_brief(w1.id), Armory.icon(w1.id), Armory.COLORS[w1.id]),
@@ -482,30 +484,43 @@ func _open_weapon_rack() -> void:
 	menu.present("兵器陈列架", "往生堂前厅    /    起手兵器", desc, opts)
 
 
-func _open_weapon_slot_picker(slot_idx: int) -> void:
+func _open_weapon_slot_picker(slot_idx: int, page := 0) -> void:
 	_mode = &"weapon_pick"
 	_rack_slot = slot_idx
 	var unlocked: Array = meta.get("unlocked_weapons", [String(Weapons.MAIN_ID), String(Weapons.OFF_ID)])
-	_rack_pool = Weapons.MAINS.duplicate()
-	_rack_pool.append(Weapons.OFF_ID)
+	_rack_page = posmod(page, 3)
+	_rack_pool = Weapons.ALL.slice([0, 4, 7][_rack_page], [4, 7, 11][_rack_page])
 	var other: StringName = selected_weapons[1 - slot_idx]
 	var opts: Array[Menu.Option] = []
 	for id: StringName in _rack_pool:
 		var w := Weapons.get_weapon(id)
-		var owned: bool = unlocked.has(String(id))
+		var owned: bool = Weapons.available(id, unlocked)
 		var cand: Array[StringName] = selected_weapons.duplicate()
 		cand[slot_idx] = id
 		var legal: bool = owned and MetaUpgrades.valid_hub_weapons([String(cand[0]), String(cand[1])], unlocked)
-		var detail: String = _weapon_brief(id) if legal else ("尚未收录（地牢装备解锁）" if not owned else ("另一槽位已携带" if id == other else "至少保留一把主武器"))
+		var detail: String = _weapon_brief(id)
+		if Weapons.OFF_ID in selected_weapons and Weapons.OFF_ID not in cand:
+			detail += " · 将失去空中滑翔"
+		if not owned:
+			detail = "待收录  ·  " + detail
+		elif not legal:
+			detail = "另一槽位已携带" if id == other else "至少保留一把攻击兵器"
 		opts.append(Menu.Option.new(w.display_name, detail, Armory.icon(id), Armory.COLORS[id], legal))
-	menu.present("选择槽位 %d 兵器" % (slot_idx + 1), "兵器陈列架    /    已藏 %d / 6" % unlocked.size(),
-		"选定起手兵器，轻触返回可回到陈列架。" if _touch_enabled else "选定合法起手兵器，按 Esc 返回陈列架。", opts)
+	var headings := ["初行四器", "流火新藏", "旧馆名兵"]
+	opts.append(Menu.Option.new("下一页  〉", headings[(_rack_page + 1) % 3], null, Menu.GOLD))
+	menu.present("选择槽位 %d 兵器" % (slot_idx + 1), "%s    /    %d · 3" % [headings[_rack_page], _rack_page + 1],
+		"初行四器随时可用。无妄坡内实际装备其他兵器即可永久收录。", opts)
 
 
 func _weapon_brief(id: StringName) -> String:
 	var w := Weapons.get_weapon(id)
-	if w.guard != null:
-		return "11 帧精准弹反 · 2.5×反弹"
+	match id:
+		Weapons.OFF_ID: return "11 帧弹反 · 2.5 倍反射 · 含空中滑翔"
+		Weapons.WARDEN: return "13 帧宽窗 · 早按格挡减伤 65% · 群体反震"
+		Weapons.MIRROR: return "11 帧弹反 · 3 倍反射 · 追火回能"
+		Weapons.CROSSBOW: return "8 支连射 · 血梅、灼烧、冥油必暴"
+		Weapons.LONGBOW: return "5 支贯穿 · 远射必暴 · 一箭破冰"
+		Weapons.KUNAI: return "双镖 ×6 组 · 追踪挂梅 · 第三镖必暴"
 	var crit_short: String = ""
 	match id:
 		Weapons.MAIN_ID: crit_short = "半血终段/落枪必暴"
@@ -574,11 +589,14 @@ func _on_menu_choice(index: int) -> void:
 				_save_loadout_feedback()
 				_close_menu()
 		&"weapon_pick":
-			if index < _rack_pool.size():
+			if index == _rack_pool.size():
+				_open_weapon_slot_picker(_rack_slot, _rack_page + 1)
+				return
+			if index < _rack_pool.size() and menu.options[index].enabled:
 				var picked: StringName = _rack_pool[index]
 				selected_weapons[_rack_slot] = picked
 				player.state.weapon_slots = selected_weapons.duplicate()
-				player.state.drawn_slot = 0 if selected_weapons[0] != Weapons.OFF_ID else 1
+				player.state.drawn_slot = 0 if selected_weapons[0] in Weapons.OFFENSE else 1
 				player.refresh_equipment()
 				_save_loadout_feedback()
 				if picked == Weapons.MAIN_ID:
@@ -704,15 +722,19 @@ class _HallDetails extends Node2D:
 					_diamond(mirror + Vector2(4, -3), 1.8 + 0.9 * sin(clock * 2), Color.WHITE)
 				&"weapon_rack":
 					var owned: Array = progress.get("unlocked_weapons", [])
-					var ids: Array[StringName] = Weapons.MAINS.duplicate()
-					ids.append(Weapons.OFF_ID)
+					var ids: Array[StringName] = []
+					for item: StringName in Weapons.ALL:
+						if Weapons.available(item, owned):
+							ids.append(item)
 					var n := 0
 					for id: StringName in ids:
-						if not owned.has(String(id)):
-							continue
-						var px := (n - (owned.size() - 1) * 0.5) * 14
-						var point := base + Vector2(px - 9.0, -64.0)
-						draw_texture(HubArt.station(id), point)
+						var cols := mini(6, ids.size() - 6 * (n / 6))
+						var px := (n % 6 - (cols - 1) * 0.5) * 14
+						var point := base + Vector2(px - 9.0, -64.0 - 17 * (n / 6))
+						if id in Weapons.NEW_GEAR:
+							draw_texture_rect(Armory.icon(id), Rect2(point + Vector2(1, 4),Vector2(16,16)), false)
+						else:
+							draw_texture(HubArt.station(id), point)
 						if lit and id == Weapons.MAIN_ID:
 							_glow(point + Vector2(9, 10), Vector2(44, 48), Color("#ff5517", 0.30 + 0.1 * sin(clock * 4)))
 							_diamond(point + Vector2(9, 11), 2, HubArt.GOLD)

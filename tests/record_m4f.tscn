@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/record_m4f.gd" id="1_movie"]
+
+[node name="M4FPlayback" type="Node"]
+script = ExtResource("1_movie")

@@ -23,9 +23,9 @@ const ACTIONS: Array[StringName] = [
 const LABELS: Array[String] = ["攻击", "跳", "化蝶", "弹反", "蝶舞", "安神", "Ⅰ", "Ⅱ", "记录", "重置", "换装"]
 const ICONS: Array[StringName] = [&"spear_icon", &"", &"dash_icon", &"umbrella_icon", &"flame_icon"]
 const OFFSETS: Array[Vector2] = [
-	Vector2(-95,-90), Vector2(-215,-65), Vector2(-195,-171),
-	Vector2(-70,-205), Vector2(-301,-144), Vector2(-275,-243),
-	Vector2(-162,0), Vector2(-67,0), Vector2(-404,-158),
+	Vector2(-94,-86), Vector2(-82,-214), Vector2(-218,-73),
+	Vector2(-203,-184), Vector2(-322,-158), Vector2(-295,-269),
+	Vector2(-162,0), Vector2(-67,0), Vector2(-425,-180),
 	Vector2(-162,0), Vector2(-67,0)
 ]
 
@@ -198,20 +198,27 @@ func covers_label(box: Rect2) -> bool:
 	return stick.distance_to(stick.clamp(box.position,box.end)) < JOYSTICK_RADIUS*k+6.0
 
 
-func combat_visibility(center: Vector2, radius: float) -> float:
+func combat_visibility(center: Vector2, radius: float, backplate: bool = true) -> float:
 	if not is_instance_valid(boss) or not boss.is_visible_in_tree():
 		return 1.0
-	var target := boss.get_global_transform_with_canvas()*Vector2(0,-28)
-	var fade := lerpf(0.35,1.0,smoothstep(radius+36.0,radius+114.0,center.distance_to(target)))
+	# Cover the raised weapon as well as the center of mass, at the live zoom.
+	var pose := boss.get_global_transform_with_canvas()
+	var reach := pose.x.length()*28.0
+	var target := Geometry2D.get_closest_point_to_segment(center,pose*Vector2(0,-66),pose*Vector2(0,-4))
+	var fade := lerpf(.14,1.0,smoothstep(radius+reach,radius+reach+62.0,center.distance_to(target)))
 	if "pillars" in boss:
 		var canvas := boss.get_canvas_transform()
 		for p: Dictionary in boss.get(&"pillars"):
 			if p.age<p.delay or p.age>=p.delay+p.warn+p.life:
 				continue
 			var feet := Vector2(p.x,BossPatterns.FLOOR_Y)
-			var tip := feet - Vector2(0,BossPatterns.PILLAR_HEIGHT if p.age>=p.delay+p.warn else 22.0)
+			# Scale the full warning seal into screen pixels. Keep the original
+			# finger feedback, icon and lettering on the smaller footprint.
+			var extent := 38.0 if backplate else 22.0
+			var half := BossPatterns.PILLAR_WIDTH*.5*canvas.x.length() if backplate else 26.0
+			var tip := feet - Vector2(0,BossPatterns.PILLAR_HEIGHT if p.age>=p.delay+p.warn else extent)
 			var point := Geometry2D.get_closest_point_to_segment(center,canvas*feet,canvas*tip)
-			fade = minf(fade,lerpf(.33,1.0,smoothstep(radius+26,radius+76,center.distance_to(point))))
+			fade = minf(fade,lerpf(.22,1.0,smoothstep(radius+half,radius+half+50,center.distance_to(point))))
 	return fade
 
 
@@ -275,7 +282,7 @@ func _draw_stick(safe: Rect2,k: float) -> void:
 	var anchor := _joystick_origin if held else _home(safe,k)
 	var radius := JOYSTICK_RADIUS*k
 	var alpha := control_opacity * (0.48 if not held and joystick_mode == "floating" else 1.0)
-	var visibility := stick_visibility(anchor,radius)
+	var visibility := minf(stick_visibility(anchor,radius),combat_visibility(anchor,radius))
 	var ink := Color("#0d1827",0.65*alpha*visibility)
 	alpha *= lerpf(.22,1.0,visibility)
 	var axis := InputRouter.axis() if held else Vector2.ZERO
@@ -312,8 +319,12 @@ func _draw_key(index: int, center: Vector2, hero: Vector2,k: float) -> void:
 	var pressure := 1.0 if held else flash
 	var radius := _radius(index) * k * (1.0-0.08*pressure)
 	var visibility := 1.0
-	if not held and not interact:
-		visibility = minf(combat_visibility(center,radius),lerpf(0.26,1.0,smoothstep(radius,radius+62*k,center.distance_to(hero))))
+	var plate := 1.0
+	if not interact:
+		var player_fade := lerpf(0.23,1.0,smoothstep(radius,radius+62*k,center.distance_to(hero)))
+		visibility = minf(combat_visibility(center,radius,false),player_fade)
+		if held: visibility = maxf(visibility,.45)
+		plate = visibility if held else minf(visibility,combat_visibility(center,radius))
 		opacity *= visibility
 		if (index == 5 and not charged) or (context_mode == &"hub" and index == 4):
 			opacity *= 0.61
@@ -322,13 +333,13 @@ func _draw_key(index: int, center: Vector2, hero: Vector2,k: float) -> void:
 		radius *= lerpf(0.80,1.0,smoothstep(0,0.15,_prompt_age))
 		opacity = maxf(opacity,0.84)
 	if charged or interact:
-		var glow := Color("#ffb95a",(0.32+0.24*beat)*visibility)
+		var glow := Color("#ffb95a",(0.32+0.24*beat)*plate)
 		draw_arc(center,radius+(4+beat*3)*k,0,TAU,52,glow,3.2*k,true)
-		draw_circle(center,radius,Color("#a22623" if charged else "#97401d",0.91*visibility),true,-1,true)
+		draw_circle(center,radius,Color("#a22623" if charged else "#97401d",0.91*plate),true,-1,true)
 	else:
-		draw_circle(center,radius,Color("#101826" if index != 0 else "#301d25",0.83*opacity),true,-1,true)
+		draw_circle(center,radius,Color("#101826" if index != 0 else "#301d25",0.83*opacity*plate/visibility),true,-1,true)
 	if pressure > 0:
-		draw_circle(center,radius,Color(tint,0.32*pressure),true,-1,true)
+		draw_circle(center,radius,Color(tint,0.32*pressure*visibility),true,-1,true)
 		draw_arc(center,radius+(1.0-flash)*7*k,0,TAU,48,Color(BUTTON_TEXT,maxf(pressure,flash)),2.4*k,true)
 	draw_arc(center,radius,0,TAU,56,Color(tint,opacity*(1.0 if index < 4 or interact or charged else 0.78)),2*k,true)
 	if index == 1:
@@ -341,6 +352,9 @@ func _draw_key(index: int, center: Vector2, hero: Vector2,k: float) -> void:
 		draw_arc(center,radius-4*k,-2.45,-0.68,28,Color(tint,opacity*0.56),1.3*k,true)
 	if remaining > 0 and remaining < 1:
 		draw_arc(center,radius-4*k,-PI*0.5,-PI*0.5+TAU*(1-remaining),52,Color(ACCENT,opacity),3*k,true)
+	var rounds := ammo_state(index)
+	if rounds.y > 0:
+		_draw_magazine(center, radius, k, opacity, rounds)
 	var icon := _icon(index)
 	var label := _caption(index)
 	var px := 26 if index == 1 else (18 if index < 6 or interact else 16)
@@ -381,11 +395,33 @@ func _action(index: int) -> StringName:
 	return ACTIONS[index]
 
 
+func ammo_state(index: int) -> Vector2i:
+	if index not in [0,3] or not is_instance_valid(player): return Vector2i.ZERO
+	var slot := 0 if index == 0 else 1
+	var id: StringName = player.state.weapon_slots[slot]
+	return Vector2i(player.ammunition(slot), int(Weapons.CAPACITY.get(id,0)))
+
+
+func _draw_magazine(center: Vector2, radius: float, k: float, opacity: float, rounds: Vector2i) -> void:
+	var arc := 2.54 / float(rounds.y)
+	for i: int in rounds.y:
+		var a := -2.84 + i * arc
+		var tint := JADE if i < rounds.x else Color("#60474b")
+		draw_arc(center, radius+4*k, a, a+arc-.042, 10, Color("#110f1d",opacity), 7*k, true)
+		draw_arc(center, radius+4*k, a, a+arc-.042, 10, Color(tint,opacity), 4*k, true)
+	var bead := center+Vector2(radius*.63,-radius*.37)
+	draw_circle(bead,11*k,Color("#101322",opacity),true,-1,true)
+	_label(str(rounds.x),bead,roundi(16*k),Color(JADE if rounds.x>0 else ACCENT,opacity))
+
+
 func _caption(index: int) -> String:
 	if index == 8 and context_mode != &"training":
 		return _interaction
 	if index in [0, 3]:
-		return "弹反" if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else "攻击"
+		var id: StringName = player.state.weapon_slots[0 if index == 0 else 1]
+		if id in Weapons.GUARDS: return "弹反"
+		if id in Weapons.LAUNCHERS: return "射击"
+		return "副攻" if index == 3 else "攻击"
 	if player.in_dungeon:
 		match index:
 			6, 7: return Gadgets.SHORT[player.state.gadget_slots[index-6]]
@@ -405,7 +441,7 @@ func _icon(index: int) -> CanvasTexture:
 
 func _remaining(index: int) -> float:
 	if index in [0, 3]:
-		return player.state.parry_cd / Combat.PARRY_COOLDOWN if player.state.weapon_slots[0 if index == 0 else 1] == Weapons.OFF_ID else 0.0
+		return player.state.parry_cd / Combat.PARRY_COOLDOWN if player.state.weapon_slots[0 if index == 0 else 1] in Weapons.GUARDS else 0.0
 	if player.in_dungeon and index in [6, 7]:
 		return minf(1.0, player.state.gadget_cds[index - 6] / player.state.cooldown(index - 6))
 	match ACTIONS[index]:
@@ -499,7 +535,7 @@ func _cancel_all() -> void:
 static func layout_scale_for(safe: Rect2, preset: String, scale_value: float) -> float:
 	# Reserve the map and streak ribbon, two utility rows and the parry arc.
 	var base := 1.06 if preset == "tablet" else 1.04
-	var fit := maxf(0.6,minf((safe.size.y-210.0)/396.0,safe.size.x/855.0))
+	var fit := maxf(0.6,minf((safe.size.y-210.0)/422.0,safe.size.x/855.0))
 	return minf(scale_value*base,fit)
 
 
@@ -510,7 +546,7 @@ static func _spread(safe: Rect2, preset: String) -> float:
 
 static func dock_span(safe: Rect2, k: float, preset: String) -> Vector2:
 	return Vector2(safe.position.x + (145.0+JOYSTICK_RADIUS)*k+14.0,
-		safe.end.x - (absf(OFFSETS[1].x)*_spread(safe,preset)+RADII[1])*k-14.0)
+		safe.end.x - (absf(OFFSETS[2].x)*_spread(safe,preset)+RADII[2])*k-14.0)
 
 
 static func _home(safe: Rect2,k: float) -> Vector2:
@@ -529,7 +565,7 @@ func _button_center(index: int, safe: Rect2, k: float) -> Vector2:
 		var top := map_bottom if context_mode == &"dungeon" else safe.position.y+103.0
 		return Vector2(safe.end.x+offset.x,top+RADII[index]*k)
 	if index in [6,7]:
-		var y := lerpf(map_bottom+105.0*k,safe.end.y-292.0*k,0.4)
+		var y := lerpf(map_bottom+114.0*k,safe.end.y-310.0*k,0.32)
 		return Vector2(safe.end.x+offset.x,y)
 	return safe.end + offset
 

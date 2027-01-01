@@ -16,9 +16,13 @@ const CombatEffect := preload("res://src/art/combat_effect.gd")
 const HitFlash := preload("res://assets/shaders/hit_flash.gdshader")
 const Armory := preload("res://src/art/armory_art.gd")
 const Tactics := preload("res://src/entities/player/tactics.gd")
+const Phase := preload("res://src/entities/player/dash_phase.gd")
+const Counter := preload("res://src/entities/player/guard_arts.gd")
+const Ranged := preload("res://src/entities/projectiles/ranged_volley.gd")
 const FanVolley := preload("res://src/entities/projectiles/fan_volley.gd")
 const Relics := preload("res://src/core/relic_catalog.gd")
 const Synergy := preload("res://src/core/synergy_catalog.gd")
+const GripMotion := preload("res://src/entities/player/climb_motion.gd")
 const ClimbChain := preload("res://src/world/climb_chain.gd")
 const BreakableFloor := preload("res://src/world/breakable_floor.gd")
 const Spirit := preload("res://src/art/spirit_effect.gd")
@@ -59,10 +63,13 @@ var _visual_action: StringName
 var _visual_since: float = 0.0
 var _flare: PointLight2D
 var _glint: Sprite2D
+var _bow_draw: Ranged.BowDraw
+# Ephemeral touch intent, never restored into another session.
+var _slip_until := -1
 var _ghost: Ghost
 var _outfit: Outfits.Outfit
 var _spear: Weapons.Weapon = Weapons.get_weapon(Weapons.MAIN_ID)
-var _umbrella: Weapons.Weapon = Weapons.get_weapon(Weapons.OFF_ID)
+var magazine := Ranged.Magazine.new()
 var _coyote_left: float = 0.0
 var _jump_buffer_left: float = 0.0
 var _jump_cut_available: bool = false
@@ -79,10 +86,14 @@ var _bump_left: float = 0.0
 var _wall_lock_left: float = 0.0
 var _drop_left: float = 0.0
 var _dash_left: float = 0.0
+var _dash_phase_left := 0.0
+var _phase := Phase.new()
+var _body: CollisionShape2D
 var _rebound_left: float = 0.0
 var _invulnerable_left: float = 0.0
 var _dash_vfx_left: float = 0.0
 var _parry_left: float = 0.0
+var _armed_guard: StringName = &""
 var _hurt_left: float = 0.0
 var _cast_left: float = 0.0
 var _cast_duration: float = 0.0
@@ -106,7 +117,8 @@ var _flash_left: float = 0.0
 var _flash_color: Color = Color.WHITE
 var _chain: ClimbChain = null
 var _chain_cooldown: float = 0.0
-var _chain_step_cd: float = 0.0
+var _climb_phase := 0.0
+var _climb: GripMotion
 var _chain_regrab_lock: bool = false
 var _down_one_way_hold: float = 0.0
 var _chain_from_one_way_grace: float = 0.0
@@ -126,12 +138,15 @@ func _ready() -> void:
 	body.size = Vector2(_FOOT_HALF_WIDTH * 2.0, 28)
 	collider.shape = body
 	collider.position.y = -14.0
+	_body = collider
 	add_child(collider)
 	_sprite = Sprite2D.new()
 	_outfit = Outfits.get_outfit(state.outfit_id)
 	_pal_material = Pixel.palette_material(_outfit.palette)
 	_raw_material.shader = HitFlash
 	add_child(_sprite)
+	_climb = GripMotion.new()
+	add_child(_climb)
 	_flare = PointLight2D.new()
 	_flare.texture = Pixel.light_texture()
 	_flare.height = 42.0
@@ -146,6 +161,8 @@ func _ready() -> void:
 	_glint.texture = Pixel.light_texture()
 	_glint.material = glow
 	add_child(_glint)
+	_bow_draw = Ranged.BowDraw.new()
+	add_child(_bow_draw)
 	_ghost = Ghost.new()
 	_ghost.bind_player(self)
 	add_child(_ghost)
@@ -170,6 +187,7 @@ func _prepare_combat_art() -> void:
 
 
 func reset_training_state() -> void:
+	magazine = Ranged.Magazine.new()
 	state.reset()
 	global_position = spawn_position
 	velocity = Vector2.ZERO
@@ -186,11 +204,13 @@ func reset_training_state() -> void:
 	_wall_lock_left = 0.0
 	_drop_left = 0.0
 	_dash_left = 0.0
+	_dash_phase_left = 0.0
 	_rebound_left = 0.0
 	_invulnerable_left = 0.0
 	_chill_left = 0.0
 	_dash_vfx_left = 0.0
 	_parry_left = 0.0
+	_armed_guard = &""
 	_parry_whiff_armed = false
 	_hurt_left = 0.0
 	_cast_left = 0.0
@@ -199,7 +219,8 @@ func reset_training_state() -> void:
 	_flash_left = 0.0
 	_chain = null
 	_chain_cooldown = 0.0
-	_chain_step_cd = 0.0
+	_climb_phase = 0.0
+	_climb.release()
 	_chain_regrab_lock = false
 	_down_one_way_hold = 0.0
 	_chain_from_one_way_grace = 0.0
@@ -250,8 +271,22 @@ func sprite_top_on_screen() -> float:
 	return (_sprite.get_global_transform_with_canvas() * _sprite.get_rect().position).y
 
 
+func ammunition(slot: int) -> int:
+	return magazine.count(state.weapon_slots[slot]) if slot in [0, 1] else 0
+
+
+func _guard_frame() -> Frames.Attack:
+	var id := state.guard_id()
+	return Weapons.get_weapon(id if not id.is_empty() else Weapons.OFF_ID).guard
+
+
+func _owns_guard() -> bool:
+	return state.guard_slot() >= 0 and (_armed_guard.is_empty() or _armed_guard == state.guard_id())
+
+
 func parry_active() -> bool:
-	var recovery_time: float = float(_umbrella.guard.recovery) / float(C.PHYSICS_HZ)
+	if not _owns_guard(): return false
+	var recovery_time: float = float(_guard_frame().recovery) / float(C.PHYSICS_HZ)
 	return _parry_left > recovery_time + _TIMER_EPSILON
 
 
@@ -264,9 +299,10 @@ func begin_parry() -> bool:
 	if _attack != null:
 		_clear_attack()
 	_cast_left = 0.0
-	_parry_left = _umbrella.guard.duration()
+	_armed_guard = state.guard_id()
+	_parry_left = _guard_frame().duration()
 	_parry_whiff_armed = true
-	state.parry_cd = C.PARRY_COOLDOWN
+	state.parry_cd = C.PARRY_COOLDOWN * (.90 if state.weapon_mods[state.guard_slot()] == Weapons.SWIFT else 1.0)
 	return true
 
 
@@ -282,8 +318,10 @@ func use_weapon(slot: int, drop_command: bool = false) -> bool:
 	if slot not in [0, 1] or not _action_available():
 		return false
 	var id: StringName = state.weapon_slots[slot]
-	if id == Weapons.OFF_ID:
+	if id in Weapons.GUARDS:
 		return begin_parry()
+	if id in Weapons.LAUNCHERS and ammunition(slot) == 0 and (not drop_command or is_on_floor()):
+		return false
 	_detach_chain(true)
 	if _weapon.id != id:
 		_queued_stage = 1
@@ -303,14 +341,22 @@ func use_weapon(slot: int, drop_command: bool = false) -> bool:
 	else:
 		_attack_stage = _queued_stage
 		_attack = _weapon.attacks[_attack_stage - 1]
+		# Preserve the short dagger follow-up after the longer dash. Start
+		# the commanded slide at its authored speed, still via move_and_slide.
+		if id == Weapons.BLADES and _attack_stage == 1 and state.dash_cd > 0.0 and _wall_lock_left <= 0.0:
+			velocity.x = facing * _attack.advance
 	_attack_frame = 0.0
 	_attack_fx = false
 	_dive_travel = false
 	_swing_hits.clear()
 	_attack_crit = state.consume_parry_critical()
+	_slip_until = -1
+	if (slot==0 and InputRouter.active_device==&"touch" and _weapon.category==Weapons.MELEE
+		and _attack_stage==1 and not _is_dive and not _attack_crit):
+		_slip_until = Engine.get_physics_frames()+2
 	if id == Weapons.MAIN_ID:
 		_attack_crit = Math.is_spear_critical(_attack_stage, state.is_low_hp(), _attack_crit)
-	SfxSynth.play(_weapon.swing_cue)
+	SfxSynth.play(&"plum_draw" if id==Weapons.LONGBOW and not _is_dive else _weapon.swing_cue)
 	return true
 
 
@@ -320,9 +366,11 @@ func refresh_equipment(pending_purchase: bool = false) -> void:
 	# Keep the live guard intact until both checkpoint and catalog have committed.
 	if pending_purchase:
 		return
-	if not state.weapon_slots.has(Weapons.OFF_ID):
+	if not _owns_guard():
+		_armed_guard = &""
 		_parry_left = 0.0
 		_parry_whiff_armed = false
+	if not state.weapon_slots.has(Weapons.OFF_ID):
 		_gliding = false
 	_update_visuals()
 
@@ -335,10 +383,15 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 		"parry_whiff": _parry_whiff_armed, "aerial_hits": _aerial_hits, "chill": _chill_left,
 		"swings": [], "passes": []
 	}
+	if magazine.serial > 0:
+		record.ammo = magazine.snapshot(foes)
+	if _dash_phase_left > 0:
+		record.phase = _dash_phase_left
+		record.phase_side = _phase.side
 	for key: String in Snapshot.TIMERS:
 		record[key] = get("_"+key)
 	# A tentative checkpoint must already describe the proposed loadout.
-	if not state.weapon_slots.has(Weapons.OFF_ID):
+	if not _owns_guard():
 		record.parry_left = 0.0
 		record.parry_whiff = false
 	if _ghost._ult_age >= 0.0:
@@ -354,9 +407,13 @@ func snapshot(foes: Array[Enemy]) -> Dictionary:
 
 func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 	# Never replay a cast, pay its cost twice or reopen a consumed hitbox.
+	_slip_until = -1
 	for key: String in Snapshot.TIMERS:
 		set("_"+key,float(record[key]))
 	_end_lift()
+	magazine.restore(record.get("ammo",{}), foes)
+	_phase.start(float(record.get("phase_side", facing)))
+	_dash_phase_left = float(record.get("phase", Phase.GRACE if _dash_left > 0.0 else 0.0))
 	_aerial_hits = int(record.get("aerial_hits",0))
 	_chill_left = float(record.get("chill",0))
 	if air_jumps_used > 0:
@@ -369,6 +426,7 @@ func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 	_dive_travel = record.falling
 	_attack_fx = record.opened
 	_attack_crit = record.critical
+	_armed_guard = state.guard_id()
 	_parry_whiff_armed = bool(record.get("parry_whiff", false))
 	for index: int in record.swings:
 		_swing_hits[foes[index]] = true
@@ -393,9 +451,13 @@ func resume_action(record: Dictionary, foes: Array[Enemy]) -> void:
 
 
 func _use_slot_input(slot: int, action: StringName, down: bool) -> bool:
-	if state.weapon_slots[slot] == Weapons.OFF_ID and state.parry_cd > 0.0:
+	var id := state.weapon_slots[slot]
+	if id in Weapons.GUARDS and state.parry_cd > 0.0:
 		return false
-	return InputRouter.consume(action) and use_weapon(slot, down)
+	var fired := InputRouter.consume(action)
+	if id in Weapons.LAUNCHERS and not fired and InputRouter.pressed(action):
+		return use_weapon(slot)
+	return fired and use_weapon(slot, down)
 
 
 func begin_dash() -> bool:
@@ -406,6 +468,10 @@ func begin_dash() -> bool:
 	_cast_left = 0.0
 	_end_lift()
 	_dash_left = C.DASH_DURATION
+	_dash_phase_left = Phase.GRACE
+	_phase.start(facing)
+	_emit_afterimage()
+	_butterfly_at(combat_center() + Vector2(-facing*7, -2), Vector2(-facing*58,-52), .28, true)
 	_invulnerable_left = maxf(_invulnerable_left, C.DASH_INVINCIBILITY)
 	_dash_vfx_left = 0.0
 	_dash_hits.clear()
@@ -486,6 +552,12 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 		return false
 	if _invulnerable_left > 0.0:
 		return false
+	var blocked := _parry_left > 0.0 and _owns_guard() and state.guard_id() == Weapons.WARDEN
+	if blocked:
+		amount *= .35
+		Spirit.new().play(get_parent(),combat_center()+Vector2(facing*14,-3),&"block",facing)
+		GameEvents.combat_bubble.emit(global_position+Vector2(0,-41),"镇狱 · 格挡")
+		SfxSynth.play(&"clang")
 	var paper: bool = state.paper_ready
 	var used: bool = state.coupon_used
 	var lost: float = state.receive_damage(amount)
@@ -506,7 +578,7 @@ func receive_enemy_attack(amount: float, source: Node2D, from_position: Vector2,
 		return false
 	_parry_whiff_armed = false
 	var direction: float = -1.0 if from_position.x >= global_position.x else 1.0
-	if state.armor_left <= 0.0 or state.hp <= 0.0:
+	if (state.armor_left <= 0.0 and not blocked) or state.hp <= 0.0:
 		_detach_chain(true)
 		_clear_attack()
 		_cast_left = 0.0
@@ -570,7 +642,7 @@ func _dive_multiplier() -> float:
 
 func _weapon_impact(enemy: Enemy, base: float, push: Vector2, critical: bool, poise: float, weight: StringName,
 		rank: int, affix: StringName, approach: float = 0, weapon_id: StringName = &"", synergies: Array[StringName] = [],
-		behind_override: int = -1, allow_wisp: bool = false) -> float:
+		behind_override: int = -1, allow_wisp: bool = false, element: StringName = &"normal") -> float:
 	var active_id: StringName = weapon_id if not weapon_id.is_empty() else _weapon.id
 	var behind: bool = (behind_override > 0) if behind_override >= 0 else ((enemy.combat_center().x - combat_center().x) * enemy.facing > 0.0)
 	if behind and enemy.kind == Enemy.Dungeon.TORCH_BRUTE:
@@ -580,7 +652,7 @@ func _weapon_impact(enemy: Enemy, base: float, push: Vector2, critical: bool, po
 		enemy.status.oiled(), enemy.status.burning(), enemy.blossom.stacks > 0,
 		enemy.status.frosted(), enemy.stun_left > 0.0, behind
 	)
-	var applied: float = enemy.receive_player_hit(damage,push,critical,self,&"normal",poise,weight,affix,approach)
+	var applied: float = enemy.receive_player_hit(damage,push,critical,self,element,poise,weight,affix,approach)
 	if applied > 0:
 		if state.mark_proc(affix) and enemy.is_alive():
 			enemy.apply_blossom(self)
@@ -635,6 +707,7 @@ func on_chain() -> bool:
 
 func _detach_chain(lock_regrab: bool = false) -> void:
 	if is_instance_valid(_chain):
+		_climb.release()
 		_chain = null
 		_coyote_left = 0.0
 		_end_lift()
@@ -724,6 +797,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_clock += delta
 	state.tick(delta)
+	magazine.tick(delta)
 	_tick_timers(delta)
 	var direction: Vector2 = InputRouter.axis()
 	if absf(direction.y) < 0.25:
@@ -758,6 +832,14 @@ func _physics_process(delta: float) -> void:
 				_clear_ceiling_corner(delta)
 			if not was_on_floor and velocity.y > -120.0 and velocity.y < 135.0 and _wall_lock_left <= 0.0:
 				_assist_ledge(direction,delta)
+	if _climb.vault_left > 0:
+		if _hurt_left > 0 or _dash_left > 0 or _attack != null or _lift_left > 0 or is_on_ceiling():
+			_climb.vault_left = 0
+		else:
+			var rise := _climb.vault_step(delta)
+			if _climb.vault_lane: velocity.y = rise
+	if _dash_left <= 0.0 and _dash_phase_left > 0.0:
+		velocity.x = _phase.side * Phase.SLIDE * minf(1.0, _dash_phase_left / delta)
 	move_and_slide()
 	if is_on_floor():
 		air_jumps_used = 0
@@ -765,12 +847,18 @@ func _physics_process(delta: float) -> void:
 	if is_on_floor() or is_on_ceiling() or velocity.y > 0:
 		_end_lift()
 	if is_instance_valid(_chain):
+		_climb_phase = _climb.travel(_chain,global_position.y - before_move.y,_climb_phase,delta)
 		if (direction.y > 0.05 and is_on_floor()) or (direction.y > 0.25 and global_position.y >= _chain.bottom_y):
 			_detach_chain(true)
 	_nudge_nearby_chains()
 	_tick_footsteps(was_on_floor, delta)
 	if _dash_left > 0.0:
 		_tick_dash(before_move, delta)
+		if _dash_left <= 0.0:
+			velocity.x = 0.0
+		_finish_phase(0.0)
+	elif _dash_phase_left > 0.0:
+		_finish_phase(delta)
 	if _attack != null:
 		_tick_attack(delta)
 	_was_grounded = is_on_floor()
@@ -791,8 +879,10 @@ func _try_grab_chain(direction: Vector2, grounded: bool) -> void:
 	var broken: Array[int] = _broken_slabs()
 	for node: Node in get_tree().get_nodes_in_group(&"climb_chains"):
 		var chain := node as ClimbChain
-		if chain != null and chain.can_grab(global_position, broken):
+		if chain != null and chain.get_world_2d() == get_world_2d() and chain.can_grab(global_position, broken):
 			_chain = chain
+			_climb_phase = 0.0
+			_climb.start(state.weapon_slots)
 			_chain_from_one_way_grace = 0.25 if (grounded and _is_intentional_down(direction) and _on_one_way_platform()) else 0.0
 			collision_mask &= ~Layers.ONE_WAY
 			air_jumps_used = 0
@@ -809,23 +899,18 @@ func _tick_chain(direction: Vector2, delta: float) -> void:
 	if not is_instance_valid(_chain):
 		return
 	_coyote_left = 0.0
-	global_position.x = move_toward(global_position.x, _chain.global_position.x, 220.0 * delta)
-	velocity = Vector2(0.0, direction.y * 136.0)
-	if absf(direction.y) > 0.25:
-		_chain_step_cd -= delta
-		if _chain_step_cd <= 0.0:
-			_chain_step_cd = 0.24
-			_chain.impulse(facing * 14.0)
-			SfxSynth.play(&"chain")
-	# Climbing past the upper anchor vaults Hu Tao onto the terrace cleanly.
+	velocity.x = clampf((_chain.global_position.x-global_position.x)/delta,-220.0,220.0)
+	velocity.y = direction.y * (209.0 if direction.y > .65 else 136.0)
 	if direction.y < -0.45 and global_position.y <= _chain.top_y + 12.0:
+		var crypt := _chain.requires_slab >= 0
 		_detach_chain(true)
+		_climb.vault(crypt)
 		velocity = Vector2(direction.x * C.MOVE_SPEED * 0.65, -210.0)
 		return
 	if direction.y > 0.25 and global_position.y >= _chain.bottom_y:
 		_detach_chain(true)
 		return
-	global_position.y = maxf(global_position.y, _chain.top_y + 8.0)
+	velocity.y = maxf(velocity.y, (_chain.top_y + 8.0 - global_position.y)/delta)
 
 
 func _nudge_nearby_chains() -> void:
@@ -834,7 +919,7 @@ func _nudge_nearby_chains() -> void:
 	var broken: Array[int] = _broken_slabs()
 	for node: Node in get_tree().get_nodes_in_group(&"climb_chains"):
 		var chain := node as ClimbChain
-		if chain != null and chain.can_grab(global_position, broken):
+		if chain != null and chain.get_world_2d() == get_world_2d() and chain.can_grab(global_position, broken):
 			chain.impulse(velocity.x * 0.045)
 
 
@@ -885,7 +970,9 @@ func _tick_timers(delta: float) -> void:
 		_is_dive and _attack != null
 		and _attack_frame + _FRAME_EPSILON < float(_attack.startup + _attack.active)
 	)
-	if _dash_left > 0.0 or dive_before_recovery:
+	if _dash_left <= 0.0 and _dash_phase_left > 0.0 and _phase.overlaps(_body).is_empty():
+		_dash_phase_left = 0.0
+	if _dash_left > 0.0 or _dash_phase_left > 0.0 or dive_before_recovery:
 		collision_mask &= ~Layers.ENEMY
 
 
@@ -928,7 +1015,7 @@ func _sample_input(direction: Vector2, grounded: bool, wall_normal: float) -> vo
 		begin_dash()
 		return
 	if _attack != null and _guard_available():
-		var guard_slot := state.weapon_slots.find(Weapons.OFF_ID)
+		var guard_slot := state.guard_slot()
 		if InputRouter.consume(&"attack" if guard_slot==0 else &"parry"):
 			begin_parry()
 			return
@@ -1138,6 +1225,8 @@ func _apply_control(direction: Vector2, grounded: bool, wall_normal: float, delt
 		target_speed = facing * _attack.advance if advance else stick * speed * 0.24
 		if _weapon.id == Weapons.FAN:
 			target_speed = stick * speed * 0.85
+		elif _weapon.id in Weapons.LAUNCHERS and not _is_dive:
+			target_speed = stick * speed * (.71 if _weapon.id == Weapons.LONGBOW else 1.0)
 		acceleration = 2300.0 if advance else 1600.0
 	elif _parry_left > 0.0 or _cast_left > 0.0:
 		target_speed *= 0.32
@@ -1158,6 +1247,24 @@ func _apply_control(direction: Vector2, grounded: bool, wall_normal: float, delt
 		elif InputRouter.pressed(&"jump") and _cast_left <= 0.0 and _hurt_left <= 0.0 and state.weapon_slots.has(Weapons.OFF_ID):
 			velocity.y = minf(velocity.y, C.GLIDE_MAX_FALL_SPEED)
 			_gliding = true
+
+
+func _finish_phase(delta: float) -> void:
+	var foes := _phase.overlaps(_body)
+	if foes.is_empty():
+		if _phase.touched and not _phase.flashed:
+			_phase.flashed = true
+			_emit_afterimage()
+			for i: int in [-1, 1]:
+				_butterfly_at(combat_center() - Vector2(_phase.side * 10, 0), Vector2(-_phase.side * 52, i * 54), .31, i < 0)
+			GameEvents.combat_bubble.emit(global_position + Vector2(0, -41), "蝶舞 · 穿背")
+		if _dash_left <= 0.0:
+			_dash_phase_left = 0.0
+	elif delta > 0.0:
+		_dash_phase_left = _down(_dash_phase_left, delta)
+		_phase.ease_apart(self, foes, delta, _dash_phase_left)
+	if delta > 0.0:
+		velocity.x = 0.0
 
 
 func _tick_dash(start: Vector2, delta: float) -> void:
@@ -1212,7 +1319,7 @@ func _tick_attack(delta: float) -> void:
 		_meteor = CombatEffect.new()
 		_meteor.play(self, global_position, &"meteor", facing, _outfit.palette[6], _attack.reach, state.skill_active(), false, _outfit.id)
 		return
-	if active and _attack_frame + _FRAME_EPSILON < recovery_frame:
+	if active and (_attack_frame + _FRAME_EPSILON < recovery_frame or (_weapon.id in Weapons.LAUNCHERS and not _attack_fx)):
 		_open_attack_hitbox()
 	if _attack_frame + _FRAME_EPSILON >= float(_attack.total_frames()):
 		_finish_attack()
@@ -1232,6 +1339,11 @@ func _try_shatter_slab() -> bool:
 
 
 func _open_attack_hitbox() -> void:
+	if _weapon.id in Weapons.LAUNCHERS and not _is_dive:
+		if not _attack_fx:
+			_attack_fx = true
+			Ranged.fire(self, state.active_slot(), _attack_crit)
+		return
 	if not _attack_fx:
 		_emit_attack_fx()
 		_attack_fx = true
@@ -1348,6 +1460,7 @@ func _stop_meteor() -> void:
 
 
 func _clear_attack() -> void:
+	_slip_until = -1
 	_stop_meteor()
 	_strike = null
 	_attack = null
@@ -1385,17 +1498,18 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 	})
 	if is_instance_valid(source):
 		if is_proj:
-			source.call(&"parry_reflect", self, C.PARRY_REFLECT_MULTIPLIER)
+			source.call(&"parry_reflect", self, 3.0 if state.guard_id() == Weapons.MIRROR else C.PARRY_REFLECT_MULTIPLIER)
 		elif source.has_method(&"on_parried_melee"):
 			source.call(&"on_parried_melee", self)
-			var off_slot_b: int = state.weapon_slots.find(Weapons.OFF_ID)
+			var off_slot_b: int = state.guard_slot()
 			if off_slot_b >= 0 and source is Enemy:
 				_apply_synergy_triggers(source as Enemy, state.weapon_synergy_list(off_slot_b), &"heavy")
 		elif source.has_method(&"parry_stun"):
 			source.call(&"parry_stun", C.PARRY_STUN)
-			var off_slot: int = state.weapon_slots.find(Weapons.OFF_ID)
+			var off_slot: int = state.guard_slot()
 			if off_slot >= 0 and source is Enemy:
 				_apply_synergy_triggers(source as Enemy, state.weapon_synergy_list(off_slot), &"heavy")
+	Counter.release(self, source)
 	var direction: Vector2 = combat_center().direction_to(from_position)
 	if direction.is_zero_approx():
 		direction = Vector2(facing, 0)
@@ -1409,7 +1523,8 @@ func _resolve_perfect_parry(source: Node2D, from_position: Vector2) -> void:
 	if guard != null and not guard.parasol_anchors.is_empty():
 		point = global_position + guard.offset_at(guard.parasol_anchors, _visual_frame, facing)
 	CombatEffect.new().play(get_parent(), point, &"parry", direction.x, Color("#97ffed"))
-	GameEvents.combat_bubble.emit(global_position + Vector2(0, -46), "还给你啦！")
+	var prompt: String = {Weapons.WARDEN:"镇狱 · 震退",Weapons.MIRROR:"梅心 · 追火"}.get(state.guard_id(),"还给你啦！")
+	GameEvents.combat_bubble.emit(global_position + Vector2(0, -46), prompt)
 	GameEvents.damage_number.emit(combat_center(), 0.0, &"parry")
 	HitstopManager.impact(&"parry", direction, point if guard != null and not guard.parasol_anchors.is_empty() else combat_center() + direction * 18.0)
 	SfxSynth.play(&"parry")
@@ -1427,13 +1542,16 @@ func _can_dash() -> bool:
 		return false
 	if _cast_left > 0.0 and _cast_pose != &"parry":
 		return false
+	if (Engine.get_physics_frames()<=_slip_until and InputRouter.active_device==&"touch"
+		and _attack!=null and not _attack_fx and _attack_frame+_FRAME_EPSILON<_attack.startup):
+		return true
 	return _attack == null or (
 		not _dive_travel and _attack_frame + _FRAME_EPSILON >= float(_attack.startup + _attack.active)
 	)
 
 
 func _guard_available() -> bool:
-	if state.parry_cd > 0.0 or not state.weapon_slots.has(Weapons.OFF_ID):
+	if state.parry_cd > 0.0 or state.guard_slot() < 0:
 		return false
 	if _attack == null:
 		return _action_available()
@@ -1480,6 +1598,9 @@ func _update_visuals() -> void:
 	elif _dash_left > 0.0:
 		pose = &"dash"
 		frame = floori((C.DASH_DURATION - _dash_left) * 26.0)
+	elif is_instance_valid(_chain):
+		pose = &"wall_slide"
+		frame = floori(_climb_phase * 2.0 / PI)
 	elif _cast_left > 0.0:
 		pose = _cast_pose
 		frame = _progress_frame(pose, 1.0 - _cast_left / _cast_duration)
@@ -1487,13 +1608,11 @@ func _update_visuals() -> void:
 			frame = maxi(2, frame)
 	elif _parry_left > 0.0:
 		pose = &"parry"
-		frame = _progress_frame(pose, 1.0 - _parry_left / _umbrella.guard.duration())
+		frame = _progress_frame(pose, 1.0 - _parry_left / _guard_frame().duration())
 	elif _attack != null:
 		pose = &"dive_slam" if _is_dive else _weapon.pose(_attack_stage)
 		frame = _attack_pose_frame(pose)
-	elif is_instance_valid(_chain):
-		pose = &"wall_slide"
-		frame = floori(_clock * (8.0 if absf(velocity.y) > 8.0 else 2.0))
+
 	elif not is_on_floor():
 		frame = floori(_clock * 8.0)
 		if _wall_sliding:
@@ -1512,7 +1631,9 @@ func _update_visuals() -> void:
 		_visual_action = pose
 		_visual_since = _clock
 	var clip := Pixel.player_clip(pose)
-	if clip != null and (not clip.sync_to_pose or clip.textures.size() != Pixel.FRAME_COUNTS[pose]):
+	if is_instance_valid(_chain) and clip != null:
+		frame = clip.index_for(frame)
+	elif clip != null and (not clip.sync_to_pose or clip.textures.size() != Pixel.FRAME_COUNTS[pose]):
 		frame = clip.index_at(_clock - _visual_since)
 	elif clip != null and pose == &"dash":
 		frame = _progress_frame(pose, (C.DASH_DURATION - _dash_left) / C.DASH_DURATION)
@@ -1520,13 +1641,30 @@ func _update_visuals() -> void:
 		frame = clip.index_for(frame)
 	_visual_frame = frame
 	var encoded: bool = Pixel.apply_player_frame(_sprite, pose, frame, facing)
-	var tip := Armory.attach(_sprite, pose, frame, _weapon_sprites, _gear, state.drawn_weapon())
+	var held := state.drawn_weapon()
+	if pose == &"parry" and state.guard_id() in [Weapons.WARDEN, Weapons.MIRROR]:
+		held = state.guard_id()
+	var tip := Vector2.ZERO
+	_sprite.rotation = 0.0
+	if is_instance_valid(_chain):
+		for piece: Sprite2D in _weapon_sprites + _gear: piece.hide()
+		_climb.pose(_sprite,_chain,_climb_phase,frame,facing,_outfit.palette)
+	else:
+		if _climb.visible: _climb.release()
+		if _climb.vault_left>0:
+			_sprite.rotation = facing*.23*sin(PI*_climb.vault_left/GripMotion.VAULT)
+		tip = Armory.attach(_sprite, pose, frame, _weapon_sprites, _gear, held)
 	if _rebound_left > 0:
 		var recoil := Vector2(-facing*roundf(5*sin(_rebound_left/0.12*PI)),0)
 		for part: Sprite2D in _weapon_sprites + _gear:
 			if part.visible:
 				part.global_position += recoil
 		tip += recoil
+	if (held==Weapons.LONGBOW and _attack!=null and not _attack_fx and not _is_dive
+		and String(pose).begins_with("attack_") and not _gear.is_empty()):
+		_bow_draw.follow(_gear[0],_attack_frame/_attack.startup)
+	else:
+		_bow_draw.hide()
 	var active_material: ShaderMaterial = _pal_material if encoded else _raw_material
 	_sprite.material = active_material
 	Accessories.attach(_sprite, _accessories, clip, pose, frame, _outfit.id, _clock, state.skill_active())
@@ -1535,7 +1673,7 @@ func _update_visuals() -> void:
 	var flash: float = minf(_flash_left * 4.4, 0.68) if _hurt_left > 0.0 else minf(_flash_left * 1.35, 0.21)
 	active_material.set_shader_parameter("hit_flash", flash)
 	active_material.set_shader_parameter("flash_color", _flash_color)
-	_glint.visible = pose not in [&"glide", &"parry"] or (clip != null and not clip.weapon_anchors.is_empty())
+	_glint.visible = not on_chain() and (pose not in [&"glide", &"parry"] or (clip != null and not clip.weapon_anchors.is_empty()))
 	if _glint.visible:
 		_glint.position = tip
 		if _attack != null and clip != null and not clip.weapon_anchors.is_empty():

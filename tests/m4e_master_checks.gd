@@ -412,11 +412,15 @@ func _score_and_map() -> void:
 	if _check(page.has_method(&"roster_box"),"report fits the full bestiary"):
 		for extent: Vector2i in [Vector2i(1600,720),Vector2i(960,720)]:
 			screen.size = extent
-			var prev := -1.0
+			# Eleven nonzero species reflow to six + five from M4F onward.
+			var slots: Array[Rect2] = []
 			for i: int in 11:
 				var item: Rect2 = page.call(&"roster_box",page._panel(),i)
-				_check(item.size.x>48 and item.position.x>=prev and page._panel().encloses(item) and not page._item_rect(0).intersects(item),"roster slot %d in %s"%[i,extent])
-				prev = item.end.x-.05
+				var ordered := i==0 or (item.position.y>=slots[0].end.y if i==6 else
+					item.position.x>=slots[i-1].end.x-.05 and is_equal_approx(item.position.y,slots[i-1].position.y))
+				for previous: Rect2 in slots: ordered = ordered and not item.intersects(previous)
+				_check(ordered and item.size.x>48 and page._panel().encloses(item) and not page._item_rect(0).intersects(item) and not page._item_rect(1).intersects(item),"roster slot %d in %s"%[i,extent])
+				slots.append(item)
 	_check(data.defeated[10]==2 and Gen.MONSTERS.size()==11,"last monster tally correctly indexed")
 	screen.size = Vector2i(1600,720)
 	page.dismiss()

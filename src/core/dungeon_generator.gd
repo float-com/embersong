@@ -90,6 +90,7 @@ class Room extends RefCounted:
 	var height: int = 288
 	var depth: int = 0
 	var layout: int = CURRENT
+	var expanded_arsenal := false
 	var craft_v2: bool = false
 	var hazards: Array[Vector3i] = []
 	var waves: Array[int] = []
@@ -277,6 +278,7 @@ class Room extends RefCounted:
 
 var rooms: Dictionary[String, Room] = {}
 var layout: int = CURRENT
+var expanded_arsenal := false
 var craft_v2: bool = false
 var _offered: Array[StringName] = []
 var gate_id: String
@@ -292,13 +294,13 @@ static func shop_stock(featured: StringName) -> Array[StringName]:
 	return [featured, Weapons.MAIN_ID, Weapons.OFF_ID, Gadgets.BOMB, Gadgets.LANTERN, Gadgets.SEAL]
 
 
-static func shop_stock_for(featured: StringName, run_seed: int, room_id: String, reroll_index: int) -> Array[StringName]:
+static func shop_stock_for(featured: StringName, run_seed: int, room_id: String, reroll_index: int, expanded := false) -> Array[StringName]:
 	if reroll_index <= 0:
 		return shop_stock(featured)
 	var rng := RandomNumberGenerator.new()
 	var mixed: int = (run_seed * 1103515245 + reroll_index * 2654435) ^ (room_id.hash() * 40503)
 	rng.seed = mixed if mixed != 0 else (reroll_index * 9973 + 31)
-	var pool: Array[StringName] = Weapons.MAINS.duplicate()
+	var pool: Array[StringName] = (Weapons.ROLLABLE if expanded else Weapons.MAINS).duplicate()
 	var first_idx: int = rng.randi_range(0, pool.size() - 1)
 	var first: StringName = pool[first_idx]
 	if first == featured and pool.size() > 1:
@@ -310,7 +312,7 @@ static func shop_stock_for(featured: StringName, run_seed: int, room_id: String,
 
 
 static func shop_item_roll(item_id: StringName, run_seed: int, room_id: String, reroll_index: int) -> Dictionary:
-	if reroll_index <= 0 or item_id not in Weapons.MAINS:
+	if reroll_index <= 0 or item_id not in Weapons.ROLLABLE:
 		return {"rank": 0, "affix": &"", "synergies": [] as Array[StringName]}
 	var rng := RandomNumberGenerator.new()
 	var mixed: int = (run_seed * 1664525 + reroll_index * 1013904223) ^ (room_id.hash() * 65537 + String(item_id).hash())
@@ -321,8 +323,9 @@ static func shop_item_roll(item_id: StringName, run_seed: int, room_id: String, 
 	return {"rank": rank, "affix": affix, "synergies": syns}
 
 
-func generate(run_seed: int, version: int = CURRENT, legacy_m35: bool = false) -> Dictionary[String, Room]:
+func generate(run_seed: int, version: int = CURRENT, legacy_m35: bool = false, expanded := true) -> Dictionary[String, Room]:
 	layout = version
+	expanded_arsenal = expanded and version == SEAMLESS_V4
 	craft_v2 = version == M3A and legacy_m35
 	last_seed = run_seed
 	last_error = ""
@@ -772,6 +775,7 @@ func _new_room(type: String, cell: Vector2i, populate: bool = true) -> Room:
 	var room := Room.new()
 	room.kind = type
 	room.layout = layout
+	room.expanded_arsenal = expanded_arsenal
 	room.craft_v2 = craft_v2
 	room.id = "r%d" % rooms.size()
 	room.cell = cell

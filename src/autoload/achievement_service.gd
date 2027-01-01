@@ -140,7 +140,7 @@ func unlock_weapon(slot: int, weapon_id: StringName, silent: bool = false) -> Er
 	var unique_all: Dictionary[String, bool] = {}
 	for raw: Variant in unlocked:
 		var sid: String = String(raw)
-		if Weapons.get_weapon(StringName(sid)) != null:
+		if StringName(sid) in Weapons.MAINS or StringName(sid) == Weapons.OFF_ID:
 			unique_all[sid] = true
 	if unique_all.size() >= Weapons.MAINS.size() + 1:
 		unlock(slot, Catalog.ALL_WEAPONS, silent)
@@ -237,6 +237,6 @@ static func _count_valid_weapons(raw_list: Array) -> int:
 	var unique: Dictionary[String, bool] = {}
 	for raw: Variant in raw_list:
 		var sid: String = String(raw)
-		if Weapons.get_weapon(StringName(sid)) != null:
+		if StringName(sid) in Weapons.MAINS or StringName(sid) == Weapons.OFF_ID:
 			unique[sid] = true
 	return unique.size()

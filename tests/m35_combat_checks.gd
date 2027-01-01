@@ -2,6 +2,7 @@ extends "res://tests/m2_suite.gd"
 ## M3.5 live combat tests: universal Dive Slam across all 5 weapons, Oil+Fire Ignite,
 ## Burn+Blossom dual DoT, Frost slow + Shatter, weapon/gadget/parry synergies and snapshots.
 
+const DiveClock = preload("res://src/core/play_clock.gd")
 const Room = preload("res://src/world/dungeon_room.tscn")
 const Synergy = preload("res://src/core/synergy_catalog.gd")
 const DT: float = 1.0 / 60.0
@@ -47,6 +48,11 @@ func _attach() -> void:
 
 
 func _universal_dive_all_weapons() -> void:
+	# Measure the 65 ms hitstop on the same timeline as the 25-tick limit.
+	var previous_fps := DiveClock.capture_fps
+	var previous_physics := DiveClock.capture_physics
+	DiveClock.capture_fps = Engine.physics_ticks_per_second
+	DiveClock.capture_physics = true
 	await _place("r3", 460.0)
 	for id: StringName in Weapons.MAINS:
 		hero.state.equip_weapon(0, id)
@@ -71,6 +77,9 @@ func _universal_dive_all_weapons() -> void:
 			if hero._attack == null:
 				break
 		_check(hero._attack == null, "universal dive completes recovery cleanly for " + String(id))
+	HitstopManager.clear()
+	DiveClock.capture_fps = previous_fps
+	DiveClock.capture_physics = previous_physics
 
 
 func _oil_ignite_and_dual_dot() -> void:

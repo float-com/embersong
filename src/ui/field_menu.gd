@@ -4,15 +4,10 @@ extends Control
 
 const Type = preload("res://src/ui/ui_type.gd")
 const Feedback = preload("res://src/ui/ui_feedback.gd")
-const Gen = preload("res://src/core/dungeon_generator.gd")
 const Decor = preload("res://src/art/dungeon_art.gd")
-const Bestiary = preload("res://src/art/night_bestiary.gd")
-const FamilyArt = preload("res://src/art/tribe_slime_art.gd")
-const Golem = preload("res://src/art/golem_art.gd")
+const Settlement = preload("res://src/ui/settlement_panel.gd")
 const Atlas = preload("res://src/ui/dungeon_map.gd")
 const Run = preload("res://src/core/dungeon_run.gd")
-const Outfits = preload("res://src/core/outfit_catalog.gd")
-const Achievements = preload("res://src/core/achievement_catalog.gd")
 const MetaUpgrades = preload("res://src/core/meta_upgrades.gd")
 const PAPER := Color("#fff0d1")
 const GOLD := Color("#f0bb78")
@@ -45,6 +40,7 @@ var cards: bool = false
 var choice: int = 0
 var run_map: Run
 var _map_x: float = INF
+var settlement := Settlement.new()
 var report: Run
 var report_summary: Dictionary = {}
 var victory: bool
@@ -60,11 +56,14 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	resized.connect(queue_redraw)
+	add_child(settlement)
+	settlement.confirmed.connect(func(index: int) -> void: chosen.emit(index))
 	hide()
 
 
 func present(heading: String, section: String, message: String, actions: Array[Option],
 		horizontal: bool = false, back: bool = true, icon: Texture2D = null) -> void:
+	settlement.close()
 	title = heading
 	eyebrow = section
 	description = message
@@ -95,6 +94,7 @@ func show_report(run: Run, won: bool, note: String, lore: String) -> void:
 	report_summary = {}
 	lore_line = lore
 	victory = won
+	settlement.open(report,won,note,lore,report_summary,false)
 
 
 func show_m3b_report(run: Run, won: bool, note: String, lore: String, summary: Dictionary) -> void:
@@ -110,142 +110,14 @@ func show_m3b_report(run: Run, won: bool, note: String, lore: String, summary: D
 	report_summary = summary.duplicate(true)
 	lore_line = lore
 	victory = won
+	settlement.open(report,won,note,lore,report_summary,true)
 
 
-func _score(plate: Rect2) -> void:
-	if not report_summary.is_empty():
-		_score_m3b(plate)
-		return
-	var x: float = plate.get_center().x
-	var y: float = plate.position.y
-	var left: float = plate.position.x+64
-	var right: float = plate.end.x-64
-	var tint: Color = GOLD if victory else RED
-	var badge := Vector2(left+64,y+166)
-	_gem(badge,61,Color(tint,0.12))
-	_gem(badge,56,tint)
-	_gem(badge,54,Color("#392636"))
-	_gem(badge,47,Color("#201c2a"))
-	_center(report.rating() if victory else "B",badge+Vector2(0,18),54,tint,true)
-	for s: int in [-1,1]:
-		_gem(badge+Vector2(s*45,0),5,tint)
-	var values: Array[String] = [
-		"%02d:%02d" % [int(report.elapsed)/60,int(report.elapsed)%60],
-		"%d / %d" % [report.visits.size(),report.map.rooms.size()],
-		str(report.state.best_streak),str(report.kills)]
-	var captions: Array[String] = ["用时","探索房间","最高连杀无伤","击败敌人"]
-	for i: int in values.size():
-		var pos := Vector2(lerpf(left+150,right,(i+0.5)/4),y+162)
-		_center(values[i],pos,30,PAPER,true)
-		_center(captions[i],pos+Vector2(0,28),16,SMOKE)
-	draw_line(Vector2(left,y+231),Vector2(right,y+231),Color("#654448"))
-	_roster(plate,false)
-	draw_line(Vector2(left,y+382),Vector2(right,y+382),Color("#654448"))
-	_center("碑文    " + lore_line,Vector2(x,y+416),17,PAPER)
-	var shards: String = "幽冥魂晶   %d       基础  %d    +    精英  %d    +    宝库  %d" % [
-		report.state.crystals,report.base_crystals(),report.elite_crystals,report.bonus_crystals]
-	_center(shards,Vector2(x,y+452),20,JADE)
-	_center(description,Vector2(x,y+489),16,tint)
-
-
-func roster_box(plate: Rect2, index: int) -> Rect2:
-	var stride := (plate.size.x-88.0)/float(Gen.MONSTERS.size())
-	return Rect2(plate.position+Vector2(44+stride*index,244),Vector2(stride,67))
-
-
-func _roster(plate: Rect2, compact: bool) -> void:
-	for i: int in Gen.MONSTERS.size():
-		var box := roster_box(plate,i)
-		var x := box.get_center().x
-		var y := box.position.y
-		var count := report.defeated[i] if i<report.defeated.size() else 0
-		var art: Texture2D
-		match i+1:
-			Gen.GUARD: art = Decor.asset(&"guard")
-			Gen.WISP: art = Decor.asset(&"lantern_wisp")
-			Gen.GOLEM: art = Golem.frame(0)
-			Gen.TORCH_BRUTE,Gen.STONE_SLINGER,Gen.PYRO_SLIME,Gen.CRYO_SLIME: art = FamilyArt.frame(i+1,0)
-			_: art = Bestiary.frame(i+1,0)
-		var extent := art.get_size()
-		var height := 34.0 if compact else 68.0
-		extent *= minf((box.size.x-4)/extent.x,height/extent.y)
-		var pos := Vector2(x-extent.x*.5,y+height-extent.y)
-		draw_texture_rect(art,Rect2(pos.round(),extent.round()),false,Color.WHITE if count else Color(.67,.69,.78))
-		_center(Gen.MONSTERS[i],Vector2(x,y+height+14),13 if compact else 15,SMOKE)
-		_center("× %d"%count,Vector2(x,y+height+(31 if compact else 42)),15 if compact else 20,JADE if count else SMOKE)
-
-
-func _score_m3b(plate: Rect2) -> void:
-	var x: float = plate.get_center().x
-	var y: float = plate.position.y
-	var left: float = plate.position.x + 56.0
-	var right: float = plate.end.x - 56.0
-	var tint: Color = GOLD if victory else RED
-	var badge := Vector2(left + 58.0, y + 162.0)
-	_gem(badge, 56, Color(tint, 0.14))
-	_gem(badge, 51, tint)
-	_gem(badge, 49, Color("#392636"))
-	_gem(badge, 42, Color("#201c2a"))
-	_center(String(report_summary.get("rating", report.rating() if victory else "B")), badge + Vector2(0, 17), 48, tint, true)
-	var honor: String = String(report_summary.get("title", ""))
-	if not honor.is_empty():
-		var h_tint: Color = Color("#ffe388") if bool(report_summary.get("no_hit_boss", false)) else tint
-		_center("称号 · " + honor, Vector2(badge.x, y + 234.0), 15, h_tint, true)
-	var breaks: int = int(report_summary.get("parry_breaks", 0))
-	var values: Array[String] = [
-		"%02d:%02d" % [int(report.elapsed) / 60, int(report.elapsed) % 60],
-		"%d / %d" % [report.visits.size(), report.map.rooms.size()],
-		str(report.state.best_streak),
-		str(report.kills),
-		"%d 次" % breaks if report.boss_defeated else ("无伤" if bool(report_summary.get("no_hit_boss", false)) else "%d 劫" % report.heat),
-	]
-	var captions: Array[String] = ["用时", "探索房间", "最高无伤连杀", "击败敌人", "煞影破防" if report.boss_defeated else "当前劫数"]
-	for i: int in values.size():
-		var pos := Vector2(lerpf(left + 144.0, right - 10.0, (i + 0.5) / float(values.size())), y + 158.0)
-		_center(values[i], pos, 27, PAPER, true)
-		_center(captions[i], pos + Vector2(0, 26), 14, SMOKE)
-	if bool(report_summary.get("no_hit_boss", false)):
-		_center("★ Boss 战零受击达成 · 获授金色称号「零伤赤蝶」 ★", Vector2(x + 52.0, y + 224.0), 15, Color("#ffe388"))
-	draw_line(Vector2(left, y + 242.0), Vector2(right, y + 242.0), Color("#654448"))
-	_roster(plate,true)
-	var bill: Dictionary = report_summary.get("bill", {})
-	var bill_parts := PackedStringArray([
-		"基础 %d" % int(bill.get("base", 0)),
-		"精英 %d" % int(bill.get("elite", 0)),
-		"宝库 %d" % int(bill.get("vaults", 0)),
-	])
-	if int(bill.get("boss", 0)) > 0:
-		bill_parts.append("煞影 %d" % int(bill.get("boss", 0)))
-	if int(bill.get("heat_bonus", 0)) > 0:
-		bill_parts.append("劫数加成 +%d (%.2f×)" % [int(bill.get("heat_bonus", 0)), float(bill.get("heat_mult", 1.0))])
-	if int(bill.get("retained", 0)) > 0:
-		bill_parts.append("遗财折算 +%d" % int(bill.get("retained", 0)))
-	_center("幽冥魂晶入账  +%d   （%d → %d）" % [int(bill.get("total", 0)), int(bill.get("before", 0)), int(bill.get("after", 0))], Vector2(x, y + 337.0), 20, JADE, true)
-	_center("  +  ".join(bill_parts), Vector2(x, y + 359.0), 15, PAPER)
-	draw_line(Vector2(left, y + 370.0), Vector2(right, y + 370.0), Color("#654448"))
-	var reward_lines := PackedStringArray()
-	var unlocked_heat: int = int(report_summary.get("unlocked_heat", -1))
-	if unlocked_heat > 0:
-		reward_lines.append("解锁新难度：" + MetaUpgrades.HEAT_NAMES[clampi(unlocked_heat, 0, MetaUpgrades.MAX_HEAT)])
-	var new_outfits: Array = report_summary.get("new_outfits", [])
-	if not new_outfits.is_empty():
-		var o_names := PackedStringArray()
-		for oid: Variant in new_outfits:
-			o_names.append(Outfits.get_outfit(StringName(oid)).display_name)
-		reward_lines.append("新装束：" + "、".join(o_names))
-	var new_achs: Array = report_summary.get("new_achievements", [])
-	if not new_achs.is_empty():
-		var a_names := PackedStringArray()
-		for aid: Variant in new_achs:
-			var ent := Achievements.get_entry(StringName(aid))
-			if ent != null:
-				a_names.append("「" + ent.title + "」")
-		reward_lines.append("新成就：" + "、".join(a_names))
-	if reward_lines.is_empty():
-		reward_lines.append("碑文：" + lore_line)
-	for ri: int in mini(3, reward_lines.size()):
-		_center(reward_lines[ri], Vector2(x, y + 390.0 + float(ri) * 21.0), 16, GOLD if ri == 0 else PAPER)
-	_center(description, Vector2(x, y + 458.0), 15, tint)
+func roster_box(_plate: Rect2, index: int) -> Rect2:
+	if report != null:
+		var m := settlement.layout()
+		if m.roster.has(index): return m.world(m.roster[index])
+	return Rect2()
 
 
 func atlas(expedition: Run, player_x: float = INF) -> void:
@@ -255,6 +127,7 @@ func atlas(expedition: Run, player_x: float = INF) -> void:
 
 
 func dismiss() -> void:
+	settlement.close()
 	hide()
 	get_tree().paused = false
 	InputRouter.clear()
@@ -263,7 +136,7 @@ func dismiss() -> void:
 
 
 func _panel_width(safe: Rect2) -> float:
-	var width: float = 1104.0 if run_map != null else (1040.0 if cards else (966.0 if report != null else 634.0))
+	var width: float = 1104.0 if run_map != null else (1040.0 if cards else 634.0)
 	return minf(width, safe.size.x - 58.0)
 
 
@@ -536,18 +409,20 @@ func _list_total_height(panel_width: float) -> float:
 
 
 func _panel() -> Rect2:
+	if report != null: return settlement.layout().frame
 	var safe: Rect2 = Type.safe_rect(get_viewport())
 	var width: float = _panel_width(safe)
 	var header_extra: float = float(_header_layout(width).extra_h)
 	var lines: int = description_lines().size()
 	var height: float = 576.0 if run_map != null else (493.0 + header_extra + 25.0 * float(maxi(0, lines - 2)) if cards else 240.0 + header_extra + _list_total_height(width) + 25.0 * float(maxi(0, lines - 1)))
-	if report != null:
-		height = (652.0 if not report_summary.is_empty() else 624.0) + header_extra
 	var extent := Vector2(width, minf(height, safe.size.y - 38.0))
 	return Rect2((safe.get_center() - extent * 0.5).round(), extent)
 
 
 func _item_rect(i: int) -> Rect2:
+	if report != null:
+		var m := settlement.layout()
+		return m.world(m.buttons[i])
 	var panel := _panel()
 	var header_extra: float = float(_header_layout(panel.size.x, panel.position).extra_h)
 	if cards:
@@ -594,6 +469,10 @@ func _choose(item: int) -> void:
 		Feedback.play(self,_back_rect(),&"ui_cancel")
 	else:
 		Feedback.play(self,_item_rect(item))
+	if report != null:
+		choice = item
+		settlement.press(item)
+		return
 	chosen.emit(item)
 
 
@@ -622,6 +501,7 @@ func _input(event: InputEvent) -> void:
 		_pad = using_pad
 		queue_redraw()
 	get_viewport().set_input_as_handled()
+	if report != null and settlement.pressed >= 0: return
 	if event is InputEventMouseMotion:
 		_point((event as InputEventMouseMotion).position, false)
 		return
@@ -641,7 +521,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventJoypadMotion:
 		var motion := event as InputEventJoypadMotion
-		if motion.axis != (JOY_AXIS_LEFT_X if cards else JOY_AXIS_LEFT_Y):
+		if motion.axis != (JOY_AXIS_LEFT_X if cards or report != null else JOY_AXIS_LEFT_Y):
 			return
 		if absf(motion.axis_value) < 0.28:
 			_stick = false
@@ -683,6 +563,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _draw() -> void:
+	if report != null: return
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#060a19b4"))
 	var plate: Rect2 = _panel()
 	var mid: Vector2 = Vector2(plate.get_center().x, plate.position.y)
@@ -714,12 +595,9 @@ func _draw() -> void:
 		Atlas.paint(self, run_map, view, true, -1, _map_x)
 		_center("金框  所在地    白点  长廊位置    碧勾  已清    红点  余敌    ？  未探索     ·     轻触或按地图键收起",Vector2(mid.x,plate.end.y-48),16,SMOKE)
 		return
-	if report:
-		_score(plate)
-	else:
-		var lines: PackedStringArray = description_lines()
-		for i: int in lines.size():
-			_center(lines[i], mid + Vector2(0, 137 + header_extra + i * 25), 18, SMOKE)
+	var lines: PackedStringArray = description_lines()
+	for i: int in lines.size():
+		_center(lines[i], mid + Vector2(0, 137 + header_extra + i * 25), 18, SMOKE)
 	for i: int in options.size():
 		_option(i)
 	var hint: String = "方向键选择     1 – %d  或  F 确认" % options.size()

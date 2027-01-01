@@ -134,10 +134,11 @@ static func paint(on: Node2D, pillars: Array[Dictionary], clock: float) -> void:
 		for sign_x: int in [-1,1]:
 			var edge := mid + Vector2(sign_x*79,0)
 			for n: int in 2:
-				var p := edge+Vector2(-sign_x*(7+n*6),-7)
+				var p := edge+Vector2(-sign_x*(7+n*7),-25)
 				var v := Vector2(4*sign_x,4)
-				on.draw_line(p,p+v,JADE,1.5)
-				on.draw_line(p,p+Vector2(v.x,-4),JADE,1.5)
+				var arrow := PackedVector2Array([p+v,p,p+Vector2(v.x,-4)])
+				on.draw_polyline(arrow,Color("#051724"),4.0)
+				on.draw_polyline(arrow,JADE,1.7)
 			on.draw_rect(Rect2(edge+Vector2(0,-6),Vector2(2,8)),HOT)
 	for p: Dictionary in pillars:
 		var time := float(p.age)-float(p.delay)

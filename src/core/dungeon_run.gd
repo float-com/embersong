@@ -172,7 +172,7 @@ func _apply_hub_loadout(meta: Dictionary) -> void:
 		var second: StringName = chosen[1]
 		var pool: Array[StringName] = []
 		var owned_mains: Array[StringName] = []
-		for w: StringName in Weapons.MAINS:
+		for w: StringName in Weapons.OFFENSE:
 			if unlocked.has(String(w)):
 				owned_mains.append(w)
 				if w != second:
@@ -189,14 +189,14 @@ func _apply_hub_loadout(meta: Dictionary) -> void:
 				fallback_second = Weapons.OFF_ID
 			chosen = [pick, fallback_second]
 	state.weapon_slots = chosen
-	state.drawn_slot = 0 if chosen[0] != Weapons.OFF_ID else 1
+	state.drawn_slot = 0 if chosen[0] in Weapons.OFFENSE else 1
 	# Homa Temper: deterministic roll from run_seed (never re-rolled on reload, never buffs Umbrella).
 	var chance: float = MetaUpgrades.temper_chance(meta)
 	if chance > 0.0:
 		var tr := RandomNumberGenerator.new()
 		tr.seed = (run_seed ^ 0x7E49E21) if run_seed != 0 else 772613
 		if chance >= 0.999 or tr.randf() < chance:
-			var main_slot: int = 0 if state.weapon_slots[0] in Weapons.MAINS else (1 if state.weapon_slots[1] in Weapons.MAINS else -1)
+			var main_slot: int = 0 if state.weapon_slots[0] in Weapons.OFFENSE else (1 if state.weapon_slots[1] in Weapons.OFFENSE else -1)
 			if main_slot >= 0:
 				var wid: StringName = state.weapon_slots[main_slot]
 				var affix: StringName = Weapons.AFFIXES[tr.randi_range(0, Weapons.AFFIXES.size() - 1)]
@@ -476,6 +476,8 @@ func serialize() -> Dictionary:
 	}
 	if expedition_version >= LEGACY_V2:
 		out["layout_version"] = map.layout
+		if map.expanded_arsenal:
+			out["arsenal_version"] = 1
 		out["extras"] = _extras()
 	return out
 
@@ -497,7 +499,7 @@ func restore(data: Dictionary) -> bool:
 	run_seed = String(data.seed).to_int()
 	run_id = data.run_id
 	var lv: int = int(data.get("layout_version", Generator.LEGACY))
-	map.generate(run_seed, lv, _is_m35_v2_layout(data))
+	map.generate(run_seed, lv, _is_m35_v2_layout(data), data.has("arsenal_version"))
 	current = data.room_id
 	visits.clear()
 	for id: String in data.explored_rooms:
@@ -588,6 +590,8 @@ static func valid_data(data: Dictionary) -> bool:
 	for i: int in 2:
 		if Weapons.get_weapon(data.weapons[i]) == null or not Gadgets.ALL.has(data.skills[i]) or data.cooldowns[i] < 0.0:
 			return false
+	if StringName(data.weapons[0]) in Weapons.GUARDS and StringName(data.weapons[1]) in Weapons.GUARDS:
+		return false
 	for id: String in data.relics:
 		if not Relics.IDS.has(id):
 			return false
@@ -626,7 +630,9 @@ static func valid_data(data: Dictionary) -> bool:
 	var expected := Generator.new()
 	var lv: int = int(data.get("layout_version", Generator.LEGACY))
 	var legacy_m35: bool = _is_m35_v2_layout(data)
-	expected.generate(String(data.seed).to_int(), lv, legacy_m35)
+	if data.has("arsenal_version") and (lv != Generator.SEAMLESS_V4 or not _counter(data.arsenal_version) or data.arsenal_version != 1):
+		return false
+	expected.generate(String(data.seed).to_int(), lv, legacy_m35, data.has("arsenal_version"))
 	if not _same_layout(expected.serialize(), data.room_map) or data.progress.size() != data.explored_rooms.size():
 		return false
 	var run_heat: int = 0
@@ -667,7 +673,7 @@ static func valid_data(data: Dictionary) -> bool:
 		if not room_data.hidden_exit.is_empty() and progress.cracks < BREAK_HITS and data.position[0] >= room_data.wall_x():
 			return false
 	var equipped: int = int(data.drawn_slot)
-	if data.weapons[equipped] == Weapons.OFF_ID:
+	if StringName(data.weapons[equipped]) in Weapons.GUARDS:
 		equipped = 1 - equipped
 	var foe_count: int = 1 if run_stage == "boss_arena" else progress.foes.size()
 	if not Combat.valid(data.get("combat", {}), data.weapons[equipped], foe_count):
@@ -1052,7 +1058,7 @@ static func _valid_claims(record: Dictionary, room_data: Generator.Room, seed_in
 		if site.kind in [&"vault_speed", &"vault_chain"]:
 			allowed.append(String(site.kind))
 		if site.kind == &"shop":
-			for item: StringName in Generator.shop_stock_for(site.item, seed_int, room_data.id, reroll_count):
+			for item: StringName in Generator.shop_stock_for(site.item, seed_int, room_data.id, reroll_count, room_data.expanded_arsenal):
 				var key: String = "sold_" + String(item)
 				if not allowed.has(key):
 					allowed.append(key)

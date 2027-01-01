@@ -8,6 +8,7 @@ const DEFAULT_PATH: String = "user://settings.cfg"
 const DEFAULT_BGM_VOLUME: float = 0.78
 const TOUCH_MODES: Array[String] = ["auto", "on", "off"]
 const TOUCH_PRESETS: Array[String] = ["phone", "tablet"]
+const CAMERA_FRAMINGS: Array[String] = ["auto", "mobile_close", "standard"]
 const JOYSTICK_MODES: Array[String] = ["fixed", "floating"]
 
 var master_volume: float = 1.0
@@ -20,6 +21,7 @@ var touch_scale: float = 1.0
 var touch_opacity: float = 0.80
 var touch_preset: String = "phone"
 var joystick_mode: String = "fixed"
+var camera_framing: String = "auto"
 var show_fps: bool = false
 
 var last_save_error: Error = OK
@@ -78,6 +80,8 @@ func ensure_loaded() -> void:
 	touch_opacity = _dict_clamped(data, "touch", "opacity", 0.80, 0.20, 1.0)
 	var raw_preset: String = _dict_str(data, "touch", "preset", "phone")
 	touch_preset = raw_preset if raw_preset in TOUCH_PRESETS else "phone"
+	var frame := _dict_str(data, "display", "camera_framing", "auto")
+	camera_framing = frame if frame in CAMERA_FRAMINGS else "auto"
 	var stick := _dict_str(data, "touch", "joystick_mode", "fixed")
 	joystick_mode = stick if stick in JOYSTICK_MODES else "fixed"
 	_apply_audio_bus()
@@ -152,6 +156,7 @@ func _reset_in_memory() -> void:
 	touch_opacity = 0.80
 	touch_preset = "phone"
 	joystick_mode = "fixed"
+	camera_framing = "auto"
 	show_fps = false
 
 
@@ -187,6 +192,8 @@ func set_value(key: StringName, value: Variant, persist: bool = true) -> Error:
 		&"touch_preset":
 			var p: String = String(value)
 			touch_preset = p if p in TOUCH_PRESETS else "phone"
+		&"camera_framing":
+			camera_framing = String(value) if String(value) in CAMERA_FRAMINGS else "auto"
 		&"joystick_mode":
 			var stick := String(value)
 			joystick_mode = stick if stick in JOYSTICK_MODES else "fixed"
@@ -246,6 +253,7 @@ func save() -> Error:
 	cfg.set_value("touch", "scale", touch_scale)
 	cfg.set_value("touch", "opacity", touch_opacity)
 	cfg.set_value("touch", "preset", touch_preset)
+	cfg.set_value("display", "camera_framing", camera_framing)
 	cfg.set_value("touch", "joystick_mode", joystick_mode)
 	var payload: String = cfg.encode_to_text()
 	var dir_path: String = _path.get_base_dir()

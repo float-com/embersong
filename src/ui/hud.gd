@@ -2,6 +2,7 @@ extends Control
 
 signal back_requested
 
+const Compact = preload("res://src/ui/mobile_vitals.gd")
 const Art = preload("res://src/art/procedural_pixel_factory.gd")
 const UiType = preload("res://src/ui/ui_type.gd")
 const Touch = preload("res://src/ui/touch_controls.gd")
@@ -39,6 +40,7 @@ class AbilitySlot extends RefCounted:
 	var slot_index: int = -1
 	var item_id: StringName
 	var action: StringName
+	var rounds := Vector2i.ZERO
 	var role: StringName
 	var label: String
 	var key_label: String
@@ -134,6 +136,7 @@ func reset_feedback() -> void:
 
 func set_touch_shown(enabled: bool) -> void:
 	_touch_shown = enabled
+	_sync_portrait()
 	queue_redraw()
 
 
@@ -156,7 +159,7 @@ func notice(message: String) -> void:
 func _process(delta: float) -> void:
 	_clock += delta
 	var elapsed: float = delta / maxf(Engine.time_scale, 0.001)
-	_portrait.position = UiType.safe_rect(get_viewport()).position + Vector2(24, 15)
+	_sync_portrait()
 	_notice_left = maxf(0.0, _notice_left - elapsed)
 	_outfit_preview = maxf(0.0, _outfit_preview - elapsed)
 	for index: int in range(_floaters.size() - 1, -1, -1):
@@ -176,13 +179,32 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func dock_visible() -> bool:
+	return not _touch_shown or InputRouter.active_device == &"gamepad"
+
+
+func vitals_rect() -> Rect2:
+	var safe := UiType.safe_rect(get_viewport())
+	return Rect2(safe.position,Vector2(438,113) if dock_visible() else Vector2(324,114))
+
+
+func _sync_portrait() -> void:
+	if not is_instance_valid(_portrait): return
+	var mobile := not dock_visible()
+	_portrait.size = Vector2.ONE*(68.0 if mobile else 96.0)
+	_portrait.position = UiType.safe_rect(get_viewport()).position + (Vector2(16,11) if mobile else Vector2(24,15))
+
+
 func _draw() -> void:
 	if not is_instance_valid(player) or _font == null:
 		return
 	var safe: Rect2 = UiType.safe_rect(get_viewport())
-	_draw_vitals(safe.position + Vector2(24, 16))
+	if dock_visible():
+		_draw_vitals(safe.position + Vector2(24,16))
+	else:
+		Compact.draw(self,safe,player.state,player.in_dungeon)
 	_draw_title(Vector2(safe.end.x - 29, safe.position.y + 20))
-	_draw_abilities(Vector2(safe.get_center().x, safe.end.y - 24))
+	if dock_visible(): _draw_abilities(Vector2(safe.get_center().x, safe.end.y - 24))
 	if _outfit_preview > 0.0 and _portrait.material == null:
 		_draw_outfit_preview(safe)
 	if dummy != null:
@@ -379,8 +401,10 @@ func _draw_outfit_preview(safe: Rect2) -> void:
 
 
 func slot_role_label(slot: int) -> String:
-	if is_instance_valid(player) and slot in [0, 1] and player.state.weapon_slots[slot] == Weapons.OFF_ID:
-		return "弹反"
+	if is_instance_valid(player) and slot in [0, 1]:
+		var id := player.state.weapon_slots[slot]
+		if id in Weapons.GUARDS: return "弹反"
+		if id in Weapons.LAUNCHERS: return "射击"
 	return "攻击"
 
 
@@ -414,18 +438,21 @@ func ability_slots() -> Array[AbilitySlot]:
 	for i: int in 2:
 		var wid: StringName = st.weapon_slots[i]
 		var weapon := Weapons.get_weapon(wid)
-		var is_umbrella: bool = wid == Weapons.OFF_ID
+		var is_umbrella: bool = wid in Weapons.GUARDS
 		var entry := AbilitySlot.new()
 		entry.kind = &"weapon"
 		entry.slot_index = i
 		entry.item_id = wid
 		entry.action = &"attack" if i == 0 else &"parry"
 		entry.role = &"parry" if is_umbrella else &"attack"
+		if wid in Weapons.LAUNCHERS:
+			entry.role = &"shoot"
+			entry.rounds = Vector2i(player.ammunition(i),Weapons.CAPACITY[wid])
 		entry.label = weapon.display_name if weapon != null else String(wid)
 		entry.icon = Armory.icon(wid)
 		entry.cooldown = st.parry_cd if is_umbrella else 0.0
 		entry.duration = Constants.PARRY_COOLDOWN if is_umbrella else 0.0
-		entry.active = (i == drawn_idx) and (player.in_dungeon or not st.weapon_slots.has(Weapons.OFF_ID) or wid != Weapons.OFF_ID)
+		entry.active = i == drawn_idx and not is_umbrella
 		if player.in_dungeon:
 			entry.rank = st.weapon_ranks[i]
 			entry.affix = st.weapon_mods[i]
@@ -498,6 +525,8 @@ func _dock_layout(safe: Rect2, at: Vector2, count: int, compact_dock: bool, wide
 	return {"cell": cell, "start_x": start_x}
 
 
+# Keep the reserved geometry for mixed-input handoffs and floating stick limits.
+# Painting the dock is gated by dock_visible().
 func ability_dock_rect() -> Rect2:
 	if not is_instance_valid(player):
 		return Rect2()
@@ -545,6 +574,10 @@ func _draw_ability_dock(at: Vector2, show_school_pips: bool = false) -> Rect2:
 			draw_line(pos + Vector2(0, 11), pos + Vector2(0, 50), Color("#694445") if player.in_dungeon else Color("#604042"), 1.0)
 		_ability(pos, entry.icon_key, entry.label, entry.action, entry.cooldown, entry.duration, entry.icon, cell)
 		if entry.kind == &"weapon":
+			if entry.rounds.y > 0:
+				var pip := pos + Vector2(36 if _touch_shown else 44, 42)
+				draw_circle(pip,10,PLATE,true,-1,true)
+				_label(str(entry.rounds.x),pip+Vector2(0,5),14,JADE,HORIZONTAL_ALIGNMENT_CENTER)
 			if entry.rank > 0:
 				var accent: Color = GOLD if entry.rank == 2 else JADE
 				var badge: Vector2 = pos + Vector2(10, 9)
